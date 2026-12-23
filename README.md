@@ -41,6 +41,11 @@ npm run dev
 | `npm run preview` | Serve production build locally |
 | `npm run lint` | Run ESLint across the codebase |
 
+## Deployment & Branching
+
+- **Production deployments**: Vercel builds and deploys from the `main` branch (not `master`).
+- **Pull requests**: Always branch from `main` and open/merge PRs into `main` unless specified otherwise.
+
 ## Project Structure
 
 ```text

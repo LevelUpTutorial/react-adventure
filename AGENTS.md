@@ -8,6 +8,7 @@ Guide for AI coding agents working on `react-adventure`. Read this before modify
 - **Stack**: React 18 (plain JS/JSX, no TypeScript), Vite 5, custom mobile-first CSS (no Bootstrap runtime), `canvas-confetti` CDN, ESLint 9.
 - **Persistence**: `localStorage` under `react-adventure-male` and `react-adventure-female`, gated by `SAVE_COMPATIBILITY = 2` in `src/data/constants.js`.
 - **Tests**: None configured yet; pure logic in `src/engine/` is DOM-free and ready for Vitest if requested.
+- **Deployment & Branching**: Vercel builds and deploys from `main` (not `master`). Always use `main` as the base and target branch for pull requests and merges unless specified otherwise.
 
 ## 2. Commands
 
@@ -43,6 +44,10 @@ Always run `npm run lint` and `npm run build` after code edits.
 - **`src/components/`**: Focused mobile-first UI components (`GameShell`, `CityHub`, `ComboBanner`, `CombatArena`, `TimingBar`, `EnemyAttackBar`, `CombatControls`, `EnchantmentSheet`, `UpgradeModal`, `ChestRevealOverlay`, `LootPopup`, `CharacterInventoryDialog`, `ListHeroStats`, `StoryDialog`, `PlaytimeDisplay`).
 
 ## 4. Key Invariants & Conventions
+
+### Git & Pull Requests
+- Vercel builds and deploys the `main` branch (not `master`).
+- Always branch from `main` and open/merge pull requests into `main` unless explicitly specified otherwise.
 
 ### Save-State Serialization
 - `gameState` is persisted with `JSON.stringify` / `JSON.parse`.
