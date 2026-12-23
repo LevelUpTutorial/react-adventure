@@ -12,6 +12,8 @@ import { isSaveCompatible, loadGameState } from './engine/storage.js';
 import GameShell from './components/GameShell.jsx';
 
 const TITLE_BG = img('backgrounds/background-default.jpg');
+const BUILD_COMMIT = import.meta.env.VITE_BUILD_COMMIT || 'dev';
+const BUILD_TIME = import.meta.env.VITE_BUILD_TIME || '';
 
 export default function App() {
   const [inGame, setInGame] = useState(false);
@@ -160,6 +162,15 @@ export default function App() {
           </div>
         </section>
       </main>
+
+      <div
+        className="title-build-version"
+        title={BUILD_TIME ? `Build ${BUILD_COMMIT} (${BUILD_TIME})` : `Build ${BUILD_COMMIT}`}
+        aria-label={`Build version ${BUILD_COMMIT}`}
+      >
+        build {BUILD_COMMIT}
+        {BUILD_TIME ? ` · ${BUILD_TIME}` : ''}
+      </div>
     </div>
   );
 }

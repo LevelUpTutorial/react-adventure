@@ -117,10 +117,29 @@
   padding:
     max(18px, env(safe-area-inset-top))
     14px
-    max(24px, env(safe-area-inset-bottom));
+    max(38px, calc(env(safe-area-inset-bottom) + 26px));
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.title-build-version {
+  position: absolute;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(8px, env(safe-area-inset-bottom));
+  z-index: 2;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.68rem;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+  color: rgba(226, 232, 240, 0.62);
+  background: rgba(7, 10, 19, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 999px;
+  padding: 3px 8px;
+  backdrop-filter: blur(4px);
+  pointer-events: none;
+  user-select: none;
 }
 
 .title-header {
