@@ -1,0 +1,185 @@
+/* Initial GameState factory and pure derived-stat computation.
+ * Keeping derived stats computed from (archetype + upgrades + equipment + enchantment)
+ * eliminates floating-point drift, equip bugs, and enchantment-revert bugs. */
+import {
+  DEFAULT_NAME,
+  DEFAULT_GENDER,
+  HERO_ARCHETYPES,
+  SAVE_COMPATIBILITY,
+  XP_TO_LEVEL2,
+  MIN_ATTACK_SPEED,
+  MAX_DAMAGE_REDUCTION,
+  MAX_EVADE_CHANCE,
+  DAMAGE_INCREMENT,
+  MAX_HEALTH_INCREMENT,
+  CRIT_CHANCE_INCREMENT,
+  CRIT_DAMAGE_INCREMENT,
+  EVADE_CHANCE_INCREMENT,
+  ATTACK_SPEED_DECREASE,
+  UPGRADE_DAMAGE,
+  UPGRADE_MAX_HEALTH,
+  UPGRADE_CRIT_CHANCE,
+  UPGRADE_CRIT_DAMAGE,
+  UPGRADE_EVADE_CHANCE,
+  UPGRADE_ATTACK_SPEED,
+} from '../data/constants.js';
+import { ID_NONE, getEnchantment } from '../data/enchantments.js';
+import { createStarterEquipment } from '../data/items.js';
+import { ACT_ENCOUNTERS } from '../data/encounters.js';
+
+function round2(value) {
+  return Math.round(value * 100) / 100;
+}
+
+export function computeHeroStats(hero) {
+  const archetype = HERO_ARCHETYPES[hero.gender] || HERO_ARCHETYPES[DEFAULT_GENDER];
+  const counts = hero.upgradeCounts || {};
+  const ench = getEnchantment(hero.current_enchantment);
+
+  const helm = hero.helm?.itemStats || {};
+  const armor = hero.armor?.itemStats || {};
+  const boots = hero.boots?.itemStats || {};
+  const amulet = hero.amulet?.itemStats || {};
+  const ring = hero.ring?.itemStats || {};
+  const sword = hero.sword?.itemStats || {};
+
+  const attack = round2(
+    5
+    + (counts[UPGRADE_DAMAGE] || 0) * DAMAGE_INCREMENT
+    + (sword.attack || 0)
+  );
+
+  const health_full = Math.round(
+    200 + (counts[UPGRADE_MAX_HEALTH] || 0) * MAX_HEALTH_INCREMENT
+  );
+
+  const crit_chance = round2(
+    Math.min(
+      100,
+      archetype.crit_chance
+      + (counts[UPGRADE_CRIT_CHANCE] || 0) * CRIT_CHANCE_INCREMENT
+      + (ring.crit_chance || 0)
+    )
+  );
+
+  const crit_damage = round2(
+    archetype.crit_damage
+    + (counts[UPGRADE_CRIT_DAMAGE] || 0) * CRIT_DAMAGE_INCREMENT
+    + (ring.crit_damage || 0)
+    + ench.critDamage
+  );
+
+  const evade_chance = round2(
+    Math.min(
+      MAX_EVADE_CHANCE,
+      archetype.evade_chance
+      + (counts[UPGRADE_EVADE_CHANCE] || 0) * EVADE_CHANCE_INCREMENT
+      + (boots.evade_chance || 0)
+      + ench.evadeChance
+    )
+  );
+
+  const rawAttackSpeed = round2(
+    archetype.attack_speed
+    - (counts[UPGRADE_ATTACK_SPEED] || 0) * ATTACK_SPEED_DECREASE
+    - (sword.attack_speed || 0)
+    - ench.attackSpeedBonus
+  );
+  const attack_speed = Math.max(MIN_ATTACK_SPEED, rawAttackSpeed);
+
+  const damage_reduction = round2(
+    Math.min(
+      MAX_DAMAGE_REDUCTION,
+      (armor.damage_reduction || 0)
+      + (helm.damage_reduction || 0)
+      + (amulet.damage_reduction || 0)
+    )
+  );
+
+  const bonus_damage = round2(
+    (amulet.bonus_damage || 0) + (sword.bonus_damage || 0)
+  );
+
+  const reflect_damage = round2(ench.reflectDamage);
+
+  return {
+    attack,
+    health_full,
+    crit_chance,
+    crit_damage,
+    evade_chance,
+    attack_speed,
+    damage_reduction,
+    bonus_damage,
+    reflect_damage,
+  };
+}
+
+function cloneActEncounters() {
+  const cloned = {};
+  for (const [actId, tables] of Object.entries(ACT_ENCOUNTERS)) {
+    cloned[actId] = tables.phase1.map((entry) => ({ ...entry }));
+  }
+  return cloned;
+}
+
+export function createInitialGameState(
+  heroName = DEFAULT_NAME,
+  gender = DEFAULT_GENDER,
+  startLocationId = 'act1',
+) {
+  const equipment = createStarterEquipment();
+  const baseHero = {
+    name: heroName || DEFAULT_NAME,
+    gender,
+    level: 1,
+    xp: 0,
+    xp_to_levelup: XP_TO_LEVEL2,
+    health: 200,
+    current_enchantment: ID_NONE,
+    upgradeCounts: {
+      [UPGRADE_DAMAGE]: 0,
+      [UPGRADE_MAX_HEALTH]: 0,
+      [UPGRADE_CRIT_CHANCE]: 0,
+      [UPGRADE_CRIT_DAMAGE]: 0,
+      [UPGRADE_EVADE_CHANCE]: 0,
+      [UPGRADE_ATTACK_SPEED]: 0,
+    },
+    unspent_points: 0,
+    ...equipment,
+  };
+
+  const stats = computeHeroStats(baseHero);
+
+  return {
+    compatability: SAVE_COMPATIBILITY,
+    locationId: startLocationId,
+    acts_progression: 1,
+    playtime: 0,
+    attack_combo: 0,
+    best_combo: 0,
+    combo_shield: false,
+    shield_charge: 0,
+    pity: {
+      item: 0,
+      legendary: 0,
+    },
+    hero: {
+      ...baseHero,
+      health: stats.health_full,
+      attack_cooldown: stats.attack_speed,
+      isInCombat: false,
+    },
+    active_enemy: null,
+    counter_available: false,
+    next_encounters: [
+      { category: 'story', id: 'TUTORIAL_1', storyId: 'TUTORIAL1', weight: 100 },
+      { category: 'combat', id: 'WILD_BOAR', enemyId: 'WILD_BOAR', weight: 50 },
+      { category: 'combat', id: 'WILD_BOAR', enemyId: 'WILD_BOAR', weight: 50 },
+      { category: 'story', id: 'TUTORIAL_2', storyId: 'TUTORIAL2', weight: 100 },
+      { category: 'combat', id: 'PLAGUE_CROW', enemyId: 'PLAGUE_CROW', weight: 50 },
+      { category: 'combat', id: 'PLAGUE_CROW', enemyId: 'PLAGUE_CROW', weight: 50 },
+    ],
+    random_encounters: cloneActEncounters(),
+  };
+}

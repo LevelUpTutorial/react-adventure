@@ -1,0 +1,122 @@
+/* Character Equipment 3x3 Grid & Stat Respec modal.
+ * Fixes legacy Rules-of-Hooks violation (useState is now unconditionally called at top level). */
+import { useState } from 'react';
+import PropTypes from 'prop-types';
+import { getItemImage } from '../assets/index.js';
+import { RARITY_META } from '../data/items.js';
+import ListHeroStats from './ListHeroStats.jsx';
+
+export default function CharacterInventoryDialog({
+  show,
+  hero,
+  heroStats,
+  onClose,
+  onUpgradeStat,
+  onRefundStat,
+}) {
+  const [selectedSlot, setSelectedSlot] = useState(null);
+
+  if (!show) return null;
+
+  const inventoryGrid = [
+    [null, { slot: 'helm', item: hero.helm }, { slot: 'amulet', item: hero.amulet }],
+    [{ slot: 'sword', item: hero.sword }, { slot: 'armor', item: hero.armor }, { slot: 'ring', item: hero.ring }],
+    [null, { slot: 'boots', item: hero.boots }, null],
+  ];
+
+  const inspectedItem = selectedSlot ? hero[selectedSlot] : null;
+  const inspectedMeta = inspectedItem ? (RARITY_META[inspectedItem.itemRarity] || RARITY_META.common) : null;
+
+  return (
+    <div className="rpg-modal-backdrop" onClick={onClose}>
+      <div
+        className="rpg-modal inventory-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Stats and Inventory"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="rpg-modal-header inventory-header">
+          <div>
+            <h3 className="rpg-modal-title">Stats &amp; Inventory</h3>
+            <span className="inventory-sub">Tap a gear slot to inspect · Free stat respec in City</span>
+          </div>
+          <button type="button" className="rpg-close-btn" onClick={onClose} aria-label="Close">
+            ✕
+          </button>
+        </div>
+
+        <div className="rpg-modal-body inventory-body">
+          {/* 3x3 Equipment Grid */}
+          <div className="equip-grid">
+            {inventoryGrid.map((row, rIdx) => (
+              <div className="equip-row" key={rIdx}>
+                {row.map((cell, cIdx) => {
+                  if (!cell) {
+                    return <div key={cIdx} className="equip-slot is-empty" />;
+                  }
+                  const meta = RARITY_META[cell.item.itemRarity] || RARITY_META.common;
+                  const isSelected = selectedSlot === cell.slot;
+                  return (
+                    <button
+                      key={cIdx}
+                      type="button"
+                      className={`equip-slot ${isSelected ? 'is-selected' : ''}`}
+                      style={{
+                        borderColor: meta.color,
+                        boxShadow: isSelected ? `0 0 18px ${meta.glow}` : undefined,
+                      }}
+                      onClick={() => setSelectedSlot(isSelected ? null : cell.slot)}
+                    >
+                      <img src={getItemImage(cell.item)} alt={cell.item.itemType} draggable={false} />
+                      <span className="equip-slot-label">{cell.item.itemType}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+
+          {/* Selected Gear Inspector */}
+          {inspectedItem && inspectedMeta && (
+            <div className="item-inspector" style={{ borderColor: inspectedMeta.color }}>
+              <div className="item-inspector-head">
+                <strong>{inspectedItem.itemType}</strong>
+                <span style={{ color: inspectedMeta.color }}>{inspectedMeta.label}</span>
+              </div>
+              <div className="item-inspector-stats">
+                {(inspectedItem.statDescriptions || []).map((desc, idx) => (
+                  <span key={idx}>{desc}</span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Hero Stats & Respec Controls */}
+          <ListHeroStats
+            hero={hero}
+            heroStats={heroStats}
+            onUpgrade={onUpgradeStat}
+            onRefund={onRefundStat}
+            showButtons
+          />
+        </div>
+
+        <div className="rpg-modal-footer">
+          <button type="button" className="rpg-btn rpg-btn-primary" onClick={onClose}>
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+CharacterInventoryDialog.propTypes = {
+  show: PropTypes.bool.isRequired,
+  hero: PropTypes.object.isRequired,
+  heroStats: PropTypes.object.isRequired,
+  onClose: PropTypes.func.isRequired,
+  onUpgradeStat: PropTypes.func.isRequired,
+  onRefundStat: PropTypes.func.isRequired,
+};

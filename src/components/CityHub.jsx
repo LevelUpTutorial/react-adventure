@@ -1,0 +1,88 @@
+/* Mobile-first City Hub screen: Hero summary, Gear/Stats respec trigger, and Acts 1-8 selector. */
+import PropTypes from 'prop-types';
+import { ACTS } from '../data/locations.js';
+import { getHeroNeutralImage } from '../assets/index.js';
+import PlaytimeDisplay from './PlaytimeDisplay.jsx';
+
+export default function CityHub({
+  gameState,
+  heroStats,
+  onOpenInventory,
+  onTravelToAct,
+}) {
+  const { hero } = gameState;
+  const heroSprite = getHeroNeutralImage(hero.gender);
+
+  return (
+    <div className="city-hub">
+      {/* Hero Summary Card */}
+      <div className="city-hero-card">
+        <img src={heroSprite} alt={hero.name} className="city-hero-portrait" draggable={false} />
+        <div className="city-hero-info">
+          <div className="city-hero-top">
+            <h2 className="city-hero-name">{hero.name}</h2>
+            <span className="city-lvl-pill">Lv {hero.level}</span>
+          </div>
+          <div className="city-stat-chips">
+            <span>⚔ {heroStats.attack}</span>
+            <span>❤ {heroStats.health_full}</span>
+            <span>🎯 {heroStats.crit_chance}%</span>
+            <span>💨 {heroStats.evade_chance}%</span>
+          </div>
+          <div className="city-meta-row">
+            <PlaytimeDisplay playtime={gameState.playtime} />
+            <span className="best-combo-badge">Best Combo: {gameState.best_combo || 0}x</span>
+          </div>
+          <button
+            type="button"
+            className="btn-inventory-open"
+            onClick={onOpenInventory}
+          >
+            🎒 Stats &amp; Inventory
+            {hero.unspent_points > 0 && (
+              <span className="unspent-dot">+{hero.unspent_points}</span>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Acts 1–8 Grid (1 col on phone, 2 cols on tablet) */}
+      <div className="acts-section">
+        <h3 className="acts-heading">Choose Your Expedition</h3>
+        <div className="acts-grid">
+          {ACTS.map((act) => {
+            const unlocked = gameState.acts_progression >= act.actNumber;
+            const cleared = gameState.acts_progression > act.actNumber;
+            return (
+              <button
+                key={act.id}
+                type="button"
+                className={`act-card ${unlocked ? 'is-unlocked' : 'is-locked'} ${cleared ? 'is-cleared' : ''}`}
+                disabled={!unlocked}
+                onClick={() => onTravelToAct(act.id)}
+              >
+                <div className="act-card-left">
+                  <span className="act-num">Act {act.actNumber}</span>
+                  <span className="act-title">{act.shortName}</span>
+                </div>
+                <div className="act-card-right">
+                  <span className="act-lvl">{act.levelRange}</span>
+                  <span className="act-status">
+                    {cleared ? '✓ Cleared' : unlocked ? 'Enter →' : '🔒'}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+CityHub.propTypes = {
+  gameState: PropTypes.object.isRequired,
+  heroStats: PropTypes.object.isRequired,
+  onOpenInventory: PropTypes.func.isRequired,
+  onTravelToAct: PropTypes.func.isRequired,
+};

@@ -1,0 +1,171 @@
+/* Weighted encounter tables per Act.
+ * Phase 1 (`phase1`) is active when entering an Act; defeating the mid-act elite merges
+ * `phase2` into the live table (matching ids are replaced). Ids must match exactly. */
+
+export const STORY_WEIGHT = 5;
+
+export const ACT_ENCOUNTERS = {
+  act1: {
+    phase1: [
+      { category: 'combat', id: 'WILD_BOAR', enemyId: 'WILD_BOAR', weight: 50 },
+      { category: 'combat', id: 'PLAGUE_CROW', enemyId: 'PLAGUE_CROW', weight: 50 },
+      { category: 'combat', id: 'GOBLIN_SCOUT', enemyId: 'GOBLIN_SCOUT', weight: 50 },
+      { category: 'combat', id: 'WILD_WOLF', enemyId: 'WILD_WOLF', weight: 40 },
+      { category: 'combat', id: 'MISCHIEVOUS_FAERIE', enemyId: 'MISCHIEVOUS_FAERIE', weight: 40 },
+      { category: 'combat', id: 'The Corrupted Chieftain', enemyId: 'A1B1_THE_CORRUPTED_CHIEFTAIN', weight: 10 },
+      { category: 'story', id: 'STORY_ACT1_1', storyId: 'ACT1_1', weight: STORY_WEIGHT },
+      { category: 'story', id: 'STORY_ACT1_SECRET', storyId: 'ACT1_SECRET', weight: STORY_WEIGHT }
+    ],
+    phase2: [
+      { category: 'combat', id: 'WILD_BOAR', enemyId: 'WILD_BOAR', weight: 5 },
+      { category: 'combat', id: 'PLAGUE_CROW', enemyId: 'PLAGUE_CROW', weight: 5 },
+      { category: 'combat', id: 'GOBLIN_SCOUT', enemyId: 'GOBLIN_SCOUT', weight: 5 },
+      { category: 'combat', id: 'WILD_WOLF', enemyId: 'WILD_WOLF', weight: 15 },
+      { category: 'combat', id: 'MISCHIEVOUS_FAERIE', enemyId: 'MISCHIEVOUS_FAERIE', weight: 25 },
+      { category: 'combat', id: 'The Corrupted Chieftain', enemyId: 'A1B1_THE_CORRUPTED_CHIEFTAIN', weight: 0 },
+      { category: 'combat', id: 'CORRUPTED_FOREST_GUARDIAN', enemyId: 'CORRUPTED_FOREST_GUARDIAN', weight: 20 },
+      { category: 'combat', id: 'BANDIT CAPTIAN', enemyId: 'BANDIT_CAPTAIN', weight: 15 },
+      { category: 'combat', id: 'DARK_ACOLYTE', enemyId: 'DARK_ACOLYTE', weight: 15 },
+      { category: 'combat', id: 'The Cult Infiltrator', enemyId: 'A1B2_THE_CULT_INFILTRATOR', weight: 5 },
+    ],
+  },
+  act2: {
+    phase1: [
+      { category: 'combat', id: 'SANDSHARD STALKER', enemyId: 'SANDSHARD_STALKER', weight: 50 },
+      { category: 'combat', id: 'GLASSFANG VULTURE', enemyId: 'GLASSFANG_VULTURE', weight: 50 },
+      { category: 'combat', id: 'FRAGMENTED SENTINEL', enemyId: 'FRAGMENTED_SENTINEL', weight: 30 },
+      { category: 'combat', id: 'CINDERHOUND', enemyId: 'CINDERHOUND', weight: 30 },
+      { category: 'combat', id: 'THE SCORCHSCALE BEHEMOTH', enemyId: 'A2B1_THE_SCORCHSCALE_BEHEMOTH', weight: 5 },
+    ],
+    phase2: [
+      { category: 'combat', id: 'SANDSHARD STALKER', enemyId: 'SANDSHARD_STALKER', weight: 5 },
+      { category: 'combat', id: 'GLASSFANG VULTURE', enemyId: 'GLASSFANG_VULTURE', weight: 5 },
+      { category: 'combat', id: 'FRAGMENTED SENTINEL', enemyId: 'FRAGMENTED_SENTINEL', weight: 10 },
+      { category: 'combat', id: 'CINDERHOUND', enemyId: 'CINDERHOUND', weight: 15 },
+      { category: 'combat', id: 'DUNE WRAITH', enemyId: 'DUNE_WRAITH', weight: 20 },
+      { category: 'combat', id: 'ECLIPSED REVENANT', enemyId: 'ECLIPSED_REVENANT', weight: 20 },
+      { category: 'combat', id: 'DARK ACOLYTE 2', enemyId: 'DARK_ACOLYTE2', weight: 20 },
+      { category: 'combat', id: 'THE SCORCHSCALE BEHEMOTH', enemyId: 'A2B1_THE_SCORCHSCALE_BEHEMOTH', weight: 0 },
+      { category: 'combat', id: 'THE ASHBINDER PRIESTESS', enemyId: 'A2B2_THE_ASHBINDER_PRIESTESS', weight: 5 },
+    ],
+  },
+  act3: {
+    phase1: [
+      { category: 'combat', id: 'SNOW WARG', enemyId: 'SNOW_WARG', weight: 50 },
+      { category: 'combat', id: 'ICEBOUND CONSTRUC', enemyId: 'ICEBOUND_CONSTRUCT', weight: 50 },
+      { category: 'combat', id: 'SHROUDBOUND HERALD', enemyId: 'SHROUDBOUND_HERALD', weight: 45 },
+      { category: 'combat', id: 'DARK ACOLYTE 3', enemyId: 'DARK_ACOLYTE3', weight: 45 },
+      { category: 'combat', id: 'FROST ELEMENTAL', enemyId: 'FROST_ELEMENTAL', weight: 30 },
+      { category: 'combat', id: 'AVALANCHE BEHEMOUTH', enemyId: 'AVALANCHE_BEHEMOTH', weight: 30 },
+      { category: 'combat', id: 'FROSTCLAW ALPHA', enemyId: 'A3B1_FROSTCLAW_ALPHA', weight: 10 },
+    ],
+    phase2: [
+      { category: 'combat', id: 'SNOW WARG', enemyId: 'SNOW_WARG', weight: 5 },
+      { category: 'combat', id: 'ICEBOUND CONSTRUC', enemyId: 'ICEBOUND_CONSTRUCT', weight: 5 },
+      { category: 'combat', id: 'SHROUDBOUND HERALD', enemyId: 'SHROUDBOUND_HERALD', weight: 5 },
+      { category: 'combat', id: 'DARK ACOLYTE 3', enemyId: 'DARK_ACOLYTE3', weight: 15 },
+      { category: 'combat', id: 'FROST ELEMENTAL', enemyId: 'FROST_ELEMENTAL', weight: 25 },
+      { category: 'combat', id: 'AVALANCHE BEHEMOUTH', enemyId: 'AVALANCHE_BEHEMOTH', weight: 25 },
+      { category: 'combat', id: 'FROSTCLAW ALPHA', enemyId: 'A3B1_FROSTCLAW_ALPHA', weight: 0 },
+      { category: 'combat', id: 'ECLIPSED FROSTGUARD', enemyId: 'ECLIPSED_FROSTGUARD', weight: 30 },
+      { category: 'combat', id: 'KAELITHS WRAITH', enemyId: 'KAELITHS_WRAITH', weight: 30 },
+      { category: 'combat', id: 'CHILLREND COLOSSUS', enemyId: 'CHILLREND_COLOSSUS', weight: 20 },
+      { category: 'combat', id: 'THE BOUND MONK', enemyId: 'A3B2_THE_BOUND_MONK', weight: 10 },
+    ],
+  },
+  act4: {
+    phase1: [
+      { category: 'combat', id: 'SHADOW SPRITE', enemyId: 'SHADOW_SPRITE', weight: 50 },
+      { category: 'combat', id: 'CREEPING VINE', enemyId: 'CREEPING_VINE', weight: 50 },
+      { category: 'combat', id: 'PHANTOM STALKER', enemyId: 'PHANTOM_STALKER', weight: 40 },
+      { category: 'combat', id: 'ENEMY_DARK_AKOLYTE 4', enemyId: 'DARK_ACOLYTE4', weight: 25 },
+      { category: 'combat', id: 'THE WHISPERING ELDERTREE', enemyId: 'A4B1_THE_WHISPERING_ELDERTREE', weight: 10 },
+    ],
+    phase2: [
+      { category: 'combat', id: 'SHADOW SPRITE', enemyId: 'SHADOW_SPRITE', weight: 5 },
+      { category: 'combat', id: 'CREEPING VINE', enemyId: 'CREEPING_VINE', weight: 5 },
+      { category: 'combat', id: 'PHANTOM STALKER', enemyId: 'PHANTOM_STALKER', weight: 10 },
+      { category: 'combat', id: 'ENEMY_DARK_AKOLYTE 4', enemyId: 'DARK_ACOLYTE4', weight: 15 },
+      { category: 'combat', id: 'THE WHISPERING ELDERTREE', enemyId: 'A4B1_THE_WHISPERING_ELDERTREE', weight: 0 },
+      { category: 'combat', id: 'ECHOED GUARDIAN', enemyId: 'ECHOED_GUARDIAN', weight: 25 },
+      { category: 'combat', id: "Kaelith's Shadow", enemyId: 'KAELITHS_SHADOW', weight: 25 },
+      { category: 'combat', id: 'Kaelith s NIGHTMARE', enemyId: 'A4B2_KAELITHS_NIGHTMARE', weight: 5 },
+    ],
+  },
+  act5: {
+    phase1: [
+      { category: 'combat', id: 'ANCIENT SENTINEL', enemyId: 'ANCIENT_SENTINEL', weight: 50 },
+      { category: 'combat', id: 'COLLAPSED PHANTOM', enemyId: 'COLLAPSED_PHANTOM', weight: 50 },
+      { category: 'combat', id: 'SHADOW SPIDER', enemyId: 'SHADOW_SPIDER', weight: 40 },
+      { category: 'combat', id: 'CULT EXCAVATOR', enemyId: 'CULT_EXCAVATOR', weight: 35 },
+      { category: 'combat', id: 'OBSIDIAN MAW', enemyId: 'A5B1_THE_OBSIDIAN_MAW', weight: 10 },
+    ],
+    phase2: [
+      { category: 'combat', id: 'ANCIENT SENTINEL', enemyId: 'ANCIENT_SENTINEL', weight: 5 },
+      { category: 'combat', id: 'COLLAPSED PHANTOM', enemyId: 'COLLAPSED_PHANTOM', weight: 5 },
+      { category: 'combat', id: 'SHADOW SPIDER', enemyId: 'SHADOW_SPIDER', weight: 15 },
+      { category: 'combat', id: 'CULT EXCAVATOR', enemyId: 'CULT_EXCAVATOR', weight: 25 },
+      { category: 'combat', id: 'OBSIDIAN MAW', enemyId: 'A5B1_THE_OBSIDIAN_MAW', weight: 0 },
+      { category: 'combat', id: 'RUNE-WROUGHT TITAN', enemyId: 'RUNE_WROUGHT_TITAN', weight: 35 },
+      { category: 'combat', id: 'FORSAKEN ARCHIVIST', enemyId: 'THE_FORSAKEN_ARCHIVIST', weight: 35 },
+      { category: 'combat', id: 'KEEPER OF THE ABYSS', enemyId: 'A5B2_THE_KEEPER_OF_THE_ABYSS', weight: 5 },
+    ],
+  },
+  act6: {
+    phase1: [
+      { category: 'combat', id: 'GILDED WRETCH', enemyId: 'GILDED_WRETCH', weight: 50 },
+      { category: 'combat', id: 'SUNSTONE CONSTRUCT', enemyId: 'SUNSTONE_CONSTRUCT', weight: 50 },
+      { category: 'combat', id: 'SKYBORN HARBINGER', enemyId: 'SKYBORN_HARBINGER', weight: 35 },
+      { category: 'combat', id: 'SHARDBOUND ORACLE', enemyId: 'A6B1_THE_SHARDBOUND_ORACLE', weight: 10 },
+      { category: 'combat', id: "TYRANT'S ENFORCER", enemyId: 'TYRANTS_ENFORCER', weight: 5 },
+    ],
+    phase2: [
+      { category: 'combat', id: 'GILDED WRETCH', enemyId: 'GILDED_WRETCH', weight: 5 },
+      { category: 'combat', id: 'SUNSTONE CONSTRUCT', enemyId: 'SUNSTONE_CONSTRUCT', weight: 5 },
+      { category: 'combat', id: 'SKYBORN HARBINGER', enemyId: 'SKYBORN_HARBINGER', weight: 15 },
+      { category: 'combat', id: 'SHARDBOUND ORACLE', enemyId: 'A6B1_THE_SHARDBOUND_ORACLE', weight: 0 },
+      { category: 'combat', id: "TYRANT'S ENFORCER", enemyId: 'TYRANTS_ENFORCER', weight: 30 },
+      { category: 'combat', id: 'ECLIPSED CULT OPERATIVE', enemyId: 'ECLIPSED_CULT_OPERATIVE', weight: 25 },
+      { category: 'combat', id: 'SUNLIT PHANTOM', enemyId: 'SUNLIT_PHANTOM', weight: 25 },
+      { category: 'combat', id: 'TYRANT KING', enemyId: 'A6B2_THE_TYRANT_KING', weight: 5 },
+    ],
+  },
+  act7: {
+    phase1: [
+      { category: 'combat', id: 'STORMBOUND FIEND', enemyId: 'STORMBOUND_FIEND', weight: 50 },
+      { category: 'combat', id: 'STEPPE CRAWLER', enemyId: 'STEPPE_CRAWLER', weight: 50 },
+      { category: 'combat', id: 'ASH WRAITH', enemyId: 'ASH_WRAITH', weight: 40 },
+      { category: 'combat', id: 'STEPPE TITAN', enemyId: 'A7B1_THE_STEPPE_TITAN', weight: 10 },
+      { category: 'combat', id: 'CULT PYROMANCER', enemyId: 'CULT_PYROMANCER', weight: 15 },
+    ],
+    phase2: [
+      { category: 'combat', id: 'STORMBOUND FIEND', enemyId: 'STORMBOUND_FIEND', weight: 5 },
+      { category: 'combat', id: 'STEPPE CRAWLER', enemyId: 'STEPPE_CRAWLER', weight: 5 },
+      { category: 'combat', id: 'ASH WRAITH', enemyId: 'ASH_WRAITH', weight: 15 },
+      { category: 'combat', id: 'STEPPE TITAN', enemyId: 'A7B1_THE_STEPPE_TITAN', weight: 0 },
+      { category: 'combat', id: 'CULT PYROMANCER', enemyId: 'CULT_PYROMANCER', weight: 35 },
+      { category: 'combat', id: 'ECLIPSED MARAUDER', enemyId: 'ECLIPSED_MARAUDER', weight: 35 },
+      { category: 'combat', id: 'HERALD OF DESPAIR', enemyId: 'THE_HERALD_OF_DESPAIR', weight: 25 },
+      { category: 'combat', id: 'SHROUDBOUND HIGH PRIEST', enemyId: 'A7B2_THE_SHROUDBOUND_HIGH_PRIEST', weight: 5 },
+    ],
+  },
+  act8: {
+    phase1: [
+      { category: 'combat', id: 'REALITY FRAGMENTS', enemyId: 'REALITY_FRAGMENTS', weight: 50 },
+      { category: 'combat', id: 'ABYSSAL WISPS', enemyId: 'ABYSSAL_WISPS', weight: 50 },
+      { category: 'combat', id: 'COSMIC SENTINEL', enemyId: 'COSMIC_SENTINEL', weight: 35 },
+      { category: 'combat', id: 'ECLIPSE SHARDLINGS', enemyId: 'ECLIPSE_SHARDLINGS', weight: 25 },
+      { category: 'combat', id: 'RIFTBORN DEVOURER', enemyId: 'A8B1_THE_RIFTBORN_DEVOURER', weight: 10 },
+      { category: 'combat', id: 'VOID REVENANT', enemyId: 'VOID_REVENANT', weight: 5 },
+    ],
+    phase2: [
+      { category: 'combat', id: 'REALITY FRAGMENTS', enemyId: 'REALITY_FRAGMENTS', weight: 10 },
+      { category: 'combat', id: 'ABYSSAL WISPS', enemyId: 'ABYSSAL_WISPS', weight: 10 },
+      { category: 'combat', id: 'COSMIC SENTINEL', enemyId: 'COSMIC_SENTINEL', weight: 35 },
+      { category: 'combat', id: 'ECLIPSE SHARDLINGS', enemyId: 'ECLIPSE_SHARDLINGS', weight: 35 },
+      { category: 'combat', id: 'RIFTBORN DEVOURER', enemyId: 'A8B1_THE_RIFTBORN_DEVOURER', weight: 0 },
+      { category: 'combat', id: 'VOID REVENANT', enemyId: 'VOID_REVENANT', weight: 35 },
+      { category: 'combat', id: 'THE ECLIPSE AVATAR', enemyId: 'A8B2_THE_ECLIPSE_AVATAR', weight: 5 },
+    ],
+  },
+};
