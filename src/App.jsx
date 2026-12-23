@@ -1,163 +1,165 @@
-import React, { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import './App.css';
-import Game from './Game.jsx';
-import GameState from './GameState.js';
-import { loadGameState } from './GameUtils.js';
+import {
+  DEFAULT_GENDER,
+  DEFAULT_NAME,
+  GENDER_FEMALE,
+  GENDER_MALE,
+  HERO_ARCHETYPES,
+} from './data/constants.js';
+import { getHeroNeutralImage, img } from './assets/index.js';
+import { isSaveCompatible, loadGameState } from './engine/storage.js';
+import GameShell from './components/GameShell.jsx';
 
-import heroFemaleNeutral from './assets/images/hero/hero_female_neutral.jpg';
-import heroMaleNeutral from './assets/images/hero/hero_male_neutral.jpg';
+const TITLE_BG = img('backgrounds/background-default.jpg');
 
-function App() {
-  const [showGame, setShowGame] = useState(false);
-  const [heroName, setHeroName] = useState(GameState.DEFAULT_NAME);
-  const [gender, setGender] = useState(GameState.DEFAULT_GENDER);
+export default function App() {
+  const [inGame, setInGame] = useState(false);
+  const [heroName, setHeroName] = useState(DEFAULT_NAME);
+  const [gender, setGender] = useState(DEFAULT_GENDER);
   const [selectedSave, setSelectedSave] = useState(null);
   const [savedGames, setSavedGames] = useState({
-    [GameState.GENDER_MALE]: null,
-    [GameState.GENDER_FEMALE]: null,
+    [GENDER_MALE]: null,
+    [GENDER_FEMALE]: null,
   });
-  const [isSaveValid, setIsSaveValid] = useState({
-    [GameState.GENDER_MALE]: false,
-    [GameState.GENDER_FEMALE]: false,
-  });
+
+  const refreshSaves = () => {
+    setSavedGames({
+      [GENDER_MALE]: loadGameState(GENDER_MALE),
+      [GENDER_FEMALE]: loadGameState(GENDER_FEMALE),
+    });
+  };
 
   useEffect(() => {
-    // Load saved games for both genders
-    const maleSave = loadGameState(GameState.GENDER_MALE);
-    const femaleSave = loadGameState(GameState.GENDER_FEMALE);
-    setSavedGames({
-      [GameState.GENDER_MALE]: maleSave,
-      [GameState.GENDER_FEMALE]: femaleSave,
-    });
-
-    setIsSaveValid({
-      [GameState.GENDER_MALE]: maleSave && maleSave.compatability === GameState.COMPATABILITY,
-      [GameState.GENDER_FEMALE]: femaleSave && femaleSave.compatability === GameState.COMPATABILITY,
-    });
+    refreshSaves();
   }, []);
 
-  const handleNewGame = () => {
+  const handleStartNew = () => {
     setSelectedSave(null);
-    setShowGame(true);
+    setInGame(true);
   };
 
-  const handleContinue = () => {
-    if (selectedSave) {
-      setShowGame(true);
-    }
+  const handleContinue = (save) => {
+    if (!isSaveCompatible(save)) return;
+    setSelectedSave(save);
+    setGender(save.hero.gender);
+    setHeroName(save.hero.name || DEFAULT_NAME);
+    setInGame(true);
   };
 
-  const handleGenderSelection = (selectedGender) => {
-    setGender(selectedGender);
+  const handleExitToTitle = () => {
+    setInGame(false);
+    setSelectedSave(null);
+    refreshSaves();
   };
 
-  const handleSaveSelection = (selectedGender) => {
-    setSelectedSave(savedGames[selectedGender]);
-  };
-
-  if (showGame) {
+  if (inGame) {
     return (
-      <Game
-        heroName={heroName}
+      <GameShell
+        heroName={heroName.trim() || DEFAULT_NAME}
         gender={gender}
-        isGameRunning={true}
         savedGameState={selectedSave}
+        onExitToTitle={handleExitToTitle}
       />
     );
   }
 
   return (
     <div
-      className="container mx-auto p-4 shadow rounded"
-      style={{
-        width: '100%',
-        maxWidth: '800px',
-        backgroundColor: 'rgba(255, 255, 255, 0.35)',
-      }}
+      className="game-viewport title-viewport"
+      style={{ backgroundImage: TITLE_BG ? `url(${TITLE_BG})` : undefined }}
     >
-      {/* Title Header */}
-      <header className="text-center mb-4">
-        <h1 className="display-5 fw-bold text-primary">A React Adventure</h1>
-      </header>
+      <div className="game-scrim" />
 
-      {/* Gender Selection Section */}
-      <div className="mb-4">
-        <h2 className="h5 text-primary">Choose Your Character</h2>
-        <div className="d-flex justify-content-around">
-          {[GameState.GENDER_MALE, GameState.GENDER_FEMALE].map((option) => (
-            <div
-              key={option}
-              className={`card ${gender === option ? 'border-primary border-4' : ''}`}
-              style={{ width: '150px', cursor: 'pointer' }}
-              onClick={() => handleGenderSelection(option)}
-            >
-              <img
-                src={
-                  option === GameState.GENDER_MALE
-                    ? heroMaleNeutral
-                    : heroFemaleNeutral
-                }
-                className="card-img-top"
-                alt={`${option} character`}
-              />
-              <div className="card-body text-center">
-                <p className="card-text text-capitalize">
-                  {option === GameState.GENDER_MALE ? 'Bonus Critical Hit Chance, Critical Hit Damage' : 'Bonus Attack Speed, Evade Chance'}
-                </p>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
+      <main className="title-shell">
+        <header className="title-header">
+          <span className="title-kicker">ACTIVE-TIMING RPG</span>
+          <h1 className="title-heading">A React Adventure</h1>
+          <p className="title-tagline">Nail the timing. Chain combos. Break the Eclipse.</p>
+        </header>
 
-      {/* New Game Section */}
-      <div className="mb-4">
-        <button
-          className="btn btn-primary w-100"
-          onClick={handleNewGame}
-        >
-          Start New Game
-        </button>
-      </div>
+        {/* Archetype Selection */}
+        <section className="title-section">
+          <h2 className="title-section-label">Choose Your Hero</h2>
+          <div className="archetype-grid">
+            {[GENDER_MALE, GENDER_FEMALE].map((opt) => {
+              const arch = HERO_ARCHETYPES[opt];
+              const isSelected = gender === opt;
+              return (
+                <button
+                  key={opt}
+                  type="button"
+                  className={`archetype-card ${isSelected ? 'is-selected' : ''}`}
+                  onClick={() => setGender(opt)}
+                >
+                  <img
+                    src={getHeroNeutralImage(opt)}
+                    alt={`${arch.title} (${opt})`}
+                    className="archetype-portrait"
+                    draggable={false}
+                  />
+                  <div className="archetype-meta">
+                    <span className="archetype-title">{arch.title}</span>
+                    <span className="archetype-sub">{arch.summary}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
 
-      {/* Saved Games Section */}
-      <div className="mb-4">
-        <h2 className="h5 text-primary">Continue Saved Game</h2>
-        <div className="list-group">
-          {[GameState.GENDER_MALE, GameState.GENDER_FEMALE].map((option) => (
-            <button
-              key={option}
-              className={`list-group-item list-group-item-action ${
-                selectedSave && selectedSave.hero.gender === option
-                && isSaveValid[option]
-                  ? 'active'
-                  : ''
-              }`}
-              onClick={() => handleSaveSelection(option)}
-              disabled={ !(savedGames[option] && isSaveValid[option]) }
-            >
-              {savedGames[option]
-                ? isSaveValid[option]
-                  ? `Continue as ${savedGames[option].hero.name} (Level ${savedGames[option].hero.level})`
-                  : `${savedGames[option].hero.name} (Level ${savedGames[option].hero.level}) outdated!`
-                : `No saved game for ${option}`}
-            </button>
-          ))}
-        </div>
-      </div>
+          <label className="hero-name-field">
+            <span>Hero Name</span>
+            <input
+              type="text"
+              value={heroName}
+              maxLength={22}
+              onChange={(e) => setHeroName(e.target.value)}
+              placeholder={DEFAULT_NAME}
+            />
+          </label>
 
-      {/* Continue Button */}
-      <div className="mb-4">
-        <button
-          className="btn btn-success w-100"
-          onClick={handleContinue}
-          disabled={!selectedSave}
-        >
-          Continue
-        </button>
-      </div>
+          <button
+            type="button"
+            className="rpg-btn rpg-btn-primary btn-start-game"
+            onClick={handleStartNew}
+          >
+            ⚔ Start New Adventure
+          </button>
+        </section>
+
+        {/* Continue Saved Game */}
+        <section className="title-section">
+          <h2 className="title-section-label">Saved Expeditions</h2>
+          <div className="saves-list">
+            {[GENDER_MALE, GENDER_FEMALE].map((opt) => {
+              const save = savedGames[opt];
+              const compatible = isSaveCompatible(save);
+              const arch = HERO_ARCHETYPES[opt];
+              return (
+                <button
+                  key={opt}
+                  type="button"
+                  className={`save-slot-btn ${compatible ? 'is-valid' : 'is-empty'}`}
+                  disabled={!compatible}
+                  onClick={() => handleContinue(save)}
+                >
+                  <div className="save-slot-left">
+                    <strong>{save ? save.hero?.name || arch.title : `${arch.title} Slot`}</strong>
+                    <span>
+                      {save
+                        ? compatible
+                          ? `Level ${save.hero.level} · Act ${save.acts_progression}`
+                          : `Level ${save.hero?.level ?? '?'} (Outdated save — start fresh)`
+                        : 'Empty slot'}
+                    </span>
+                  </div>
+                  {compatible && <span className="save-slot-go">Continue →</span>}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      </main>
     </div>
   );
 }
-
-export default App;

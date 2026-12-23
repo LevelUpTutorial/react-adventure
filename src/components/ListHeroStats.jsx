@@ -1,89 +1,102 @@
+/* Displays derived hero stats, upgrade caps, and touch-friendly +/- stat respec controls. */
+import PropTypes from 'prop-types';
 import {
+  MAX_LEVEL,
+  UPGRADE_LIMITS,
   UPGRADE_DAMAGE,
   UPGRADE_MAX_HEALTH,
   UPGRADE_CRIT_CHANCE,
   UPGRADE_CRIT_DAMAGE,
   UPGRADE_EVADE_CHANCE,
   UPGRADE_ATTACK_SPEED,
-} from './../GameUtils.js';
-import GameState from './../GameState.js';
-import buttonPlus from "./../assets/images/button_plus.jpg"; 
-import buttonMinus from "./../assets/images/button_minus.jpg";
+} from '../data/constants.js';
 
-const ListHeroStats = ({ gameState, handleUpgrade, handleRefund, showButtons = false }) => {
-  if (!gameState || !gameState.hero) return null;
+const STAT_ROWS = [
+  { label: 'Attack', key: 'attack', suffix: '', upgradeKey: UPGRADE_DAMAGE },
+  { label: 'Max Health', key: 'health_full', suffix: '', upgradeKey: UPGRADE_MAX_HEALTH },
+  { label: 'Crit Chance', key: 'crit_chance', suffix: '%', upgradeKey: UPGRADE_CRIT_CHANCE },
+  { label: 'Crit Damage', key: 'crit_damage', suffix: '%', upgradeKey: UPGRADE_CRIT_DAMAGE },
+  { label: 'Evade Chance', key: 'evade_chance', suffix: '%', upgradeKey: UPGRADE_EVADE_CHANCE },
+  { label: 'Cooldown', key: 'attack_speed', suffix: 'ms', upgradeKey: UPGRADE_ATTACK_SPEED },
+];
 
-  const heroHPCramped = Math.ceil(Math.max(0, gameState.hero.health));
-
-  const statElements = [
-  { label: "Attack", key: "attack", upgradeKey: UPGRADE_DAMAGE },
-  { label: "Health", key: "health_full", upgradeKey: UPGRADE_MAX_HEALTH },
-  { label: "Crit Chance", key: "crit_chance", upgradeKey: UPGRADE_CRIT_CHANCE },
-  { label: "Crit Damage", key: "crit_damage", upgradeKey: UPGRADE_CRIT_DAMAGE },
-  { label: "Evade Chance", key: "evade_chance", upgradeKey: UPGRADE_EVADE_CHANCE },
-  { label: "Attack Cooldown", key: "attack_speed", upgradeKey: UPGRADE_ATTACK_SPEED },
-  ];
+export default function ListHeroStats({
+  hero,
+  heroStats,
+  onUpgrade,
+  onRefund,
+  showButtons = false,
+}) {
+  if (!hero || !heroStats) return null;
 
   return (
-    <div className="d-flex flex-column align-items-center text-center">
-      <p>
-        <strong>Level:</strong> {gameState.hero.level}
-        {gameState.hero.level >= GameState.MAX_LEVEL ? " (max)" : ""}
-      </p>
-      <p>
-        <strong>Unspent Stat Points:</strong> {gameState.hero.unspent_points}
-      </p>
+    <div className="stats-panel">
+      <div className="stats-summary-bar">
+        <span>
+          <strong>Level {hero.level}</strong>
+          {hero.level >= MAX_LEVEL ? ' (MAX)' : ''}
+        </span>
+        <span className={`unspent-pill ${hero.unspent_points > 0 ? 'has-points' : ''}`}>
+          Unspent Points: <strong>{hero.unspent_points}</strong>
+        </span>
+      </div>
 
-      {statElements.map((stat) => (
-        <div key={stat.upgradeKey} className="d-flex align-items-center justify-content-center mb-2">
-          <span style={{ width: "200px", textAlign: "right" }}>
-            <strong>{stat.label}:</strong> {Math.round((gameState.hero[stat.key] || 0) * 100) / 100}{" "}
-            ({gameState.hero.upgradeCounts[stat.upgradeKey]}/{GameState.UPGRADE_LIMITS[stat.upgradeKey]})
-          </span>
+      <div className="stats-list">
+        {STAT_ROWS.map((stat) => {
+          const count = hero.upgradeCounts?.[stat.upgradeKey] || 0;
+          const limit = UPGRADE_LIMITS[stat.upgradeKey];
+          const value = Math.round((heroStats[stat.key] || 0) * 100) / 100;
 
-          {showButtons && (
-            <>
-              {/* Plus Button */}
-              <button
-                className="btn btn-light mx-2"
-                style={{ width: "40px", height: "40px", padding: 0 }} // Ensure padding is removed
-                onClick={() => handleUpgrade(stat.upgradeKey)}
-                disabled={
-                  gameState.hero.unspent_points <= 0 ||
-                  gameState.hero.upgradeCounts[stat.upgradeKey] >= GameState.UPGRADE_LIMITS[stat.upgradeKey]
-                }
-              >
-              <img
-                src={buttonPlus}
-                alt="+"
-                style={{ display: "block", width: "100%", height: "100%" }} // Block display ensures it fills the button
-              />
-              </button>
-              {/* Minus Button */}
-              <button
-                className="btn btn-light mx-2"
-                style={{ width: "40px", height: "40px", padding: 0 }}
-                onClick={() => handleRefund(stat.upgradeKey)}
-                disabled={gameState.hero.upgradeCounts[stat.upgradeKey] <= 0}
-              >
-                <img src={buttonMinus} alt="-" style={{ display: "block", width: "100%", height: "100%" }} />
-              </button>
-            </>
-          )}
-        </div>
-      ))}
+          return (
+            <div key={stat.upgradeKey} className="stat-row">
+              <div className="stat-row-info">
+                <span className="stat-row-label">{stat.label}</span>
+                <span className="stat-row-value">
+                  {value}{stat.suffix}{' '}
+                  <small className="stat-row-cap">({count}/{limit})</small>
+                </span>
+              </div>
 
-      <p>
-        <strong>Bonus Damage:</strong> {Math.round(gameState.hero.bonus_damage * 100) / 100}%
-      </p>
-      <p>
-        <strong>Damage Reduction:</strong> {Math.round(gameState.hero.damage_reduction * 100) / 100}%
-      </p>
-      <p>
-        <strong>Damage Reflection:</strong> {Math.round(gameState.hero.reflect_damage * 100) / 100}%
-      </p>
+              {showButtons && (
+                <div className="stat-row-actions">
+                  <button
+                    type="button"
+                    className="stat-step-btn is-minus"
+                    onClick={() => onRefund(stat.upgradeKey)}
+                    disabled={count <= 0}
+                    aria-label={`Refund ${stat.label}`}
+                  >
+                    −
+                  </button>
+                  <button
+                    type="button"
+                    className="stat-step-btn is-plus"
+                    onClick={() => onUpgrade(stat.upgradeKey)}
+                    disabled={hero.unspent_points <= 0 || count >= limit}
+                    aria-label={`Upgrade ${stat.label}`}
+                  >
+                    +
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="secondary-stats">
+        <span>Bonus Dmg: <strong>{heroStats.bonus_damage}%</strong></span>
+        <span>Dmg Reduction: <strong>{heroStats.damage_reduction}%</strong></span>
+        <span>Reflect: <strong>{heroStats.reflect_damage}%</strong></span>
+      </div>
     </div>
   );
-};
+}
 
-export default ListHeroStats;
+ListHeroStats.propTypes = {
+  hero: PropTypes.object.isRequired,
+  heroStats: PropTypes.object.isRequired,
+  onUpgrade: PropTypes.func,
+  onRefund: PropTypes.func,
+  showButtons: PropTypes.bool,
+};

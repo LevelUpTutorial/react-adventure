@@ -1,179 +1,122 @@
-import { useState } from "react";
-import { getItemImage } from './../GameUtils.js';
-import ListHeroStats from "./ListHeroStats";
-import {
-  UPGRADE_DAMAGE,
-  UPGRADE_MAX_HEALTH,
-  UPGRADE_CRIT_CHANCE,
-  UPGRADE_CRIT_DAMAGE,
-  UPGRADE_EVADE_CHANCE,
-  UPGRADE_ATTACK_SPEED,
-  DAMAGE_INCREMENT,
-  MAX_HEALTH_INCREMENT,
-  CRIT_CHANCE_INCREMENT,
-  CRIT_DAMAGE_INCREMENT,
-  EVADE_CHANCE_INCREMENT,
-  ATTACK_SPEED_DECREASE,
-} from './../GameUtils.js';
-import GameState from './../GameState.js';
+/* Character Equipment 3x3 Grid & Stat Respec modal.
+ * Fixes legacy Rules-of-Hooks violation (useState is now unconditionally called at top level). */
+import { useState } from 'react';
+import PropTypes from 'prop-types';
+import { getItemImage } from '../assets/index.js';
+import { RARITY_META } from '../data/items.js';
+import ListHeroStats from './ListHeroStats.jsx';
 
-const CharacterInventoryDialog = ({ show, gameState, onClose, setGameState }) => {
+export default function CharacterInventoryDialog({
+  show,
+  hero,
+  heroStats,
+  onClose,
+  onUpgradeStat,
+  onRefundStat,
+}) {
+  const [selectedSlot, setSelectedSlot] = useState(null);
+
   if (!show) return null;
 
-  const { hero } = gameState;
-
-  // Define Inventory Grid Slots
   const inventoryGrid = [
-    [null, hero.helm, hero.amulet],
-    [hero.sword, hero.armor, hero.ring],
-    [null, hero.boots, null],
+    [null, { slot: 'helm', item: hero.helm }, { slot: 'amulet', item: hero.amulet }],
+    [{ slot: 'sword', item: hero.sword }, { slot: 'armor', item: hero.armor }, { slot: 'ring', item: hero.ring }],
+    [null, { slot: 'boots', item: hero.boots }, null],
   ];
 
-  // State to track the selected item for showing description
-  const [selectedItem, setSelectedItem] = useState(null);
-
-  // Function to toggle selected item
-  const handleItemClick = (item) => {
-    if (selectedItem === item) {
-      setSelectedItem(null); // Deselect if the same item is clicked
-    } else {
-      setSelectedItem(item); // Set the new selected item
-    }
-  };
-
-  // Function to get rarity-based border color
-  const getRarityBorderClass = (rarity) => {
-    const classes = {
-      common: "border-secondary",
-      uncommon: "border-success",
-      rare: "border-primary",
-      epic: "border-purple",
-      legendary: "border-dark-orange",
-      perfectLegendary: "border-dark-orange",
-    };
-    return classes[rarity] || "border-muted";
-  };
-
-  // Handle Stat Upgrade
-  const handleUpgrade = (statKey) => {
-    setGameState((prevState) => {
-      const hero = prevState.hero;
-      if (hero.unspent_points > 0 && hero.upgradeCounts[statKey] < GameState.UPGRADE_LIMITS[statKey]) {
-        hero.upgradeCounts[statKey] += 1;
-        hero.unspent_points -= 1;
-
-        if (statKey === UPGRADE_DAMAGE) {
-          hero.attack += DAMAGE_INCREMENT;
-        } else if (statKey === UPGRADE_MAX_HEALTH) {
-          hero.health_full += MAX_HEALTH_INCREMENT;
-          hero.health = hero.health_full;
-        } else if (statKey === UPGRADE_CRIT_CHANCE) {
-          hero.crit_chance += CRIT_CHANCE_INCREMENT;
-        } else if (statKey === UPGRADE_CRIT_DAMAGE) {
-          hero.crit_damage += CRIT_DAMAGE_INCREMENT;
-        } else if (statKey === UPGRADE_EVADE_CHANCE) {
-          hero.evade_chance += EVADE_CHANCE_INCREMENT;
-        } else if (statKey === UPGRADE_ATTACK_SPEED) {
-          hero.attack_speed -= ATTACK_SPEED_DECREASE;
-          hero.attack_cooldown = hero.attack_speed;
-        }
-      }
-      return { ...prevState, hero };
-    });
-  };
-
-  // Handle Stat Refund
-  const handleRefund = (statKey) => {
-    setGameState((prevState) => {
-      const hero = prevState.hero;
-      if (hero.upgradeCounts[statKey] > 0) {
-        hero.upgradeCounts[statKey] -= 1;
-        hero.unspent_points += 1;
-
-        if (statKey === UPGRADE_DAMAGE) {
-          hero.attack -= DAMAGE_INCREMENT;
-        } else if (statKey === UPGRADE_MAX_HEALTH) {
-          hero.health_full -= MAX_HEALTH_INCREMENT;
-          hero.health = hero.health_full;
-        } else if (statKey === UPGRADE_CRIT_CHANCE) {
-          hero.crit_chance -= CRIT_CHANCE_INCREMENT;
-        } else if (statKey === UPGRADE_CRIT_DAMAGE) {
-          hero.crit_damage -= CRIT_DAMAGE_INCREMENT;
-        } else if (statKey === UPGRADE_EVADE_CHANCE) {
-          hero.evade_chance -= EVADE_CHANCE_INCREMENT;
-        } else if (statKey === UPGRADE_ATTACK_SPEED) {
-          hero.attack_speed += ATTACK_SPEED_DECREASE;
-          hero.attack_cooldown = hero.attack_speed;
-        }
-      }
-      return { ...prevState, hero };
-    });
-  };
+  const inspectedItem = selectedSlot ? hero[selectedSlot] : null;
+  const inspectedMeta = inspectedItem ? (RARITY_META[inspectedItem.itemRarity] || RARITY_META.common) : null;
 
   return (
-    <div className="modal show d-block" tabIndex="-1">
-      <div className="modal-dialog modal-lg">
-        <div className="modal-content">
-          <div className="modal-header bg-danger">
-            <h5 className="modal-title text-white">Character Inventory</h5>
-            <button type="button" className="btn-close" onClick={onClose}></button>
+    <div className="rpg-modal-backdrop" onClick={onClose}>
+      <div
+        className="rpg-modal inventory-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Stats and Inventory"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="rpg-modal-header inventory-header">
+          <div>
+            <h3 className="rpg-modal-title">Stats &amp; Inventory</h3>
+            <span className="inventory-sub">Tap a gear slot to inspect · Free stat respec in City</span>
           </div>
-          <div className="modal-body d-flex justify-content-center">
-            {/* Inventory Grid */}
-            <div className="container d-flex flex-column">
-              {inventoryGrid.map((row, rowIndex) => (
-                <div className="d-flex justify-content-evenly" key={rowIndex}>
-                  {row.map((item, colIndex) => (
-                    <div 
-                      key={colIndex} 
-                      className={`inventory-slot border ${item ? getRarityBorderClass(item.itemRarity) : "border-secondary"} d-flex flex-column align-items-center`}
-                      style={{ 
-                        width: "120px", 
-                        height: selectedItem === item ? "auto" : "120px", // Expand slot for selected item
-                        backgroundColor: "#2c2f33", 
-                        borderWidth: "8px", 
-                        borderStyle: "solid",  
+          <button type="button" className="rpg-close-btn" onClick={onClose} aria-label="Close">
+            ✕
+          </button>
+        </div>
+
+        <div className="rpg-modal-body inventory-body">
+          {/* 3x3 Equipment Grid */}
+          <div className="equip-grid">
+            {inventoryGrid.map((row, rIdx) => (
+              <div className="equip-row" key={rIdx}>
+                {row.map((cell, cIdx) => {
+                  if (!cell) {
+                    return <div key={cIdx} className="equip-slot is-empty" />;
+                  }
+                  const meta = RARITY_META[cell.item.itemRarity] || RARITY_META.common;
+                  const isSelected = selectedSlot === cell.slot;
+                  return (
+                    <button
+                      key={cIdx}
+                      type="button"
+                      className={`equip-slot ${isSelected ? 'is-selected' : ''}`}
+                      style={{
+                        borderColor: meta.color,
+                        boxShadow: isSelected ? `0 0 18px ${meta.glow}` : undefined,
                       }}
-                      onClick={() => handleItemClick(item)}
+                      onClick={() => setSelectedSlot(isSelected ? null : cell.slot)}
                     >
-                      {item ? (
-                        <>
-                          <img 
-                            src={getItemImage(item)} 
-                            alt={item.itemType} 
-                            className="img-fluid" 
-                            style={{ width: "auto", height: "auto" }} 
-                          />
-                          {selectedItem === item && item.statDescriptions && (
-                            <p className="text-white text-center mt-1" style={{ fontSize: "12px", lineHeight: "1.2" }}>
-                              {item.statDescriptions.join(" • ")}
-                            </p>
-                          )}
-                        </>
-                      ) : null}
-                    </div>
-                  ))}
-                </div>
-              ))}
+                      <img src={getItemImage(cell.item)} alt={cell.item.itemType} draggable={false} />
+                      <span className="equip-slot-label">{cell.item.itemType}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+
+          {/* Selected Gear Inspector */}
+          {inspectedItem && inspectedMeta && (
+            <div className="item-inspector" style={{ borderColor: inspectedMeta.color }}>
+              <div className="item-inspector-head">
+                <strong>{inspectedItem.itemType}</strong>
+                <span style={{ color: inspectedMeta.color }}>{inspectedMeta.label}</span>
+              </div>
+              <div className="item-inspector-stats">
+                {(inspectedItem.statDescriptions || []).map((desc, idx) => (
+                  <span key={idx}>{desc}</span>
+                ))}
+              </div>
             </div>
-          </div>
-          {/* Centered Hero Stats Section */}
-          <div className="mt-1">
-            <ListHeroStats
-              gameState={gameState}
-              handleUpgrade={handleUpgrade}
-              handleRefund={handleRefund}
-              showButtons={true}
-            />
-          </div>
-          {/* Centered Close Button */}
-          <div className="modal-footer d-flex justify-content-center">
-            <button className="btn btn-secondary" onClick={onClose}>Close</button>
-          </div>
+          )}
+
+          {/* Hero Stats & Respec Controls */}
+          <ListHeroStats
+            hero={hero}
+            heroStats={heroStats}
+            onUpgrade={onUpgradeStat}
+            onRefund={onRefundStat}
+            showButtons
+          />
+        </div>
+
+        <div className="rpg-modal-footer">
+          <button type="button" className="rpg-btn rpg-btn-primary" onClick={onClose}>
+            Done
+          </button>
         </div>
       </div>
     </div>
   );
-};
+}
 
-export default CharacterInventoryDialog;
+CharacterInventoryDialog.propTypes = {
+  show: PropTypes.bool.isRequired,
+  hero: PropTypes.object.isRequired,
+  heroStats: PropTypes.object.isRequired,
+  onClose: PropTypes.func.isRequired,
+  onUpgradeStat: PropTypes.func.isRequired,
+  onRefundStat: PropTypes.func.isRequired,
+};

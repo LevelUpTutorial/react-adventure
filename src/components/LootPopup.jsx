@@ -1,104 +1,97 @@
-import { getItemImage } from './../GameUtils.js';
+/* Mobile-first side-by-side Equipped vs. Dropped gear comparison modal. */
+import PropTypes from 'prop-types';
+import { getItemImage } from '../assets/index.js';
+import { ITEM_SLOT_KEYS, RARITY_META } from '../data/items.js';
 
-const LootPopup = ({ show, gameState, newItem, onEquip, onKeep }) => {
-  if (!show) return null; // Don't render the popup if not visible
+export default function LootPopup({ show, hero, newItem, onEquip, onKeep }) {
+  if (!show || !newItem) return null;
 
-  // Determine the currently equipped item based on type
-  let currentItem = null;
+  const slotKey = ITEM_SLOT_KEYS[newItem.itemType];
+  const currentItem = slotKey ? hero[slotKey] : null;
+  if (!currentItem) return null;
 
-  if (newItem.itemType === "Armor") {
-    currentItem = gameState.hero.armor;
-  } else if (newItem.itemType === "Helm") {
-    currentItem = gameState.hero.helm;
-  } else if (newItem.itemType === "Boots") {
-    currentItem = gameState.hero.boots;
-  } else if (newItem.itemType === "Ring") {
-    currentItem = gameState.hero.ring;
-  } else if (newItem.itemType === "Amulet") {
-    currentItem = gameState.hero.amulet;
-  } else if (newItem.itemType === "Sword") {
-    currentItem = gameState.hero.sword;
-  } else {
-    console.error(`Unknown item type: ${newItem.itemType}`);
-    return null;
-  }
+  const statKeys = Object.keys(newItem.itemStats || {});
+  const isSingleStat = statKeys.length === 1;
+  const primaryKey = statKeys[0];
+  const isBetter = isSingleStat
+    && (newItem.itemStats[primaryKey] || 0) > (currentItem.itemStats?.[primaryKey] || 0);
 
-  // Determine if the new item is better (only applicable if it has one stat)
-  const isSingleStat = Object.keys(newItem.itemStats).length === 1;
-  const primaryStatKey = Object.keys(newItem.itemStats)[0]; // First stat key
-  const isBetter = isSingleStat && newItem.itemStats[primaryStatKey] > (currentItem.itemStats[primaryStatKey] || 0);
-
-  // Function to get rarity-based classNames
-  const getRarityClass = (rarity, type) => {
-    const classes = {
-      common: { text: "text-secondary", bg: "bg-secondary", border: "border-secondary" },
-      uncommon: { text: "text-success", bg: "bg-success", border: "border-success" },
-      rare: { text: "text-primary", bg: "bg-primary", border: "border-primary" },
-      epic: { text: "text-purple", bg: "bg-purple", border: "border-purple" },
-      legendary: { text: "text-dark-orange", bg: "bg-dark-orange", border: "border-dark-orange" },
-      perfectLegendary: { text: "text-dark-orange", bg: "bg-dark-orange", border: "border-dark-orange" },
-    };
-    return classes[rarity] ? classes[rarity][type] : "text-muted bg-light border-muted";
-  };
-
-  // Rarity-based classes
-  const oldRarityClass = getRarityClass(currentItem.itemRarity, "text");
-  const newRarityClass = getRarityClass(newItem.itemRarity, "text");
-  const newRarityBgClass = getRarityClass(newItem.itemRarity, "bg");
-  const oldRarityBdClass = getRarityClass(currentItem.itemRarity, "border");
-  const newRarityBdClass = getRarityClass(newItem.itemRarity, "border");
+  const oldMeta = RARITY_META[currentItem.itemRarity] || RARITY_META.common;
+  const newMeta = RARITY_META[newItem.itemRarity] || RARITY_META.common;
 
   return (
-    <div className="modal show d-block" tabIndex="-1">
-      <div className="modal-dialog modal-lg">
-        <div className="modal-content">
-          <div className={`modal-header ${newRarityBgClass}`}>
-            <h5 className="modal-title text-white">You found...</h5>
+    <div className="rpg-modal-backdrop">
+      <div className="rpg-modal loot-modal" role="dialog" aria-modal="true" aria-label={`New ${newItem.itemType}`}>
+        <div
+          className="rpg-modal-header"
+          style={{ background: newMeta.bg }}
+        >
+          <div>
+            <span className="loot-kicker">{newMeta.label} Drop</span>
+            <h3 className="rpg-modal-title">New {newItem.itemType}</h3>
           </div>
-          <div className="modal-body d-flex justify-content-around align-items-center">
-            {/* Current Item */}
-            <div className="text-center">
-              <h5>Equipped</h5>
-              <img
-                src={getItemImage(currentItem)}
-                alt="Current Item"
-                className={`img-fluid mb-3 rounded ${oldRarityBdClass}`}
-                style={{ maxWidth: "100px", borderWidth: "4px", borderStyle: "solid" }}
-              />
-              <p><strong>Rarity:</strong> <span className={oldRarityClass}>{currentItem.itemRarity}</span></p>
-              {currentItem.statDescriptions.map((desc, index) => (
-                <p key={index}><strong>{desc}</strong></p>
-              ))}
+          {isSingleStat && (
+            <span className={`loot-verdict ${isBetter ? 'is-upgrade' : 'is-downgrade'}`}>
+              {isBetter ? '▲ Upgrade' : '▼ Lower'}
+            </span>
+          )}
+        </div>
+
+        <div className="loot-compare-grid">
+          {/* Equipped Item */}
+          <div className="loot-item-col">
+            <span className="loot-col-heading">Equipped</span>
+            <div className="loot-icon-frame" style={{ borderColor: oldMeta.color, boxShadow: `0 0 14px ${oldMeta.glow}` }}>
+              <img src={getItemImage(currentItem)} alt="Equipped item" draggable={false} />
             </div>
-            {/* New Item */}
-            <div className="text-center">
-              <h5>New {newItem.itemType}</h5>
-              <img
-                src={getItemImage(newItem)}
-                alt="New Item"
-                className={`img-fluid mb-3 rounded ${newRarityBdClass}`}
-                style={{ maxWidth: "100px", borderWidth: "4px", borderStyle: "solid" }}
-              />
-              <p><strong>Rarity:</strong> <span className={newRarityClass}>{newItem.itemRarity}</span></p>
-              {newItem.statDescriptions.map((desc, index) => (
-                <p key={index} className="">
-                  <strong>{desc}</strong>
-                </p>
+            <span className="loot-rarity" style={{ color: oldMeta.color }}>{oldMeta.label}</span>
+            <div className="loot-stats-list">
+              {(currentItem.statDescriptions || []).map((desc, idx) => (
+                <p key={idx}>{desc}</p>
               ))}
             </div>
           </div>
-          <div className="modal-footer">
-            <button className={`btn ${isSingleStat ? (isBetter ? "btn-secondary" : "btn-success") : "btn-success"}`} onClick={onKeep}>
-              Keep Equipped
-            </button>
-            <button className={`btn ${isSingleStat ? (!isBetter ? "btn-secondary" : "btn-success") : "btn-success"}`} onClick={onEquip}>
-              Equip New {newItem.itemType}
-            </button>
+
+          {/* New Item */}
+          <div className="loot-item-col is-new">
+            <span className="loot-col-heading">New {newItem.itemType}</span>
+            <div className="loot-icon-frame" style={{ borderColor: newMeta.color, boxShadow: `0 0 18px ${newMeta.glow}` }}>
+              <img src={getItemImage(newItem)} alt="New item" draggable={false} />
+            </div>
+            <span className="loot-rarity" style={{ color: newMeta.color }}>{newMeta.label}</span>
+            <div className="loot-stats-list">
+              {(newItem.statDescriptions || []).map((desc, idx) => (
+                <p key={idx}>{desc}</p>
+              ))}
+            </div>
           </div>
+        </div>
+
+        <div className="loot-actions">
+          <button
+            type="button"
+            className={`rpg-btn ${isSingleStat && !isBetter ? 'rpg-btn-primary' : 'rpg-btn-secondary'}`}
+            onClick={onKeep}
+          >
+            Keep Equipped
+          </button>
+          <button
+            type="button"
+            className={`rpg-btn ${isSingleStat && !isBetter ? 'rpg-btn-secondary' : 'rpg-btn-success'}`}
+            onClick={onEquip}
+          >
+            Equip {newItem.itemType}
+          </button>
         </div>
       </div>
     </div>
   );
-};
+}
 
-export default LootPopup;
+LootPopup.propTypes = {
+  show: PropTypes.bool.isRequired,
+  hero: PropTypes.object.isRequired,
+  newItem: PropTypes.object,
+  onEquip: PropTypes.func.isRequired,
+  onKeep: PropTypes.func.isRequired,
+};
