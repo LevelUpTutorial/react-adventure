@@ -5,8 +5,7 @@ import { useCallback, useRef } from 'react';
 import PropTypes from 'prop-types';
 import { getEnchantment } from '../data/enchantments.js';
 import { SKILL_LIST } from '../data/skills.js';
-import { getComboEscalation } from '../engine/combat.js';
-import TimingBar from './TimingBar.jsx';
+import ClashTimingBar from './ClashTimingBar.jsx';
 
 export default function CombatControls({
   gameState,
@@ -18,6 +17,7 @@ export default function CombatControls({
   parryLockoutRef,
   chargeStartRef,
   isPaused,
+  onParryStateChange,
   onStrikePress,
   onStrikeRelease,
   onCounter,
@@ -31,15 +31,19 @@ export default function CombatControls({
   const counterBtnRef = useRef(null);
   const counterSubRef = useRef(null);
 
+  const enemy = gameState.active_enemy;
   const ench = getEnchantment(gameState.hero.current_enchantment);
-  const escalation = getComboEscalation(gameState.attack_combo);
   const readySkillsCount = SKILL_LIST.filter((s) => gameState.attack_combo >= s.comboCost).length;
   const xpPct = Math.max(0, Math.min(100, (gameState.hero.xp / gameState.hero.xp_to_levelup) * 100));
-  const isCombatActive = Boolean(gameState.hero.isInCombat && gameState.active_enemy && !isPaused);
+  const isCombatActive = Boolean(gameState.hero.isInCombat && enemy && !isPaused);
   const isHeavyClass = heroStats.mechanicId === 'heavy_charge';
   const isFollowup = Boolean(gameState.followup_active);
-  const isCounterStance = gameState.active_enemy?.stance_state === 'active';
+  const isCounterStance = enemy?.stance_state === 'active';
   const disruptionType = gameState.disruption?.type || null;
+  const enemyTotalSpeed = enemy
+    ? (enemy.current_max_cd || (enemy.attack_speed + (enemy.status?.slowed || 0)))
+    : 1200;
+  const isEnemySlowed = Boolean(enemy && (enemy.status?.slowed || 0) > 0);
 
   const defaultStrikeHint = isCounterStance
     ? '⚠ HOLD FIRE! (REFLECTS)'
@@ -77,7 +81,7 @@ export default function CombatControls({
     }
   }, [defaultStrikeHint]);
 
-  // Sync live Parry telegraph directly onto the Counter button DOM dataset (no React re-renders)
+  // Sync live Parry telegraph directly onto the Counter button DOM & enemy portrait (no React re-renders)
   const handleParryStateChange = useCallback((parryState) => {
     if (counterBtnRef.current) {
       counterBtnRef.current.dataset.parry = parryState;
@@ -91,7 +95,10 @@ export default function CombatControls({
         counterSubRef.current.textContent = isHeavyClass ? 'Parry (+Shield)' : 'Parry on Flash';
       }
     }
-  }, [isHeavyClass]);
+    if (onParryStateChange) {
+      onParryStateChange(parryState);
+    }
+  }, [isHeavyClass, onParryStateChange]);
 
   const handleStrikePointerDown = (e) => {
     e.preventDefault();
@@ -117,21 +124,22 @@ export default function CombatControls({
 
   return (
     <div className="combat-dock" onContextMenu={(e) => e.preventDefault()}>
-      {/* Live Timing Gauge right above the thumb buttons */}
-      <TimingBar
+      {/* Unified Center-Converging Clash Bar right above the thumb buttons */}
+      <ClashTimingBar
         heroCooldownRef={heroCooldownRef}
         attackSpeed={effectiveAttackSpeed}
         timingCenter={gameState.timing_center}
         isFollowup={isFollowup}
         disruptionType={disruptionType}
-        speedMultiplier={escalation.speedMultiplier}
         isActive={isCombatActive}
         onZoneChange={handleZoneChange}
         chargeStartRef={chargeStartRef}
         onChargeUpdate={handleChargeUpdate}
         enemyCooldownRef={enemyCooldownRef}
+        enemyTotalSpeed={enemyTotalSpeed}
         parryWindowMs={parryWindowMs}
         parryLockoutRef={parryLockoutRef}
+        isEnemySlowed={isEnemySlowed}
         onParryStateChange={handleParryStateChange}
       />
 
@@ -174,7 +182,7 @@ export default function CombatControls({
         </button>
       </div>
 
-      {/* Secondary Utility Row */}
+      {/* Secondary Utility Row: Enchant (Left) · City (Center) · Skills (Right) */}
       <div className="utility-row">
         <button
           type="button"
@@ -188,6 +196,15 @@ export default function CombatControls({
 
         <button
           type="button"
+          className="btn-utility btn-city-retreat"
+          title="Return to City (restores full HP, resets current Act gauntlet)"
+          onClick={onReturnToCity}
+        >
+          🏰 City
+        </button>
+
+        <button
+          type="button"
           className={`btn-utility btn-skills ${readySkillsCount > 0 ? 'is-ready' : ''}`}
           onClick={onOpenSkills}
         >
@@ -197,15 +214,6 @@ export default function CombatControls({
           ) : (
             <span className="skills-cost-hint">5x+</span>
           )}
-        </button>
-
-        <button
-          type="button"
-          className="btn-utility btn-city-retreat"
-          title="Return to City (restores full HP, resets current Act gauntlet)"
-          onClick={onReturnToCity}
-        >
-          🏰 City
         </button>
       </div>
 
@@ -230,6 +238,7 @@ CombatControls.propTypes = {
   parryLockoutRef: PropTypes.shape({ current: PropTypes.number }),
   chargeStartRef: PropTypes.shape({ current: PropTypes.number }),
   isPaused: PropTypes.bool.isRequired,
+  onParryStateChange: PropTypes.func,
   onStrikePress: PropTypes.func.isRequired,
   onStrikeRelease: PropTypes.func.isRequired,
   onCounter: PropTypes.func.isRequired,

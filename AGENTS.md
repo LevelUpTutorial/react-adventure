@@ -44,7 +44,7 @@ Always run `npm run lint` and `npm run build` after code edits.
   - `storage.js`: `saveGameState()`, `loadGameState()`, `isSaveCompatible()`.
   - `audio.js`: Audio clips, Web Audio synth chimes, `navigator.vibrate` haptics, `playConfettiFirework()`.
 - **`src/hooks/useGameEngine.js`**: `requestAnimationFrame` delta-time loop. Keeps live cooldowns, hold-to-charge start time, parry lockout, burn DoT ticks, and enemy archetype timers in refs (`heroCooldownRef`, `enemyCooldownRef`, `chargeStartRef`, `parryLockoutRef`) so 60/120fps bars animate with zero React re-renders; updates React state only on discrete events. Pause state (`isPaused`) is derived declaratively from open modal flags.
-- **`src/components/`**: Focused mobile-first UI components (`GameShell`, `CityHub`, `ComboBanner`, `CombatArena`, `TimingBar`, `EnemyAttackBar`, `CombatControls`, `EnchantmentSheet`, `SkillsSheet`, `UpgradeModal`, `ChestRevealOverlay`, `LootPopup`, `CharacterInventoryDialog`, `ListHeroStats`, `StoryDialog`, `PlaytimeDisplay`).
+- **`src/components/`**: Focused mobile-first UI components (`GameShell`, `CityHub`, `ComboBanner`, `CombatArena`, `ClashTimingBar`, `CombatControls`, `EnchantmentSheet`, `SkillsSheet`, `UpgradeModal`, `ChestRevealOverlay`, `LootPopup`, `CharacterInventoryDialog`, `ListHeroStats`, `StoryDialog`, `PlaytimeDisplay`).
 
 ## 4. Key Invariants & Conventions
 
@@ -70,6 +70,7 @@ Always run `npm run lint` and `npm run build` after code edits.
 ### Mobile-First Layout
 - Combat mode locks to `height: 100dvh; overflow: hidden;` with `touch-action: manipulation` and `-webkit-touch-callout: none` so fast tapping or hold-to-charge never triggers browser zoom, scroll, text selection, or context menus.
 - Floating combat verdict banners anchor at the bottom of `.battle-arena` (`bottom: 8px`) so they never overlap fighter names or HP/Shield bars on narrow phone viewports.
+- **Unified Center-Converging Clash Bar (`ClashTimingBar`)**: Combines Hero `STRIKE` (left → center, `0.0` to `1.0`) and Enemy `PARRY` (right → center, `0.0` to `1.0`) into one compact (`42–46px`) focal band with a central illuminated crosshair right above `STRIKE` / `COUNTER`, driven by a single `requestAnimationFrame` loop. The bottom utility row is ordered `[Enchant]` · `[City]` · `[Skills]` to keep town retreat centered away from accidental thumb misclicks.
 - Keep touch targets `>= 40px` (`>= 58–74px` for Strike/Counter) and test both phone (`~390×844` / `412×915`) and tablet (`~768×1024`) viewports.
 
 ### Remaining Content TODOs (Deferred)

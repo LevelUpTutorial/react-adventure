@@ -1,21 +1,16 @@
 /* Center-stage battle arena for mobile & tablet.
  * Renders Hero & Enemy portraits, HP & Shield bars, compact Enemy Archetype badges,
  * Counter-Stance / Caster / Enrage / Flurry telegraphs, and non-overlapping status banner. */
-import { useCallback, useRef } from 'react';
 import PropTypes from 'prop-types';
 import { getHeroCombatImage, getHeroNeutralImage } from '../assets/index.js';
 import { ARCHETYPE_FLURRY, getEnemyArchetype } from '../data/enemyArchetypes.js';
-import EnemyAttackBar from './EnemyAttackBar.jsx';
 
 export default function CombatArena({
   gameState,
   heroStats,
-  enemyCooldownRef,
-  parryWindowMs,
-  parryLockoutRef,
+  enemyStageRef,
   fx,
 }) {
-  const enemyStageRef = useRef(null);
   const { hero, active_enemy: enemy } = gameState;
   const heroHp = Math.ceil(Math.max(0, hero.health));
   const heroHpPct = Math.max(0, Math.min(100, (heroHp / heroStats.health_full) * 100));
@@ -38,17 +33,8 @@ export default function CombatArena({
     ? Math.max(0, Math.min(100, (enemyShield / enemyShieldFull) * 100))
     : 0;
 
-  const enemyTotalSpeed = enemy
-    ? (enemy.current_max_cd || (enemy.attack_speed + (enemy.status?.slowed || 0)))
-    : 1200;
   const isSlowed = Boolean(enemy && (enemy.status?.slowed || 0) > 0);
   const archMeta = enemy ? getEnemyArchetype(enemy.id, enemy.archetype) : null;
-
-  const handleParryStateChange = useCallback((parryState) => {
-    if (enemyStageRef.current) {
-      enemyStageRef.current.dataset.parry = parryState;
-    }
-  }, []);
 
   const heroTexts = fx.floatingTexts.filter((t) => t.target === 'hero');
   const enemyTexts = fx.floatingTexts.filter((t) => t.target === 'enemy');
@@ -131,9 +117,7 @@ export default function CombatArena({
               <span className={`fighter-name ${enemy.isElite ? 'is-elite' : ''}`}>
                 {enemy.name}
               </span>
-              <span className={`fighter-lvl ${isSlowed ? 'is-slowed' : ''}`}>
-                {isSlowed ? '❄ SLOW' : `Lv ${enemy.level}`}
-              </span>
+              <span className="fighter-lvl">Lv {enemy.level}</span>
             </div>
 
             <div className="hp-bar-track">
@@ -149,16 +133,30 @@ export default function CombatArena({
               </div>
             )}
 
-            {/* Compact Enemy Archetype & Live State Row */}
+            {/* Compact Enemy Status & Archetype Row */}
             <div className="enemy-archetype-row">
-              <span
-                className="enemy-archetype-badge"
-                style={{ '--arch-color': archMeta.color, '--arch-bg': archMeta.bg }}
-                title={archMeta.shortHint}
-              >
-                {archMeta.badge}
-                {enemy.enraged ? ' · P2' : ''}
-              </span>
+              <div className="enemy-status-badges">
+                {isSlowed && (
+                  <span className="enemy-slow-badge">❄ SLOW</span>
+                )}
+
+                <span
+                  className="enemy-archetype-badge"
+                  style={{ '--arch-color': archMeta.color, '--arch-bg': archMeta.bg }}
+                  title={archMeta.shortHint}
+                >
+                  {archMeta.badge}
+                  {enemy.enraged ? ' · P2' : ''}
+                </span>
+
+                {(enemy.burn_ticks || 0) > 0 && (
+                  <span className="enemy-burn-badge">🔥 {enemy.burn_ticks}s</span>
+                )}
+
+                {enemy.heavy_attack_next && (
+                  <span className="enemy-heavy-warn">💥 HEAVY</span>
+                )}
+              </div>
 
               {enemy.archetype === ARCHETYPE_FLURRY && (
                 <span className="flurry-pips" title="Rapid multi-beat flurry">
@@ -170,24 +168,7 @@ export default function CombatArena({
                   ))}
                 </span>
               )}
-
-              {(enemy.burn_ticks || 0) > 0 && (
-                <span className="enemy-burn-badge">🔥 {enemy.burn_ticks}s</span>
-              )}
-
-              {enemy.heavy_attack_next && (
-                <span className="enemy-heavy-warn">💥 HEAVY</span>
-              )}
             </div>
-
-            <EnemyAttackBar
-              enemyCooldownRef={enemyCooldownRef}
-              totalSpeed={enemyTotalSpeed}
-              parryWindowMs={parryWindowMs}
-              parryLockoutRef={parryLockoutRef}
-              isSlowed={isSlowed}
-              onParryStateChange={handleParryStateChange}
-            />
 
             <div
               ref={enemyStageRef}
@@ -265,8 +246,6 @@ export default function CombatArena({
 CombatArena.propTypes = {
   gameState: PropTypes.object.isRequired,
   heroStats: PropTypes.object.isRequired,
-  enemyCooldownRef: PropTypes.shape({ current: PropTypes.number }).isRequired,
-  parryWindowMs: PropTypes.number.isRequired,
-  parryLockoutRef: PropTypes.shape({ current: PropTypes.number }),
+  enemyStageRef: PropTypes.shape({ current: PropTypes.any }),
   fx: PropTypes.object.isRequired,
 };

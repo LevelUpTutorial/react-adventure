@@ -11,9 +11,9 @@ A mobile-first browser active-timing rhythm-RPG built with React and Vite, optim
    - Each Act is a **10-encounter gauntlet** (`Encounter 1/10` → `10/10`) where your **HP persists between fights**, culminating in a guaranteed **Mini-Boss (`5/10`)** and **Act Boss (`10/10`)**.
    - Returning to the **City** restores 100% HP and allows free stat respec & gear inspection, while resetting your current Act gauntlet back to `Encounter 1/10`.
 3. **Active Two-Way Rhythm Combat**:
-   - **Dynamic Shifting Sweet Spots**: The **Good** (green) and **Perfect** (gold) zones shift left or right after every strike so you can never zone out on a static spot. Perfect strikes grant **+35% damage**, **+15% crit chance**, hitstop freeze-frame, slash bursts, and haptic feedback.
+   - **Center-Converging Clash Bar & Dynamic Sweet Spots**: Both Hero **STRIKE** (left → center) and Enemy **PARRY** (right → center) timing tracks converge on a single glowing central clash reticle right above the action buttons. The **Good** (cyan/green) and **Perfect** (gold) zones shift dynamically after every strike so you can never zone out on a static spot. Perfect strikes grant **+35% damage**, **+15% crit chance**, hitstop freeze-frame, slash bursts, and haptic feedback.
    - **Combo Escalation & 100-Hit Combo Aegis**: Every **5x Combo** tier increases cursor tempo in exchange for **+25% bonus damage per tier**. Every `100` consecutive hits charges a **Combo Aegis** (max 1 stored) that saves your Combo once on a miss or unparried hit.
-   - **Active Parry & Riposte**: Watch the enemy's attack bar—when their strike enters the final ~`0.24s–0.32s` window, their portrait flashes red/gold and **COUNTER** lights up. Tapping **COUNTER** performs a **Parry**, negating incoming damage, preserving/advancing Combo, and triggering an immediate Riposte strike. Missing the parry takes the hit and resets Combo.
+   - **Active Parry & Riposte**: Watch the right **PARRY** lane of the Clash Bar—when the enemy pulse enters the warm amber/red zone against the center reticle (~`0.24s–0.32s` before impact), their portrait flashes red/gold and **COUNTER** lights up. Tapping **COUNTER** performs a **Parry**, negating incoming damage, preserving/advancing Combo, and triggering an immediate Riposte strike. Missing the parry takes the hit and resets Combo.
 4. **Enemy Archetypes**:
    - **🛡 Armored**: Starts with an Armor Shield bar (`50%` HP damage reduction) until broken by Perfect (Gold) hits, Heavy Strikes, or Breaker skills.
    - **⚔ Flurry**: Attacks in rapid 2–3 beat bursts requiring consecutive Parries (Ice enchantment slows flurry beats).
@@ -93,10 +93,9 @@ npm run dev
         ├── GameShell.jsx                # Top HUD (with Encounter X/10 pill), layout & modal wiring
         ├── CityHub.jsx                  # Hero summary, inventory trigger, 10-fight Act Gauntlet grid
         ├── ComboBanner.jsx              # 5x Escalation tier pill, 100-hit Aegis & active Shield bar
-        ├── CombatArena.jsx              # Fighters, HP/Shield bars, Archetype badges, bottom banner
-        ├── TimingBar.jsx                # 60/120fps rAF shifting sweet-spot, Double-Beat & Hex bar
-        ├── EnemyAttackBar.jsx           # 60/120fps rAF enemy telegraph & Parry window bar
-        ├── CombatControls.jsx           # Zero-latency tap/hold Strike, Active Parry, Skills & XP dock
+        ├── CombatArena.jsx              # Fighters, HP/Shield bars, Archetype/Status badges, bottom banner
+        ├── ClashTimingBar.jsx           # 60/120fps rAF center-converging Strike & Parry clash bar
+        ├── CombatControls.jsx           # Zero-latency tap/hold Strike, Counter, Enchant/City/Skills & XP dock
         ├── EnchantmentSheet.jsx         # Touch bottom-sheet for pausing & swapping enchantments
         ├── SkillsSheet.jsx              # Touch bottom-sheet for spending Combo on active skills
         ├── UpgradeModal.jsx             # Touch-friendly Level Up 1-of-3 picker

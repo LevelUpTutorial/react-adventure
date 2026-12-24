@@ -659,13 +659,35 @@
   white-space: nowrap;
 }
 
-/* Compact Enemy Archetype Row */
+/* Compact Enemy Status & Archetype Row */
 .enemy-archetype-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 4px;
   min-height: 20px;
+}
+
+.enemy-status-badges {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.enemy-slow-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.22);
+  border: 1px solid rgba(125, 211, 252, 0.65);
+  color: #bae6fd;
+  font-size: 0.61rem;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
 }
 
 .enemy-archetype-badge {
@@ -686,6 +708,7 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  flex-shrink: 0;
 }
 
 .flurry-pip {
@@ -724,61 +747,6 @@
   font-weight: 900;
   letter-spacing: 0.04em;
   white-space: nowrap;
-}
-
-/* Enemy Attack Telegraph Bar */
-.enemy-cd-track {
-  position: relative;
-  height: 15px;
-  border-radius: 999px;
-  background: rgba(15, 23, 42, 0.92);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  overflow: hidden;
-}
-
-.enemy-parry-zone {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  background: linear-gradient(90deg, rgba(250, 204, 21, 0.42), rgba(239, 68, 68, 0.34));
-  border-right: 2px solid rgba(250, 204, 21, 0.85);
-  z-index: 1;
-  pointer-events: none;
-}
-
-.enemy-cd-fill {
-  position: relative;
-  z-index: 2;
-  width: 100%;
-  height: 100%;
-  transform-origin: left center;
-  background: linear-gradient(90deg, rgba(37, 99, 235, 0.78), rgba(96, 165, 250, 0.88));
-  will-change: transform;
-}
-
-.enemy-cd-track.is-slowed .enemy-cd-fill {
-  background: linear-gradient(90deg, rgba(2, 132, 199, 0.78), rgba(125, 211, 252, 0.88));
-}
-
-.enemy-cd-track[data-imminent='true'] {
-  border-color: var(--gold);
-  box-shadow: 0 0 12px rgba(250, 204, 21, 0.85), 0 0 6px rgba(239, 68, 68, 0.85);
-}
-
-.enemy-cd-track[data-imminent='true'] .enemy-cd-fill {
-  background: linear-gradient(90deg, #ef4444, #facc15);
-}
-
-.enemy-cd-label {
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  display: grid;
-  place-items: center;
-  font-size: 0.64rem;
-  font-weight: 800;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
 }
 
 /* Fighter Stage & Sprites */
@@ -1007,158 +975,336 @@
   user-select: none;
 }
 
-.timing-wrapper {
+/* Unified Center-Converging Clash Bar (STRIKE -> Center <- PARRY) */
+.clash-bar {
+  position: relative;
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: stretch;
+  height: 42px;
+  border-radius: 12px;
+  background: rgba(11, 17, 32, 0.94);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 4px 16px rgba(0, 0, 0, 0.45);
+  overflow: visible;
+  margin: 2px 0;
 }
 
-.timing-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.clash-lane {
+  position: relative;
+  flex: 1 1 50%;
+  min-width: 0;
+  overflow: hidden;
+  transition: border-color 0.08s ease, box-shadow 0.08s ease, opacity 0.12s ease;
+}
+
+.clash-lane-strike {
+  border-radius: 12px 0 0 12px;
+  background: linear-gradient(
+    90deg,
+    rgba(23, 37, 84, 0.85) 0%,
+    rgba(15, 23, 42, 0.94) 68%,
+    rgba(14, 116, 144, 0.32) 100%
+  );
+  border: 1.5px solid rgba(56, 189, 248, 0.45);
+  border-right: 1px solid rgba(250, 204, 21, 0.28);
+  box-shadow: inset 0 0 14px rgba(14, 165, 233, 0.16);
+}
+
+.clash-lane-strike[data-zone='good'] {
+  border-color: rgba(74, 222, 128, 0.9);
+  box-shadow:
+    inset 0 0 18px rgba(34, 197, 94, 0.34),
+    0 0 14px rgba(34, 197, 94, 0.42);
+}
+
+.clash-lane-strike[data-zone='perfect'] {
+  border-color: rgba(250, 204, 21, 0.95);
+  box-shadow:
+    inset 0 0 20px rgba(250, 204, 21, 0.38),
+    0 0 18px rgba(250, 204, 21, 0.65);
+}
+
+.clash-bar.is-disrupted .clash-lane-strike {
+  border-color: rgba(192, 132, 252, 0.88);
+  box-shadow: inset 0 0 16px rgba(168, 85, 247, 0.35);
+}
+
+.clash-bar.is-followup .clash-lane-strike {
+  border-color: rgba(232, 121, 249, 0.92);
+  box-shadow:
+    inset 0 0 18px rgba(217, 70, 239, 0.38),
+    0 0 14px rgba(217, 70, 239, 0.48);
+}
+
+.clash-lane-parry {
+  border-radius: 0 12px 12px 0;
+  background: linear-gradient(
+    270deg,
+    rgba(127, 29, 29, 0.84) 0%,
+    rgba(42, 14, 22, 0.94) 68%,
+    rgba(180, 83, 9, 0.32) 100%
+  );
+  border: 1.5px solid rgba(248, 113, 113, 0.45);
+  border-left: 1px solid rgba(250, 204, 21, 0.28);
+  box-shadow: inset 0 0 14px rgba(239, 68, 68, 0.16);
+}
+
+.clash-bar.is-enemy-slowed .clash-lane-parry {
+  background: linear-gradient(
+    270deg,
+    rgba(105, 32, 46, 0.84) 0%,
+    rgba(30, 20, 38, 0.94) 68%,
+    rgba(180, 83, 9, 0.32) 100%
+  );
+}
+
+.clash-lane-parry[data-parry='ready'] {
+  border-color: rgba(250, 204, 21, 0.95);
+  box-shadow:
+    inset 0 0 20px rgba(245, 158, 11, 0.42),
+    0 0 18px rgba(245, 158, 11, 0.7);
+}
+
+.clash-lane-parry[data-parry='locked'] {
+  opacity: 0.65;
+  border-color: rgba(239, 68, 68, 0.55);
+}
+
+/* Clean Lane Labels */
+.clash-lane-label {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 4;
   font-size: 0.72rem;
-  font-weight: 700;
-  color: var(--text-muted);
-}
-
-.timing-hint {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.timing-speed-pill {
-  margin-left: 4px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: rgba(250, 204, 21, 0.18);
-  border: 1px solid rgba(250, 204, 21, 0.45);
-  color: var(--gold-bright);
-  font-size: 0.64rem;
-  font-weight: 800;
-}
-
-.timing-followup-pill {
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, rgba(217, 70, 239, 0.32), rgba(250, 204, 21, 0.28));
-  border: 1px solid rgba(232, 121, 249, 0.85);
-  color: #fdf4ff;
-  font-size: 0.66rem;
   font-weight: 900;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.08em;
+  color: rgba(248, 250, 252, 0.96);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+  pointer-events: none;
+  user-select: none;
 }
 
-.timing-hex-pill {
-  margin-left: 4px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: rgba(126, 34, 206, 0.38);
-  border: 1px solid #c084fc;
-  color: #f3e8ff;
-  font-size: 0.62rem;
-  font-weight: 900;
+.clash-label-left {
+  left: 10px;
 }
 
-.dot-perfect,
-.dot-good {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
+.clash-label-right {
+  right: 10px;
+}
+
+/* Left Lane Hit Zones (Cyan/Green Good + Gold Perfect) */
+.clash-zone-good {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  background: linear-gradient(
+    90deg,
+    rgba(14, 165, 233, 0.36) 0%,
+    rgba(34, 197, 94, 0.56) 50%,
+    rgba(16, 185, 129, 0.52) 100%
+  );
+  border-left: 1.5px solid rgba(56, 189, 248, 0.78);
+  border-right: 1.5px solid rgba(74, 222, 128, 0.85);
+  transition: left 0.14s cubic-bezier(0.22, 1, 0.36, 1), width 0.14s ease;
+}
+
+.clash-zone-perfect {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  background: linear-gradient(
+    180deg,
+    rgba(254, 240, 138, 0.95) 0%,
+    rgba(250, 204, 21, 0.92) 55%,
+    rgba(234, 179, 8, 0.95) 100%
+  );
+  box-shadow: 0 0 12px rgba(250, 204, 21, 0.72);
+  transition: left 0.14s cubic-bezier(0.22, 1, 0.36, 1), width 0.14s ease;
+}
+
+/* Right Lane Parry Hit Zone (Red/Orange -> Warm Amber/Gold flush to center) */
+.clash-zone-parry {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+  background: linear-gradient(
+    90deg,
+    rgba(220, 38, 38, 0.68) 0%,
+    rgba(234, 88, 12, 0.78) 34%,
+    rgba(245, 158, 11, 0.86) 66%,
+    rgba(253, 224, 71, 0.92) 100%
+  );
+  border-right: 1.5px solid rgba(254, 240, 138, 0.88);
+  box-shadow: inset 0 0 12px rgba(250, 204, 21, 0.35);
+}
+
+.clash-zone-parry-core {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 22%;
+  width: 56%;
+  background: linear-gradient(
+    180deg,
+    rgba(254, 240, 138, 0.88) 0%,
+    rgba(245, 158, 11, 0.82) 100%
+  );
+  opacity: 0.72;
+}
+
+/* Animated Converging Markers */
+.clash-marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  z-index: 3;
+  pointer-events: none;
+  will-change: left;
+}
+
+.clash-marker-trail {
+  position: absolute;
+  top: 50%;
+  width: 44px;
+  height: 10px;
+  transform: translateY(-50%);
+  filter: blur(1px);
+}
+
+.clash-marker-strike .clash-marker-trail {
+  right: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(56, 189, 248, 0.35) 45%,
+    rgba(74, 222, 128, 0.92) 100%
+  );
+}
+
+.clash-lane-strike.is-reversed .clash-marker-strike .clash-marker-trail {
+  right: auto;
+  left: 0;
+  background: linear-gradient(
+    270deg,
+    transparent 0%,
+    rgba(192, 132, 252, 0.35) 45%,
+    rgba(74, 222, 128, 0.92) 100%
+  );
+}
+
+.clash-marker-parry .clash-marker-trail {
+  left: 0;
+  background: linear-gradient(
+    270deg,
+    transparent 0%,
+    rgba(239, 68, 68, 0.35) 45%,
+    rgba(251, 191, 36, 0.92) 100%
+  );
+}
+
+.clash-marker-beam {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: -1px;
+  width: 2px;
+  border-radius: 1px;
+}
+
+.clash-marker-strike .clash-marker-beam {
+  background: linear-gradient(180deg, rgba(186, 230, 253, 0.3), #ffffff 50%, rgba(186, 230, 253, 0.3));
+  box-shadow: 0 0 8px rgba(74, 222, 128, 0.95);
+}
+
+.clash-marker-parry .clash-marker-beam {
+  background: linear-gradient(180deg, rgba(254, 215, 170, 0.3), #ffffff 50%, rgba(254, 215, 170, 0.3));
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.95);
+}
+
+.clash-marker-orb {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 11px;
+  height: 11px;
+  transform: translate(-50%, -50%);
   border-radius: 50%;
 }
 
-.dot-perfect {
-  background: var(--gold);
-  box-shadow: 0 0 6px var(--gold);
-}
-.dot-good {
-  background: var(--emerald);
-  margin-left: 6px;
+.clash-marker-strike .clash-marker-orb {
+  background: radial-gradient(circle, #ffffff 22%, #6ee7b7 60%, #10b981 100%);
+  box-shadow:
+    0 0 10px rgba(74, 222, 128, 0.95),
+    0 0 16px rgba(56, 189, 248, 0.8);
 }
 
-.timing-readout {
-  font-variant-numeric: tabular-nums;
-  font-weight: 800;
-  color: #e2e8f0;
+.clash-marker-parry .clash-marker-orb {
+  background: radial-gradient(circle, #ffffff 22%, #fde047 60%, #f97316 100%);
+  box-shadow:
+    0 0 10px rgba(251, 191, 36, 0.95),
+    0 0 16px rgba(239, 68, 68, 0.8);
 }
 
-.timing-track {
-  position: relative;
-  height: 30px;
-  border-radius: 10px;
-  background: rgba(15, 23, 42, 0.95);
-  border: 2px solid rgba(148, 163, 184, 0.35);
-  overflow: hidden;
-  transition: border-color 0.08s ease, box-shadow 0.08s ease;
-}
-
-.timing-track.is-disrupted {
-  border-color: #c084fc;
-  box-shadow: 0 0 14px rgba(192, 132, 252, 0.45);
-}
-
-.timing-track.is-followup {
-  border-color: #e879f9;
-  box-shadow: 0 0 18px rgba(217, 70, 239, 0.6);
-}
-
-.timing-track.is-followup .timing-fill {
-  background: linear-gradient(90deg, rgba(168, 85, 247, 0.65), rgba(236, 72, 153, 0.9));
-}
-
-.timing-track[data-zone='good'] {
-  border-color: var(--emerald);
-  box-shadow: 0 0 16px rgba(34, 197, 94, 0.55);
-}
-
-.timing-track[data-zone='perfect'] {
-  border-color: var(--gold);
-  box-shadow: 0 0 22px rgba(250, 204, 21, 0.85);
-}
-
-.timing-fill {
+/* Illuminated Center Clash Reticle */
+.clash-reticle {
   position: absolute;
-  inset: 0;
-  transform-origin: left center;
-  background: linear-gradient(90deg, rgba(59, 130, 246, 0.55), rgba(99, 102, 241, 0.85));
-  will-change: transform;
-  z-index: 1;
+  left: 50%;
+  top: 50%;
+  width: 40px;
+  height: 40px;
+  transform: translate(-50%, -50%);
+  z-index: 6;
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(254, 240, 138, 0.28) 0%,
+    rgba(245, 158, 11, 0.14) 52%,
+    transparent 74%
+  );
+  transition: transform 0.1s ease, filter 0.1s ease;
 }
 
-.timing-zone-good {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  background: rgba(34, 197, 94, 0.45);
-  border-left: 1px solid rgba(134, 239, 172, 0.65);
-  border-right: 1px solid rgba(134, 239, 172, 0.65);
-  z-index: 2;
-  transition: left 0.14s cubic-bezier(0.22, 1, 0.36, 1), width 0.14s ease;
+.clash-reticle-svg {
+  width: 38px;
+  height: 38px;
+  filter: drop-shadow(0 0 5px rgba(250, 204, 21, 0.88));
 }
 
-.timing-zone-perfect {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  background: linear-gradient(180deg, rgba(254, 240, 138, 0.92), rgba(250, 204, 21, 0.92));
-  box-shadow: 0 0 12px rgba(250, 204, 21, 0.9);
-  z-index: 3;
-  transition: left 0.14s cubic-bezier(0.22, 1, 0.36, 1), width 0.14s ease;
+.reticle-ring {
+  fill: rgba(15, 23, 42, 0.42);
+  stroke: #fde047;
+  stroke-width: 2.2;
 }
 
-.timing-cursor {
-  position: absolute;
-  top: -2px;
-  bottom: -2px;
-  width: 4px;
-  transform: translateX(-50%);
-  background: #ffffff;
-  box-shadow: 0 0 10px #ffffff, 0 0 4px #000000;
-  border-radius: 2px;
-  z-index: 4;
-  will-change: left;
+.reticle-dot {
+  fill: #fef9c3;
+}
+
+.reticle-tick {
+  stroke: #fde047;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+.clash-reticle[data-clash='good'] {
+  filter: drop-shadow(0 0 8px rgba(74, 222, 128, 0.85));
+}
+
+.clash-reticle[data-clash='perfect'],
+.clash-reticle[data-clash='parry'],
+.clash-reticle[data-clash='both'] {
+  transform: translate(-50%, -50%) scale(1.08);
+  filter: drop-shadow(0 0 12px rgba(250, 204, 21, 0.98));
 }
 
 /* Primary Action Buttons (Thumb-sized!) */
@@ -1299,10 +1445,10 @@
   transform: scale(0.95);
 }
 
-/* Secondary Utility Row */
+/* Secondary Utility Row: Enchant (Left) · City (Center) · Skills (Right) */
 .utility-row {
   display: grid;
-  grid-template-columns: 1.3fr 1fr 0.85fr;
+  grid-template-columns: 1.25fr 0.82fr 1.05fr;
   gap: 6px;
 }
 
@@ -2757,8 +2903,8 @@
   .fighter-sprite {
     width: min(100%, 210px);
   }
-  .timing-track {
-    height: 36px;
+  .clash-bar {
+    height: 46px;
   }
   .btn-strike,
   .btn-counter {

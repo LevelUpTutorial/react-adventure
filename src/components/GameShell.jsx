@@ -1,6 +1,6 @@
 /* Thin top-level GameShell connecting useGameEngine to CityHub, CombatArena,
  * CombatControls, and modals. Replaces the legacy 1,400-line Game.jsx monolith. */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
 import { CITY_ID } from '../data/locations.js';
 import { GAUNTLET_MINIBOSS_INDEX, GAUNTLET_TOTAL_ENCOUNTERS } from '../data/encounters.js';
@@ -35,6 +35,14 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
     modals,
     actions,
   } = useGameEngine({ heroName, gender, savedGameState });
+
+  const enemyStageRef = useRef(null);
+
+  const handleParryStateChange = useCallback((parryState) => {
+    if (enemyStageRef.current) {
+      enemyStageRef.current.dataset.parry = parryState === 'ready' ? 'ready' : 'idle';
+    }
+  }, []);
 
   // Track viewport orientation to pick crisp portrait vs widescreen background
   const [isWidescreen, setIsWidescreen] = useState(
@@ -118,9 +126,7 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
             <CombatArena
               gameState={gameState}
               heroStats={heroStats}
-              enemyCooldownRef={enemyCooldownRef}
-              parryWindowMs={parryWindowMs}
-              parryLockoutRef={parryLockoutRef}
+              enemyStageRef={enemyStageRef}
               fx={fx}
             />
 
@@ -134,6 +140,7 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
               parryLockoutRef={parryLockoutRef}
               chargeStartRef={chargeStartRef}
               isPaused={isPaused}
+              onParryStateChange={handleParryStateChange}
               onStrikePress={actions.handleStrikePress}
               onStrikeRelease={actions.handleStrikeRelease}
               onCounter={actions.handleCounter}
