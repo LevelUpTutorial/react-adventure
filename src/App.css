@@ -1188,17 +1188,6 @@
   );
 }
 
-.clash-lane-strike.is-reversed .clash-marker-strike .clash-marker-trail {
-  right: auto;
-  left: 0;
-  background: linear-gradient(
-    270deg,
-    transparent 0%,
-    rgba(192, 132, 252, 0.35) 45%,
-    rgba(74, 222, 128, 0.92) 100%
-  );
-}
-
 .clash-marker-parry .clash-marker-trail {
   left: 0;
   background: linear-gradient(

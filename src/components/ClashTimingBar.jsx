@@ -10,6 +10,7 @@ import { getTimingWindows } from '../engine/combat.js';
 
 export default function ClashTimingBar({
   heroCooldownRef,
+  heroAttackSpeedRef,
   attackSpeed,
   timingCenter,
   isFollowup,
@@ -35,16 +36,14 @@ export default function ClashTimingBar({
   const lastParryRef = useRef('idle');
   const wasChargingRef = useRef(false);
 
-  const isReversed = disruptionType === 'reverse';
-
   const windows = useMemo(
     () => getTimingWindows(attackSpeed, timingCenter, { isFollowup, disruptionType }),
     [attackSpeed, disruptionType, isFollowup, timingCenter],
   );
 
   /* Hero cooldown counts down from attackSpeed -> 0.
-   * Progress p = 1 - cd / attackSpeed flows 0.0 (far left) -> 1.0 (center clash point).
-   * When Disruptor Caster reverses direction, coordinates mirror within the left lane. */
+   * Progress p = 1 - cd / attackSpeed always flows 0.0 (far left) -> 1.0 (center clash point)
+   * across normal taps, heavy holds, Double-Beat follow-ups, and Caster hexes. */
   const goodWidthPct = attackSpeed > 0
     ? ((windows.goodMax - windows.goodMin) / attackSpeed) * 100
     : 0;
@@ -52,19 +51,12 @@ export default function ClashTimingBar({
     ? ((windows.perfectMax - windows.perfectMin) / attackSpeed) * 100
     : 0;
 
-  const rawGoodLeftPct = attackSpeed > 0
+  const goodLeftPct = attackSpeed > 0
     ? Math.max(0, (1 - windows.goodMax / attackSpeed) * 100)
     : 0;
-  const rawPerfectLeftPct = attackSpeed > 0
+  const perfectLeftPct = attackSpeed > 0
     ? Math.max(0, (1 - windows.perfectMax / attackSpeed) * 100)
     : 0;
-
-  const goodLeftPct = isReversed
-    ? Math.max(0, 100 - rawGoodLeftPct - goodWidthPct)
-    : rawGoodLeftPct;
-  const perfectLeftPct = isReversed
-    ? Math.max(0, 100 - rawPerfectLeftPct - perfectWidthPct)
-    : rawPerfectLeftPct;
 
   /* Enemy cooldown counts down from enemyTotalSpeed -> 0.
    * Progress q = 1 - enemyCd / enemyTotalSpeed flows 0.0 (far right) -> 1.0 (center clash point).
@@ -89,10 +81,11 @@ export default function ClashTimingBar({
     };
 
     const update = (now) => {
-      // 1. Hero Strike lane (0.0 left -> 1.0 center)
-      const heroCd = Math.max(0, Math.min(heroCooldownRef.current || 0, attackSpeed));
-      const heroProgress = attackSpeed > 0 ? 1 - heroCd / attackSpeed : 0;
-      const strikePct = (isReversed ? 1 - heroProgress : heroProgress) * 100;
+      // 1. Hero Strike lane (always 0.0 left -> 1.0 center)
+      const liveAttackSpeed = heroAttackSpeedRef?.current || attackSpeed;
+      const heroCd = Math.max(0, Math.min(heroCooldownRef.current || 0, liveAttackSpeed));
+      const heroProgress = liveAttackSpeed > 0 ? 1 - heroCd / liveAttackSpeed : 0;
+      const strikePct = heroProgress * 100;
 
       if (strikeMarkerRef.current) {
         strikeMarkerRef.current.style.left = `${strikePct}%`;
@@ -179,9 +172,9 @@ export default function ClashTimingBar({
     chargeStartRef,
     enemyCooldownRef,
     enemyTotalSpeed,
+    heroAttackSpeedRef,
     heroCooldownRef,
     isActive,
-    isReversed,
     onChargeUpdate,
     onParryStateChange,
     onZoneChange,
@@ -200,7 +193,7 @@ export default function ClashTimingBar({
       {/* Left Lane: Hero STRIKE (Left -> Center) */}
       <div
         ref={strikeLaneRef}
-        className={`clash-lane clash-lane-strike ${isReversed ? 'is-reversed' : ''}`}
+        className="clash-lane clash-lane-strike"
         data-zone="idle"
       >
         <div
@@ -261,6 +254,7 @@ export default function ClashTimingBar({
 
 ClashTimingBar.propTypes = {
   heroCooldownRef: PropTypes.shape({ current: PropTypes.number }).isRequired,
+  heroAttackSpeedRef: PropTypes.shape({ current: PropTypes.number }),
   attackSpeed: PropTypes.number.isRequired,
   timingCenter: PropTypes.number,
   isFollowup: PropTypes.bool,

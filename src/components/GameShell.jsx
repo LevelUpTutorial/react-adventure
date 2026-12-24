@@ -28,6 +28,7 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
     isMuted,
     toggleMute,
     heroCooldownRef,
+    heroAttackSpeedRef,
     enemyCooldownRef,
     parryLockoutRef,
     chargeStartRef,
@@ -136,6 +137,7 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
               effectiveAttackSpeed={effectiveAttackSpeed}
               parryWindowMs={parryWindowMs}
               heroCooldownRef={heroCooldownRef}
+              heroAttackSpeedRef={heroAttackSpeedRef}
               enemyCooldownRef={enemyCooldownRef}
               parryLockoutRef={parryLockoutRef}
               chargeStartRef={chargeStartRef}

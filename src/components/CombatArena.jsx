@@ -1,9 +1,20 @@
 /* Center-stage battle arena for mobile & tablet.
  * Renders Hero & Enemy portraits, HP & Shield bars, compact Enemy Archetype badges,
  * Counter-Stance / Caster / Enrage / Flurry telegraphs, and non-overlapping status banner. */
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import PropTypes from 'prop-types';
-import { getHeroCombatImage, getHeroNeutralImage } from '../assets/index.js';
+import { getHeroCombatImage, getHeroNeutralImage, preloadImages } from '../assets/index.js';
+import { ENCHANTMENT_LIST } from '../data/enchantments.js';
+import { ENEMIES } from '../data/enemies.js';
 import { ARCHETYPE_FLURRY, getEnemyArchetype } from '../data/enemyArchetypes.js';
+
+function restartElementAnimation(el) {
+  if (!el) return;
+  el.style.animation = 'none';
+  // Force reflow so consecutive identical keyframes replay without remounting the DOM node
+  void el.offsetWidth;
+  el.style.animation = '';
+}
 
 export default function CombatArena({
   gameState,
@@ -11,6 +22,10 @@ export default function CombatArena({
   enemyStageRef,
   fx,
 }) {
+  const arenaRef = useRef(null);
+  const heroImgRef = useRef(null);
+  const enemyImgRef = useRef(null);
+
   const { hero, active_enemy: enemy } = gameState;
   const heroHp = Math.ceil(Math.max(0, hero.health));
   const heroHpPct = Math.max(0, Math.min(100, (heroHp / heroStats.health_full) * 100));
@@ -19,9 +34,43 @@ export default function CombatArena({
     ? Math.max(0, Math.min(100, (heroShield / heroStats.shield_max) * 100))
     : 0;
 
+  const heroArmorRarity = hero.armor?.itemRarity || 'common';
   const heroSprite = hero.isInCombat
-    ? getHeroCombatImage(hero.gender, hero.armor?.itemRarity, hero.current_enchantment)
+    ? getHeroCombatImage(hero.gender, heroArmorRarity, hero.current_enchantment)
     : getHeroNeutralImage(hero.gender);
+
+  // Always resolve enemy portrait from the current build's asset map (guards against stale saved URLs)
+  const enemySprite = enemy
+    ? (ENEMIES[enemy.id]?.image || enemy.image || '')
+    : '';
+
+  // Preload all enchantment portraits for the active hero gender & armor tier plus the current enemy
+  useEffect(() => {
+    const urls = [
+      getHeroNeutralImage(hero.gender),
+      ...ENCHANTMENT_LIST.map((ench) => getHeroCombatImage(hero.gender, heroArmorRarity, ench.id)),
+    ];
+    if (enemySprite) {
+      urls.push(enemySprite);
+    }
+    preloadImages(urls);
+  }, [hero.gender, heroArmorRarity, enemySprite]);
+
+  // Replay CSS keyframes in-place so <img> nodes are never unmounted or re-decoded mid-battle
+  const shakeId = fx.screenShake?.id || 0;
+  useLayoutEffect(() => {
+    if (shakeId) restartElementAnimation(arenaRef.current);
+  }, [shakeId]);
+
+  const heroAnimId = fx.heroAnim?.id || 0;
+  useLayoutEffect(() => {
+    if (heroAnimId) restartElementAnimation(heroImgRef.current);
+  }, [heroAnimId]);
+
+  const enemyAnimId = fx.enemyAnim?.id || 0;
+  useLayoutEffect(() => {
+    if (enemyAnimId) restartElementAnimation(enemyImgRef.current);
+  }, [enemyAnimId]);
 
   const enemyHp = enemy ? Math.ceil(Math.max(0, enemy.health)) : 0;
   const enemyHpPct = enemy && enemy.health_full > 0
@@ -51,7 +100,7 @@ export default function CombatArena({
   ].filter(Boolean).join(' ');
 
   return (
-    <div key={fx.screenShake ? `s-${fx.screenShake.id}` : 'arena'} className={`battle-arena ${shakeClass}`}>
+    <div ref={arenaRef} className={`battle-arena ${shakeClass}`}>
       {/* Hero Fighter Column */}
       <div className="fighter-card hero-side">
         <div className="fighter-header">
@@ -78,7 +127,7 @@ export default function CombatArena({
 
         <div className="fighter-stage">
           <img
-            key={fx.heroAnim ? `ha-${fx.heroAnim.id}` : 'hero-idle'}
+            ref={heroImgRef}
             src={heroSprite}
             alt="Hero"
             className={`fighter-sprite hero-sprite ${fx.heroAnim ? `anim-${fx.heroAnim.type}` : ''}`}
@@ -177,8 +226,8 @@ export default function CombatArena({
             >
               <div className="enemy-portrait-wrap">
                 <img
-                  key={fx.enemyAnim ? `ea-${fx.enemyAnim.id}` : `enemy-${enemy.id}`}
-                  src={enemy.image}
+                  ref={enemyImgRef}
+                  src={enemySprite}
                   alt={enemy.name}
                   className={`fighter-sprite enemy-sprite ${fx.enemyAnim ? `anim-${fx.enemyAnim.type}` : ''}`}
                   draggable={false}

@@ -79,6 +79,13 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
 
   // High-frequency live timers (read at 60/120fps without React re-renders)
   const heroCooldownRef = useRef(gameState.hero.attack_cooldown);
+  const heroAttackSpeedRef = useRef(
+    getEffectiveAttackSpeed(
+      computeHeroStats(gameState.hero).attack_speed,
+      gameState.attack_combo,
+      Boolean(gameState.followup_active),
+    ),
+  );
   const enemyCooldownRef = useRef(gameState.active_enemy?.attack_cooldown || 0);
   const parryLockoutRef = useRef(0);
   const chargeStartRef = useRef(0);
@@ -132,6 +139,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     ),
     [heroStats.attack_speed, gameState.attack_combo, gameState.followup_active],
   );
+  heroAttackSpeedRef.current = effectiveAttackSpeed;
   const enemyTotalSpeed = gameState.active_enemy
     ? (gameState.active_enemy.current_max_cd
       || (gameState.active_enemy.attack_speed + (gameState.active_enemy.status?.slowed || 0)))
@@ -144,6 +152,12 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
 
   const commitState = useCallback((nextState) => {
     stateRef.current = nextState;
+    const nextStats = computeHeroStats(nextState.hero);
+    heroAttackSpeedRef.current = getEffectiveAttackSpeed(
+      nextStats.attack_speed,
+      nextState.attack_combo,
+      Boolean(nextState.followup_active),
+    );
     heroCooldownRef.current = nextState.hero.attack_cooldown;
     enemyCooldownRef.current = nextState.active_enemy?.attack_cooldown || 0;
     setGameState(nextState);
@@ -865,8 +879,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
                 });
                 pushFloatingText({ target: 'enemy', text: '🔮 CASTING…', variant: 'slow', offsetY: -26, duration: 900 });
               } else {
-                const hexType = liveEnemy.next_hex || 'shrink';
-                const nextHex = hexType === 'shrink' ? 'reverse' : 'shrink';
+                const hexType = 'shrink';
                 enemyArchetypeTimerRef.current = ENEMY_ARCHETYPE_TIMING.DISRUPTOR_COOLDOWN_MS;
                 disruptionRemainingRef.current = ENEMY_ARCHETYPE_TIMING.DISRUPTOR_HEX_DURATION_MS;
                 playDisruptionFeedback(false);
@@ -877,12 +890,12 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
                   active_enemy: {
                     ...liveEnemy,
                     casting: false,
-                    next_hex: nextHex,
+                    next_hex: hexType,
                     attack_cooldown: enemyCooldownRef.current,
                   },
                 });
                 triggerBanner(
-                  hexType === 'reverse' ? 'HEX: CURSOR REVERSED!' : 'HEX: GOLD ZONE SHRUNK!',
+                  'HEX: GOLD ZONE SHRUNK!',
                   'crit',
                   'LIGHTNING STUN CLEARS HEX',
                 );
@@ -1243,6 +1256,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     isMuted,
     toggleMute,
     heroCooldownRef,
+    heroAttackSpeedRef,
     enemyCooldownRef,
     parryLockoutRef,
     chargeStartRef,

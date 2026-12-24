@@ -13,6 +13,7 @@ export default function CombatControls({
   effectiveAttackSpeed,
   parryWindowMs,
   heroCooldownRef,
+  heroAttackSpeedRef,
   enemyCooldownRef,
   parryLockoutRef,
   chargeStartRef,
@@ -127,6 +128,7 @@ export default function CombatControls({
       {/* Unified Center-Converging Clash Bar right above the thumb buttons */}
       <ClashTimingBar
         heroCooldownRef={heroCooldownRef}
+        heroAttackSpeedRef={heroAttackSpeedRef}
         attackSpeed={effectiveAttackSpeed}
         timingCenter={gameState.timing_center}
         isFollowup={isFollowup}
@@ -234,6 +236,7 @@ CombatControls.propTypes = {
   effectiveAttackSpeed: PropTypes.number.isRequired,
   parryWindowMs: PropTypes.number.isRequired,
   heroCooldownRef: PropTypes.shape({ current: PropTypes.number }).isRequired,
+  heroAttackSpeedRef: PropTypes.shape({ current: PropTypes.number }),
   enemyCooldownRef: PropTypes.shape({ current: PropTypes.number }).isRequired,
   parryLockoutRef: PropTypes.shape({ current: PropTypes.number }),
   chargeStartRef: PropTypes.shape({ current: PropTypes.number }),

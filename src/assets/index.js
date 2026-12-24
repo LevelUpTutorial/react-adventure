@@ -26,14 +26,44 @@ export function img(relativePath) {
   return asset;
 }
 
+const PRELOADED_URLS = new Set();
+
+export function preloadImages(urls) {
+  if (typeof Image === 'undefined' || !Array.isArray(urls)) return;
+  for (const url of urls) {
+    if (!url || PRELOADED_URLS.has(url)) continue;
+    PRELOADED_URLS.add(url);
+    const loader = new Image();
+    loader.decoding = 'async';
+    loader.src = url;
+  }
+}
+
 export function getHeroNeutralImage(gender) {
-  return img(`hero/hero_${gender}_neutral.jpg`);
+  const normalizedGender = String(gender || 'male').toLowerCase() === 'female' ? 'female' : 'male';
+  return IMAGES[`hero/hero_${normalizedGender}_neutral.jpg`] || img(`hero/hero_${normalizedGender}_neutral.jpg`);
 }
 
 export function getHeroCombatImage(gender, armorRarity = 'common', enchantmentId = 'none') {
-  const rarity = armorRarity === 'perfectLegendary' ? 'legendary' : armorRarity;
-  const ench = (enchantmentId || 'none').toLowerCase();
-  return img(`hero/${gender}_combat_${rarity}_${ench}.webp`);
+  const normalizedGender = String(gender || 'male').toLowerCase() === 'female' ? 'female' : 'male';
+  const rawRarity = String(armorRarity || 'common');
+  const rarity = rawRarity === 'perfectLegendary' ? 'legendary' : rawRarity.toLowerCase();
+  const ench = String(enchantmentId || 'none').toLowerCase();
+
+  const candidates = [
+    `hero/${normalizedGender}_combat_${rarity}_${ench}.webp`,
+    `hero/${normalizedGender}_combat_common_${ench}.webp`,
+    `hero/${normalizedGender}_combat_${rarity}_none.webp`,
+    `hero/${normalizedGender}_combat_common_none.webp`,
+    `hero/hero_${normalizedGender}_neutral.jpg`,
+  ];
+
+  for (const key of candidates) {
+    if (IMAGES[key]) {
+      return IMAGES[key];
+    }
+  }
+  return img(candidates[0]);
 }
 
 export function getItemImage(item) {
