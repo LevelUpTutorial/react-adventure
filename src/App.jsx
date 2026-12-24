@@ -101,7 +101,10 @@ export default function App() {
                     draggable={false}
                   />
                   <div className="archetype-meta">
-                    <span className="archetype-title">{arch.title}</span>
+                    <span className="archetype-title">
+                      {arch.title}
+                      {arch.roleTag ? ` · ${arch.roleTag}` : ''}
+                    </span>
                     <span className="archetype-sub">{arch.summary}</span>
                   </div>
                 </button>

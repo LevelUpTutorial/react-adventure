@@ -1,19 +1,28 @@
 /* Center-stage battle arena for mobile & tablet.
- * Renders Hero & Enemy portraits, HP bars, enemy telegraph bar, floating numbers,
- * impact burst VFX, timing verdict banner, and arena screen shake. */
+ * Renders Hero & Enemy portraits, HP & Shield bars, compact Enemy Archetype badges,
+ * Counter-Stance / Caster / Enrage / Flurry telegraphs, and non-overlapping status banner. */
+import { useCallback, useRef } from 'react';
 import PropTypes from 'prop-types';
 import { getHeroCombatImage, getHeroNeutralImage } from '../assets/index.js';
+import { ARCHETYPE_FLURRY, getEnemyArchetype } from '../data/enemyArchetypes.js';
 import EnemyAttackBar from './EnemyAttackBar.jsx';
 
 export default function CombatArena({
   gameState,
   heroStats,
   enemyCooldownRef,
+  parryWindowMs,
+  parryLockoutRef,
   fx,
 }) {
+  const enemyStageRef = useRef(null);
   const { hero, active_enemy: enemy } = gameState;
   const heroHp = Math.ceil(Math.max(0, hero.health));
   const heroHpPct = Math.max(0, Math.min(100, (heroHp / heroStats.health_full) * 100));
+  const heroShield = Math.round(Math.max(0, hero.shield || 0));
+  const heroShieldPct = heroStats.shield_max > 0
+    ? Math.max(0, Math.min(100, (heroShield / heroStats.shield_max) * 100))
+    : 0;
 
   const heroSprite = hero.isInCombat
     ? getHeroCombatImage(hero.gender, hero.armor?.itemRarity, hero.current_enchantment)
@@ -23,8 +32,23 @@ export default function CombatArena({
   const enemyHpPct = enemy && enemy.health_full > 0
     ? Math.max(0, Math.min(100, (enemyHp / enemy.health_full) * 100))
     : 0;
-  const enemyTotalSpeed = enemy ? enemy.attack_speed + (enemy.status?.slowed || 0) : 1000;
+  const enemyShield = enemy ? Math.ceil(Math.max(0, enemy.shield || 0)) : 0;
+  const enemyShieldFull = enemy ? Math.max(1, enemy.shield_full || 1) : 1;
+  const enemyShieldPct = enemyShield > 0
+    ? Math.max(0, Math.min(100, (enemyShield / enemyShieldFull) * 100))
+    : 0;
+
+  const enemyTotalSpeed = enemy
+    ? (enemy.current_max_cd || (enemy.attack_speed + (enemy.status?.slowed || 0)))
+    : 1200;
   const isSlowed = Boolean(enemy && (enemy.status?.slowed || 0) > 0);
+  const archMeta = enemy ? getEnemyArchetype(enemy.id, enemy.archetype) : null;
+
+  const handleParryStateChange = useCallback((parryState) => {
+    if (enemyStageRef.current) {
+      enemyStageRef.current.dataset.parry = parryState;
+    }
+  }, []);
 
   const heroTexts = fx.floatingTexts.filter((t) => t.target === 'hero');
   const enemyTexts = fx.floatingTexts.filter((t) => t.target === 'enemy');
@@ -33,21 +57,15 @@ export default function CombatArena({
 
   const shakeClass = fx.screenShake ? `shake-${fx.screenShake.intensity}` : '';
 
+  const enemyStateClasses = [
+    enemy?.enraged ? 'is-enraged' : '',
+    enemy?.stance_state === 'active' ? 'is-counter-stance' : '',
+    enemy?.stance_state === 'warn' ? 'is-counter-warn' : '',
+    enemy?.casting ? 'is-casting' : '',
+  ].filter(Boolean).join(' ');
+
   return (
     <div key={fx.screenShake ? `s-${fx.screenShake.id}` : 'arena'} className={`battle-arena ${shakeClass}`}>
-      {/* Center Timing Verdict Banner */}
-      {fx.timingBanner && (
-        <div
-          key={fx.timingBanner.id}
-          className={`timing-banner banner-${fx.timingBanner.variant}`}
-        >
-          <span className="timing-banner-main">{fx.timingBanner.label}</span>
-          {fx.timingBanner.sublabel && (
-            <span className="timing-banner-sub">{fx.timingBanner.sublabel}</span>
-          )}
-        </div>
-      )}
-
       {/* Hero Fighter Column */}
       <div className="fighter-card hero-side">
         <div className="fighter-header">
@@ -57,7 +75,19 @@ export default function CombatArena({
 
         <div className="hp-bar-track">
           <div className="hp-bar-fill hero-hp" style={{ width: `${heroHpPct}%` }} />
-          <span className="hp-bar-text">{heroHp} / {heroStats.health_full}</span>
+          {heroShield > 0 && (
+            <div className="hp-bar-shield-overlay" style={{ width: `${heroShieldPct}%` }} />
+          )}
+          <span className="hp-bar-text">
+            {heroHp}/{heroStats.health_full}
+            {heroShield > 0 ? ` +🛡${heroShield}` : ''}
+          </span>
+        </div>
+
+        <div className="hero-role-row">
+          <span className="hero-role-pill">
+            {heroStats.archetypeTitle}{heroStats.roleTag ? ` · ${heroStats.roleTag}` : ''}
+          </span>
         </div>
 
         <div className="fighter-stage">
@@ -95,7 +125,7 @@ export default function CombatArena({
 
       {/* Enemy Fighter Column */}
       <div className="fighter-card enemy-side">
-        {enemy ? (
+        {enemy && archMeta ? (
           <>
             <div className="fighter-header">
               <span className={`fighter-name ${enemy.isElite ? 'is-elite' : ''}`}>
@@ -111,20 +141,79 @@ export default function CombatArena({
               <span className="hp-bar-text">{enemyHp} / {enemy.health_full}</span>
             </div>
 
+            {/* Armored Enemy Shield Bar */}
+            {enemyShield > 0 && (
+              <div className="enemy-shield-track" title="50% damage reduction until broken by Perfect or Heavy strikes">
+                <div className="enemy-shield-fill" style={{ width: `${enemyShieldPct}%` }} />
+                <span className="enemy-shield-text">🛡 {enemyShield} / {enemy.shield_full} (-50% DMG)</span>
+              </div>
+            )}
+
+            {/* Compact Enemy Archetype & Live State Row */}
+            <div className="enemy-archetype-row">
+              <span
+                className="enemy-archetype-badge"
+                style={{ '--arch-color': archMeta.color, '--arch-bg': archMeta.bg }}
+                title={archMeta.shortHint}
+              >
+                {archMeta.badge}
+                {enemy.enraged ? ' · P2' : ''}
+              </span>
+
+              {enemy.archetype === ARCHETYPE_FLURRY && (
+                <span className="flurry-pips" title="Rapid multi-beat flurry">
+                  {Array.from({ length: enemy.flurry_max_beats || 2 }).map((_, idx) => (
+                    <span
+                      key={idx}
+                      className={`flurry-pip ${idx >= (enemy.flurry_beat || 0) ? 'is-live' : 'is-spent'}`}
+                    />
+                  ))}
+                </span>
+              )}
+
+              {(enemy.burn_ticks || 0) > 0 && (
+                <span className="enemy-burn-badge">🔥 {enemy.burn_ticks}s</span>
+              )}
+
+              {enemy.heavy_attack_next && (
+                <span className="enemy-heavy-warn">💥 HEAVY</span>
+              )}
+            </div>
+
             <EnemyAttackBar
               enemyCooldownRef={enemyCooldownRef}
               totalSpeed={enemyTotalSpeed}
+              parryWindowMs={parryWindowMs}
+              parryLockoutRef={parryLockoutRef}
               isSlowed={isSlowed}
+              onParryStateChange={handleParryStateChange}
             />
 
-            <div className="fighter-stage">
-              <img
-                key={fx.enemyAnim ? `ea-${fx.enemyAnim.id}` : `enemy-${enemy.id}`}
-                src={enemy.image}
-                alt={enemy.name}
-                className={`fighter-sprite enemy-sprite ${fx.enemyAnim ? `anim-${fx.enemyAnim.type}` : ''}`}
-                draggable={false}
-              />
+            <div
+              ref={enemyStageRef}
+              className={`fighter-stage enemy-stage ${enemyStateClasses}`}
+              data-parry="idle"
+            >
+              <div className="enemy-portrait-wrap">
+                <img
+                  key={fx.enemyAnim ? `ea-${fx.enemyAnim.id}` : `enemy-${enemy.id}`}
+                  src={enemy.image}
+                  alt={enemy.name}
+                  className={`fighter-sprite enemy-sprite ${fx.enemyAnim ? `anim-${fx.enemyAnim.type}` : ''}`}
+                  draggable={false}
+                />
+                <span className="parry-flash-badge" aria-hidden="true">⚡ PARRY!</span>
+
+                {enemy.stance_state === 'warn' && (
+                  <span className="enemy-state-overlay is-warn">👁 STANCE READY…</span>
+                )}
+                {enemy.stance_state === 'active' && (
+                  <span className="enemy-state-overlay is-counter">⚠ HOLD FIRE!</span>
+                )}
+                {enemy.casting && (
+                  <span className="enemy-state-overlay is-casting">🔮 CASTING HEX…</span>
+                )}
+              </div>
 
               {/* Impact bursts on enemy */}
               {enemyBursts.map((burst) => (
@@ -156,6 +245,19 @@ export default function CombatArena({
           </div>
         )}
       </div>
+
+      {/* Bottom-Stage Status Verdict Banner (never overlaps names or HP bars) */}
+      {fx.timingBanner && (
+        <div
+          key={fx.timingBanner.id}
+          className={`timing-banner banner-${fx.timingBanner.variant}`}
+        >
+          <span className="timing-banner-main">{fx.timingBanner.label}</span>
+          {fx.timingBanner.sublabel && (
+            <span className="timing-banner-sub">{fx.timingBanner.sublabel}</span>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -164,5 +266,7 @@ CombatArena.propTypes = {
   gameState: PropTypes.object.isRequired,
   heroStats: PropTypes.object.isRequired,
   enemyCooldownRef: PropTypes.shape({ current: PropTypes.number }).isRequired,
+  parryWindowMs: PropTypes.number.isRequired,
+  parryLockoutRef: PropTypes.shape({ current: PropTypes.number }),
   fx: PropTypes.object.isRequired,
 };

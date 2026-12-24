@@ -16,7 +16,7 @@ const STAT_ROWS = [
   { label: 'Max Health', key: 'health_full', suffix: '', upgradeKey: UPGRADE_MAX_HEALTH },
   { label: 'Crit Chance', key: 'crit_chance', suffix: '%', upgradeKey: UPGRADE_CRIT_CHANCE },
   { label: 'Crit Damage', key: 'crit_damage', suffix: '%', upgradeKey: UPGRADE_CRIT_DAMAGE },
-  { label: 'Evade Chance', key: 'evade_chance', suffix: '%', upgradeKey: UPGRADE_EVADE_CHANCE },
+  { label: 'Parry Agility', key: 'evade_chance', suffix: '%', upgradeKey: UPGRADE_EVADE_CHANCE },
   { label: 'Cooldown', key: 'attack_speed', suffix: 'ms', upgradeKey: UPGRADE_ATTACK_SPEED },
 ];
 
@@ -85,6 +85,7 @@ export default function ListHeroStats({
       </div>
 
       <div className="secondary-stats">
+        <span>Parry Window: <strong>{heroStats.parry_window_ms}ms</strong></span>
         <span>Bonus Dmg: <strong>{heroStats.bonus_damage}%</strong></span>
         <span>Dmg Reduction: <strong>{heroStats.damage_reduction}%</strong></span>
         <span>Reflect: <strong>{heroStats.reflect_damage}%</strong></span>

@@ -27,7 +27,7 @@ export default function CityHub({
             <span>⚔ {heroStats.attack}</span>
             <span>❤ {heroStats.health_full}</span>
             <span>🎯 {heroStats.crit_chance}%</span>
-            <span>💨 {heroStats.evade_chance}%</span>
+            <span>🛡 {heroStats.parry_window_ms}ms</span>
           </div>
           <div className="city-meta-row">
             <PlaytimeDisplay playtime={gameState.playtime} />
@@ -48,7 +48,10 @@ export default function CityHub({
 
       {/* Acts 1–8 Grid (1 col on phone, 2 cols on tablet) */}
       <div className="acts-section">
-        <h3 className="acts-heading">Choose Your Expedition</h3>
+        <div className="acts-section-head">
+          <h3 className="acts-heading">Choose Act Gauntlet</h3>
+          <span className="acts-subnote">❤ Full HP Restored · 10 Encounters per Act</span>
+        </div>
         <div className="acts-grid">
           {ACTS.map((act) => {
             const unlocked = gameState.acts_progression >= act.actNumber;
@@ -62,13 +65,13 @@ export default function CityHub({
                 onClick={() => onTravelToAct(act.id)}
               >
                 <div className="act-card-left">
-                  <span className="act-num">Act {act.actNumber}</span>
+                  <span className="act-num">Act {act.actNumber} · 10 Fights</span>
                   <span className="act-title">{act.shortName}</span>
                 </div>
                 <div className="act-card-right">
                   <span className="act-lvl">{act.levelRange}</span>
                   <span className="act-status">
-                    {cleared ? '✓ Cleared' : unlocked ? 'Enter →' : '🔒'}
+                    {cleared ? '✓ Cleared' : unlocked ? 'Start 1/10 →' : '🔒'}
                   </span>
                 </div>
               </button>

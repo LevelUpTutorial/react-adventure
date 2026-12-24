@@ -22,10 +22,12 @@ import {
   UPGRADE_CRIT_DAMAGE,
   UPGRADE_EVADE_CHANCE,
   UPGRADE_ATTACK_SPEED,
+  TIMING,
 } from '../data/constants.js';
 import { ID_NONE, getEnchantment } from '../data/enchantments.js';
 import { createStarterEquipment } from '../data/items.js';
-import { ACT_ENCOUNTERS } from '../data/encounters.js';
+import { aggregateEquippedAffixes } from '../data/affixes.js';
+import { ACT_ENCOUNTERS, GAUNTLET_TOTAL_ENCOUNTERS } from '../data/encounters.js';
 
 function round2(value) {
   return Math.round(value * 100) / 100;
@@ -49,8 +51,9 @@ export function computeHeroStats(hero) {
     + (sword.attack || 0)
   );
 
+  const baseHealth = archetype.base_health || 200;
   const health_full = Math.round(
-    200 + (counts[UPGRADE_MAX_HEALTH] || 0) * MAX_HEALTH_INCREMENT
+    baseHealth + (counts[UPGRADE_MAX_HEALTH] || 0) * MAX_HEALTH_INCREMENT
   );
 
   const crit_chance = round2(
@@ -79,6 +82,15 @@ export function computeHeroStats(hero) {
     )
   );
 
+  const baseParryWindow = archetype.parry_window_ms || TIMING.BASE_PARRY_WINDOW_MS;
+  const agilityBonusMs = Math.max(0, evade_chance - archetype.evade_chance) * TIMING.PARRY_BONUS_PER_AGILITY;
+  const parry_window_ms = Math.round(
+    Math.min(
+      TIMING.MAX_PARRY_WINDOW_MS,
+      Math.max(TIMING.MIN_PARRY_WINDOW_MS, baseParryWindow + agilityBonusMs),
+    )
+  );
+
   const rawAttackSpeed = round2(
     archetype.attack_speed
     - (counts[UPGRADE_ATTACK_SPEED] || 0) * ATTACK_SPEED_DECREASE
@@ -102,16 +114,29 @@ export function computeHeroStats(hero) {
 
   const reflect_damage = round2(ench.reflectDamage);
 
+  const shield_max = Math.round(health_full * 0.65);
+  const parry_shield_gain = (archetype.parry_shield_flat || 0) > 0 || (archetype.parry_shield_pct || 0) > 0
+    ? Math.round((archetype.parry_shield_flat || 0) + (health_full * (archetype.parry_shield_pct || 0)) / 100)
+    : 0;
+  const affixTotals = aggregateEquippedAffixes(hero);
+
   return {
+    mechanicId: archetype.mechanicId || 'heavy_charge',
+    archetypeTitle: archetype.title,
+    roleTag: archetype.roleTag || '',
     attack,
     health_full,
+    shield_max,
+    parry_shield_gain,
     crit_chance,
     crit_damage,
     evade_chance,
+    parry_window_ms,
     attack_speed,
     damage_reduction,
     bonus_damage,
     reflect_damage,
+    affixTotals,
   };
 }
 
@@ -136,6 +161,7 @@ export function createInitialGameState(
     xp: 0,
     xp_to_levelup: XP_TO_LEVEL2,
     health: 200,
+    shield: 0,
     current_enchantment: ID_NONE,
     upgradeCounts: {
       [UPGRADE_DAMAGE]: 0,
@@ -160,6 +186,12 @@ export function createInitialGameState(
     best_combo: 0,
     combo_shield: false,
     shield_charge: 0,
+    timing_center: TIMING.DEFAULT_CENTER_RATIO,
+    followup_active: false,
+    disruption: null,
+    gauntlet: startLocationId && startLocationId !== 'city'
+      ? { actId: startLocationId, step: 0, total: GAUNTLET_TOTAL_ENCOUNTERS }
+      : null,
     pity: {
       item: 0,
       legendary: 0,
@@ -167,17 +199,15 @@ export function createInitialGameState(
     hero: {
       ...baseHero,
       health: stats.health_full,
+      shield: 0,
       attack_cooldown: stats.attack_speed,
       isInCombat: false,
     },
     active_enemy: null,
-    counter_available: false,
     next_encounters: [
       { category: 'story', id: 'TUTORIAL_1', storyId: 'TUTORIAL1', weight: 100 },
       { category: 'combat', id: 'WILD_BOAR', enemyId: 'WILD_BOAR', weight: 50 },
-      { category: 'combat', id: 'WILD_BOAR', enemyId: 'WILD_BOAR', weight: 50 },
       { category: 'story', id: 'TUTORIAL_2', storyId: 'TUTORIAL2', weight: 100 },
-      { category: 'combat', id: 'PLAGUE_CROW', enemyId: 'PLAGUE_CROW', weight: 50 },
       { category: 'combat', id: 'PLAGUE_CROW', enemyId: 'PLAGUE_CROW', weight: 50 },
     ],
     random_encounters: cloneActEncounters(),

@@ -1,4 +1,4 @@
-/* Mobile-first side-by-side Equipped vs. Dropped gear comparison modal. */
+/* Mobile-first side-by-side Equipped vs. Dropped gear comparison modal with Trigger Affixes. */
 import PropTypes from 'prop-types';
 import { getItemImage } from '../assets/index.js';
 import { ITEM_SLOT_KEYS, RARITY_META } from '../data/items.js';
@@ -18,6 +18,8 @@ export default function LootPopup({ show, hero, newItem, onEquip, onKeep }) {
 
   const oldMeta = RARITY_META[currentItem.itemRarity] || RARITY_META.common;
   const newMeta = RARITY_META[newItem.itemRarity] || RARITY_META.common;
+  const oldAffixes = currentItem.affixes || [];
+  const newAffixes = newItem.affixes || [];
 
   return (
     <div className="rpg-modal-backdrop">
@@ -32,7 +34,7 @@ export default function LootPopup({ show, hero, newItem, onEquip, onKeep }) {
           </div>
           {isSingleStat && (
             <span className={`loot-verdict ${isBetter ? 'is-upgrade' : 'is-downgrade'}`}>
-              {isBetter ? '▲ Upgrade' : '▼ Lower'}
+              {isBetter ? '▲ Base Stat' : '▼ Base Stat'}
             </span>
           )}
         </div>
@@ -50,6 +52,13 @@ export default function LootPopup({ show, hero, newItem, onEquip, onKeep }) {
                 <p key={idx}>{desc}</p>
               ))}
             </div>
+            {oldAffixes.length > 0 && (
+              <div className="loot-affix-list">
+                {oldAffixes.map((affix) => (
+                  <span key={affix.id} className="loot-affix-chip">✦ {affix.label}</span>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* New Item */}
@@ -64,20 +73,27 @@ export default function LootPopup({ show, hero, newItem, onEquip, onKeep }) {
                 <p key={idx}>{desc}</p>
               ))}
             </div>
+            {newAffixes.length > 0 && (
+              <div className="loot-affix-list">
+                {newAffixes.map((affix) => (
+                  <span key={affix.id} className="loot-affix-chip is-new">✦ {affix.label}</span>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
         <div className="loot-actions">
           <button
             type="button"
-            className={`rpg-btn ${isSingleStat && !isBetter ? 'rpg-btn-primary' : 'rpg-btn-secondary'}`}
+            className={`rpg-btn ${isSingleStat && !isBetter && newAffixes.length <= oldAffixes.length ? 'rpg-btn-primary' : 'rpg-btn-secondary'}`}
             onClick={onKeep}
           >
             Keep Equipped
           </button>
           <button
             type="button"
-            className={`rpg-btn ${isSingleStat && !isBetter ? 'rpg-btn-secondary' : 'rpg-btn-success'}`}
+            className={`rpg-btn ${isSingleStat && !isBetter && newAffixes.length <= oldAffixes.length ? 'rpg-btn-secondary' : 'rpg-btn-success'}`}
             onClick={onEquip}
           >
             Equip {newItem.itemType}

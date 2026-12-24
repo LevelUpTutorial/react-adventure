@@ -961,5 +961,10 @@ export const ENEMIES = {
   },
 };
 
-Object.values(ENEMIES).forEach((enemy) => Object.freeze(enemy));
+import { ARCHETYPE_ARMORED, ENEMY_ARCHETYPE_BY_ID } from './enemyArchetypes.js';
+
+Object.values(ENEMIES).forEach((enemy) => {
+  enemy.archetype = ENEMY_ARCHETYPE_BY_ID[enemy.id] || ARCHETYPE_ARMORED;
+  Object.freeze(enemy);
+});
 Object.freeze(ENEMIES);

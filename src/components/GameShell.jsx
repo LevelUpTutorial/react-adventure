@@ -3,12 +3,14 @@
 import { useEffect, useState } from 'react';
 import PropTypes from 'prop-types';
 import { CITY_ID } from '../data/locations.js';
+import { GAUNTLET_MINIBOSS_INDEX, GAUNTLET_TOTAL_ENCOUNTERS } from '../data/encounters.js';
 import { useGameEngine } from '../hooks/useGameEngine.js';
 import CityHub from './CityHub.jsx';
 import ComboBanner from './ComboBanner.jsx';
 import CombatArena from './CombatArena.jsx';
 import CombatControls from './CombatControls.jsx';
 import EnchantmentSheet from './EnchantmentSheet.jsx';
+import SkillsSheet from './SkillsSheet.jsx';
 import StoryDialog from './StoryDialog.jsx';
 import UpgradeModal from './UpgradeModal.jsx';
 import ChestRevealOverlay from './ChestRevealOverlay.jsx';
@@ -19,12 +21,16 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
   const {
     gameState,
     heroStats,
+    effectiveAttackSpeed,
+    parryWindowMs,
     location,
     isPaused,
     isMuted,
     toggleMute,
     heroCooldownRef,
     enemyCooldownRef,
+    parryLockoutRef,
+    chargeStartRef,
     fx,
     modals,
     actions,
@@ -43,6 +49,10 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
 
   const bgUrl = isWidescreen ? location.bg_widescreen : location.bg_portrait;
   const isCity = gameState.locationId === CITY_ID;
+  const gauntletStep = Math.max(1, gameState.gauntlet?.step || 1);
+  const gauntletTotal = gameState.gauntlet?.total || GAUNTLET_TOTAL_ENCOUNTERS;
+  const isBossStep = gauntletStep >= gauntletTotal;
+  const isMiniBossStep = gauntletStep === GAUNTLET_MINIBOSS_INDEX;
 
   return (
     <div className="game-viewport" style={{ backgroundImage: bgUrl ? `url(${bgUrl})` : undefined }}>
@@ -56,6 +66,15 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
             <span className="location-title">{location.name}</span>
           </div>
           <div className="top-hud-actions">
+            {!isCity && (
+              <span
+                className={`gauntlet-hud-pill ${isBossStep ? 'is-boss' : (isMiniBossStep ? 'is-miniboss' : '')}`}
+                title="Returning to City restores full HP and resets Act gauntlet progress"
+              >
+                Encounter {gauntletStep}/{gauntletTotal}
+                {isBossStep ? ' · BOSS' : (isMiniBossStep ? ' · ELITE' : '')}
+              </span>
+            )}
             <button
               type="button"
               className="hud-icon-btn"
@@ -92,23 +111,34 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
               combo={gameState.attack_combo}
               comboShield={gameState.combo_shield}
               shieldCharge={gameState.shield_charge}
+              heroShield={gameState.hero.shield}
+              shieldMax={heroStats.shield_max}
             />
 
             <CombatArena
               gameState={gameState}
               heroStats={heroStats}
               enemyCooldownRef={enemyCooldownRef}
+              parryWindowMs={parryWindowMs}
+              parryLockoutRef={parryLockoutRef}
               fx={fx}
             />
 
             <CombatControls
               gameState={gameState}
               heroStats={heroStats}
+              effectiveAttackSpeed={effectiveAttackSpeed}
+              parryWindowMs={parryWindowMs}
               heroCooldownRef={heroCooldownRef}
+              enemyCooldownRef={enemyCooldownRef}
+              parryLockoutRef={parryLockoutRef}
+              chargeStartRef={chargeStartRef}
               isPaused={isPaused}
-              onStrike={actions.handleStrike}
+              onStrikePress={actions.handleStrikePress}
+              onStrikeRelease={actions.handleStrikeRelease}
               onCounter={actions.handleCounter}
               onOpenEnchantments={() => actions.setEnchantmentOpen(true)}
+              onOpenSkills={() => actions.setSkillsOpen(true)}
               onReturnToCity={actions.handleReturnToCity}
             />
           </div>
@@ -159,6 +189,16 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
         currentId={gameState.hero.current_enchantment}
         onSelect={actions.handleSelectEnchantment}
         onClose={() => actions.setEnchantmentOpen(false)}
+      />
+
+      <SkillsSheet
+        show={modals.isSkillsOpen}
+        combo={gameState.attack_combo}
+        enchantmentId={gameState.hero.current_enchantment}
+        skillRefund={heroStats.affixTotals?.skillRefund || 0}
+        isInCombat={Boolean(gameState.hero.isInCombat && gameState.active_enemy)}
+        onUseSkill={actions.handleUseSkill}
+        onClose={() => actions.setSkillsOpen(false)}
       />
     </div>
   );

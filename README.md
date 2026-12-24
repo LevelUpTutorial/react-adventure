@@ -1,30 +1,40 @@
 # A React Adventure
 
-A mobile-first browser active-timing RPG built with React and Vite, optimized for phones (e.g. Samsung Galaxy S26 FE) and scaling cleanly to tablets. Battle through 8 acts against the Eclipse cult using Perfect/Good/Miss timing combat, evasion counter-attacks, weapon enchantments, roguelite level-up choices, and 6-slot ARPG gear drops.
+A mobile-first browser active-timing rhythm-RPG built with React and Vite, optimized for phones (e.g. Samsung Galaxy S26 FE) and scaling cleanly to tablets. Battle through 8 ten-encounter Act gauntlets against the Eclipse cult using dynamic shifting Perfect/Good sweet spots, active two-way Parrying, distinct Hero rhythm classes, 5 Enemy Behavior Archetypes, Combo-Spending Skills, weapon enchantments, roguelite level-up choices, and 6-slot ARPG gear with trigger-based affixes.
 
 ## Core Gameplay Loop
 
-1. **Choose a Hero Archetype** (`Vanguard` / Male or `Blade Dancer` / Female, each with its own `localStorage` save slot):
-   - **Vanguard (Male)**: High Critical Hit Chance & Critical Hit Damage (`1875ms` base cooldown).
-   - **Blade Dancer (Female)**: Fast attack speed (`1475ms` base cooldown) & high Evade Chance.
-2. **City Hub**:
-   - Restores full HP, displays Run Time & Best Combo, opens **Stats & Inventory** (3×3 gear grid + free stat point respec), and lets you launch into any unlocked Act.
-3. **Pure Active-Timing Combat**:
-   - **Perfect / Good / Miss**: Watch the 60/120fps timing gauge and tap **STRIKE** in the **Good** (green) zone for a guaranteed hit, or nail the **Perfect** (gold) center for **+35% damage**, **+15% crit chance**, hitstop freeze-frame, slash bursts, screen shake, and haptic feedback.
-   - **Combo & 100-Hit Combo Shield**: Consecutive hits scale your damage (`+2%` per stack above 1, up to `+300%`). Missing resets your combo to `0`, **except** every `100` consecutive hits charges a **Combo Shield** (max 1 stored) that absorbs your next miss and keeps your combo intact, then recharges over the next `100` hits.
-   - **Evade & Counter Attack**: Dodging an enemy strike activates **COUNTER** for an immediate `+25%` damage retaliation strike that also builds combo.
-   - **Weapon Enchantments**: Tap **Enchant** mid-combat to pause and swap between **Fire** (`+100%` Crit Dmg, `10%` Reflect), **Ice** (`+10%` Evade, slows enemies), **Lightning** (`-300ms` Cooldown, `30%` Stun), or **None** without dropping combo.
-4. **Leveling, Loot & 8-Act Campaign**:
-   - **Level 1–70** roguelite level-ups (3 sequential "pick 1 of 3" stat upgrades).
-   - **6 gear slots** (Helm, Armor, Boots, Sword, Amulet, Ring) × **6 rarities** (Common → Perfect Legendary) with pity counters, chest reveal animation, and side-by-side gear comparison.
-   - **8 two-phase Acts**: Defeat each Act's Mid-Act Elite to unlock Phase 2 and the Act Boss; defeat the Act Boss to unlock the next Act (*Hearthfield Plains* → *The Eclipse Gate*).
+1. **Choose a Distinct Rhythm Hero** (each with its own `localStorage` save slot):
+   - **Vanguard · Breaker (Male)**: Higher base HP (`260`), wider Parry window (`320ms`), **Hold-to-Charge Heavy Strike** (shatters enemy shields & staggers), and **Shield Synergy** (every successful Parry generates active Shield points on the `SHIELD` bar).
+   - **Duelist · Striker (Female)**: Faster tempo (`1340ms` base cooldown), **Double-Beat Combo** (hitting a Gold **Perfect** strike immediately spawns a rapid follow-up mini-sweet-spot for a bonus strike), and high-risk precision (`165` base HP, tighter `235ms` Parry window).
+2. **City Hub & 10-Encounter Act Gauntlets**:
+   - Each Act is a **10-encounter gauntlet** (`Encounter 1/10` → `10/10`) where your **HP persists between fights**, culminating in a guaranteed **Mini-Boss (`5/10`)** and **Act Boss (`10/10`)**.
+   - Returning to the **City** restores 100% HP and allows free stat respec & gear inspection, while resetting your current Act gauntlet back to `Encounter 1/10`.
+3. **Active Two-Way Rhythm Combat**:
+   - **Dynamic Shifting Sweet Spots**: The **Good** (green) and **Perfect** (gold) zones shift left or right after every strike so you can never zone out on a static spot. Perfect strikes grant **+35% damage**, **+15% crit chance**, hitstop freeze-frame, slash bursts, and haptic feedback.
+   - **Combo Escalation & 100-Hit Combo Aegis**: Every **5x Combo** tier increases cursor tempo in exchange for **+25% bonus damage per tier**. Every `100` consecutive hits charges a **Combo Aegis** (max 1 stored) that saves your Combo once on a miss or unparried hit.
+   - **Active Parry & Riposte**: Watch the enemy's attack bar—when their strike enters the final ~`0.24s–0.32s` window, their portrait flashes red/gold and **COUNTER** lights up. Tapping **COUNTER** performs a **Parry**, negating incoming damage, preserving/advancing Combo, and triggering an immediate Riposte strike. Missing the parry takes the hit and resets Combo.
+4. **Enemy Archetypes**:
+   - **🛡 Armored**: Starts with an Armor Shield bar (`50%` HP damage reduction) until broken by Perfect (Gold) hits, Heavy Strikes, or Breaker skills.
+   - **⚔ Flurry**: Attacks in rapid 2–3 beat bursts requiring consecutive Parries (Ice enchantment slows flurry beats).
+   - **🔮 Caster / Disruptor**: Channels hexes that shrink your Gold zone or reverse cursor direction (Lightning stuns and Breaker skills interrupt the cast and clear hexes).
+   - **👁 Counter-Stance**: Enters a 2-second reflective aura—tapping **STRIKE** reflects damage onto you, forcing you to hold fire or pierce with a Combo Skill.
+   - **🔥 Enrager / Boss**: Enters Phase 2 at `50%` HP with faster attack rhythm and telegraphed **💥 HEAVY** slams.
+5. **Combo-Spending Skills, Enchantments & Trigger-Based Loot**:
+   - **Combo Skills**: Tap **Skills** mid-combat (or keys `1–4` on desktop) to spend Combo tactically:
+     - *Elemental Surge (5x Combo)*: Heavy `2.8×` elemental burst scaling with your active Enchantment (Fire Burn, Ice Deep Slow, Lightning Interrupt, or Kinetic True Damage).
+     - *Guard & Recover (5x Combo)*: Restores `22%` Max HP, generates `35%` Max Shield, and cleanses timing hexes.
+     - *Astral Overdrive (8x Combo)*: Guaranteed-Crit `3.2×` barrage that pierces Counter-Stance and Armor Shields.
+     - *Breaker & Stun (10x Combo)*: `2.3×` impact + shatters `100%` of Enemy Shield, breaks Stance/Hex, and Stuns.
+   - **Weapon Enchantments**: Swap mid-combat between **Fire** (`+100%` Crit Dmg, `10%` Reflect), **Ice** (Wider Parry, slows enemies), **Lightning** (`-300ms` Cooldown, `30%` Stun), or **None**.
+   - **Trigger-Based Gear Affixes**: **6 gear slots** × **6 rarities** (Common → Perfect Legendary). **Uncommon+** drops roll **1–2 trigger-based affixes** (e.g. *"Perfect Strikes restore 15 Shield"*, *"Parrying applies Burn for 3s"*, *"Every 3rd Combo hit triggers a free Lightning bolt"*, *"Breaking an enemy shield grants +3 Combo"*), shown in loot comparison and inventory inspection.
 
 ## Tech Stack
 
-- **UI**: React 18, custom mobile-first CSS (`100dvh` combat viewport, zero Bootstrap dependency)
-- **Build Tool**: Vite 5 (`@` alias → `./src`, `import.meta.glob` centralized asset loader)
+- **UI**: React 18, custom mobile-first CSS (`100dvh` locked combat viewport, pointer-captured touch & hold controls)
+- **Build Tool**: Vite (`@` alias → `./src`, `import.meta.glob` centralized asset loader)
 - **Audio & Feedback**: Web Audio synth chimes + combat sound effects + `navigator.vibrate` haptics + `canvas-confetti`
-- **Persistence**: `localStorage` (`react-adventure-male`, `react-adventure-female`, save compatibility v2)
+- **Persistence**: `localStorage` (`react-adventure-male`, `react-adventure-female`, save compatibility v3)
 - **Linting**: ESLint 9 (flat config)
 
 ## Getting Started
@@ -53,42 +63,46 @@ npm run dev
 ├── vite.config.js                       # Vite config with `@` -> `./src` alias
 └── src/
     ├── main.jsx                         # React entry point
-    ├── App.jsx                          # Title screen, archetype & name picker, save slots
+    ├── App.jsx                          # Title screen, Vanguard/Duelist picker, save slots
     ├── App.css / index.css              # Mobile-first dark-fantasy UI & combat VFX keyframes
     ├── assets/
     │   ├── index.js                     # Centralized Vite glob loader for all images & sounds
-    │   ├── images/                      # 40 hero sprites, 8 Acts of enemies/bosses, items, backgrounds
+    │   ├── images/                      # Hero sprites, 8 Acts of enemies/bosses, items, backgrounds
     │   └── sounds/                      # sword-hit.ogg, sword-hit-armor.wav
     ├── data/                            # Immutable static game data
-    │   ├── constants.js                 # Save v2, timing tiers, combo shield, upgrade limits, clamps
+    │   ├── constants.js                 # Save v3, hero classes, timing/parry/escalation config, clamps
     │   ├── locations.js                 # City + Acts 1–8 metadata & portrait/widescreen backgrounds
     │   ├── enchantments.js              # Declarative Fire / Ice / Lightning / None definitions
+    │   ├── skills.js                    # Declarative Combo-Spending Skills (5x / 8x / 10x Combo)
+    │   ├── affixes.js                   # Trigger-based gear affix pool, roller & stat aggregator
     │   ├── items.js                     # Drop tables, stat ranges, rarity metadata, starter gear
+    │   ├── enemyArchetypes.js           # 5 enemy behavior archetypes & 71 enemy assignments
     │   ├── enemies.js                   # 71 frozen enemy/elite/boss templates across Acts 1–8
-    │   ├── encounters.js                # Weighted Phase 1 & Phase 2 encounter tables per Act
+    │   ├── encounters.js                # 10-encounter Act Gauntlet metadata & Phase 1/2 tables
     │   └── stories.js                   # Narrative & tutorial dialogs
     ├── engine/                          # Pure, DOM-free game logic
     │   ├── gameStateFactory.js          # Fresh state creation + pure derived `computeHeroStats`
-    │   ├── combat.js                    # Perfect/Good/Miss timing, Combo Shield, Counter, Enemy AI
-    │   ├── loot.js                      # Pure loot rolls, saved pity counters, equipment swaps
-    │   ├── progression.js               # XP curve, upgrades/respec, enemy scaling, boss/story hooks
+    │   ├── combat.js                    # Dynamic timing, Parry, Heavy/Double-Beat, Archetypes, Skills
+    │   ├── loot.js                      # Pure loot & affix rolls, pity counters, equipment swaps
+    │   ├── progression.js               # XP curve, Act Gauntlet scheduler, enemy scaling, City reset
     │   ├── storage.js                   # localStorage save/load + compatibility validation
     │   └── audio.js                     # Sound clips, Web Audio synth chimes, haptics, confetti
     ├── hooks/
-    │   └── useGameEngine.js             # rAF delta-time loop, sub-ms touch timing, hitstop, FX state
+    │   └── useGameEngine.js             # rAF delta-time loop, sub-ms touch/hold timing, archetype AI
     └── components/                      # Focused, mobile-first React components
-        ├── GameShell.jsx                # Top HUD, responsive background, layout & modal wiring
-        ├── CityHub.jsx                  # Hero summary, inventory trigger, responsive Acts 1–8 grid
-        ├── ComboBanner.jsx              # Active combo heat pill & 100-hit Combo Shield meter
-        ├── CombatArena.jsx              # Hero vs. Enemy stage, HP bars, floating text, bursts, shake
-        ├── TimingBar.jsx                # 60/120fps rAF timing bar with Good & Perfect zones
-        ├── EnemyAttackBar.jsx           # 60/120fps rAF enemy telegraph bar
-        ├── CombatControls.jsx           # Zero-latency pointerDown Strike/Counter thumb dock & XP bar
+        ├── GameShell.jsx                # Top HUD (with Encounter X/10 pill), layout & modal wiring
+        ├── CityHub.jsx                  # Hero summary, inventory trigger, 10-fight Act Gauntlet grid
+        ├── ComboBanner.jsx              # 5x Escalation tier pill, 100-hit Aegis & active Shield bar
+        ├── CombatArena.jsx              # Fighters, HP/Shield bars, Archetype badges, bottom banner
+        ├── TimingBar.jsx                # 60/120fps rAF shifting sweet-spot, Double-Beat & Hex bar
+        ├── EnemyAttackBar.jsx           # 60/120fps rAF enemy telegraph & Parry window bar
+        ├── CombatControls.jsx           # Zero-latency tap/hold Strike, Active Parry, Skills & XP dock
         ├── EnchantmentSheet.jsx         # Touch bottom-sheet for pausing & swapping enchantments
+        ├── SkillsSheet.jsx              # Touch bottom-sheet for spending Combo on active skills
         ├── UpgradeModal.jsx             # Touch-friendly Level Up 1-of-3 picker
         ├── ChestRevealOverlay.jsx       # React-driven rarity chest & sparkle reveal
-        ├── LootPopup.jsx                # Side-by-side gear comparison modal
-        ├── CharacterInventoryDialog.jsx # 3×3 equipment grid, item inspector & respec modal
+        ├── LootPopup.jsx                # Side-by-side gear & trigger-affix comparison modal
+        ├── CharacterInventoryDialog.jsx # 3×3 equipment grid, affix summary, inspector & respec modal
         ├── ListHeroStats.jsx            # Derived stats table & +/- respec controls
         ├── StoryDialog.jsx              # Narrative & tutorial modal
         └── PlaytimeDisplay.jsx          # Formatted HH:MM:SS runtime badge
@@ -96,7 +110,6 @@ npm run dev
 
 ## Planned Features
 
-- Active **Skills** system (placeholder button retained in the combat dock)
 - Story encounters for Acts 2–7
 - Dedicated **City** background artwork
 - Secret Ending & New Game+ mode

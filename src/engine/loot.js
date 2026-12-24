@@ -10,6 +10,7 @@ import {
   RING_STAT_RANGES,
   SWORD_STAT_RANGES,
 } from '../data/items.js';
+import { rollItemAffixes } from '../data/affixes.js';
 import { computeHeroStats } from './gameStateFactory.js';
 
 function rollStat(min, max) {
@@ -81,7 +82,7 @@ export function rollEnemyLoot(enemyLevel, pity = { item: 0, legendary: 0 }) {
     const r = BOOTS_STAT_RANGES[itemRarity];
     const evade = rollStat(r.min, r.max);
     itemStats = { evade_chance: evade };
-    statDescriptions.push(`Evade Chance ${evade}% [${r.min}%–${r.max}%]`);
+    statDescriptions.push(`Parry Agility ${evade}% [${r.min}%–${r.max}%]`);
   } else if (itemType === 'Ring') {
     const r = RING_STAT_RANGES[itemRarity];
     const cc = rollStat(r.crit_chance.min, r.crit_chance.max);
@@ -119,6 +120,8 @@ export function rollEnemyLoot(enemyLevel, pity = { item: 0, legendary: 0 }) {
     ? 'high'
     : (primaryKey && itemStats[primaryKey] >= midPoint ? 'high' : 'low');
 
+  const affixes = rollItemAffixes(itemRarity);
+
   return {
     loot: {
       itemType,
@@ -126,6 +129,7 @@ export function rollEnemyLoot(enemyLevel, pity = { item: 0, legendary: 0 }) {
       subRarity,
       statDescriptions,
       itemStats,
+      affixes,
     },
     nextPity: { item: 0, legendary: legendaryPity },
   };

@@ -34,7 +34,7 @@ export const ENCHANTMENTS = {
   [ID_ICE]: {
     id: ID_ICE,
     label: 'Ice',
-    shortDesc: '+10% Evade · Slows enemy',
+    shortDesc: 'Wider Parry · Slows enemy',
     accent: '#38bdf8',
     critDamage: 0,
     reflectDamage: 0,

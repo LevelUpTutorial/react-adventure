@@ -27,6 +27,13 @@ export default function CharacterInventoryDialog({
   const inspectedItem = selectedSlot ? hero[selectedSlot] : null;
   const inspectedMeta = inspectedItem ? (RARITY_META[inspectedItem.itemRarity] || RARITY_META.common) : null;
 
+  const activeAffixEntries = ['helm', 'armor', 'boots', 'sword', 'amulet', 'ring']
+    .flatMap((slot) => (hero[slot]?.affixes || []).map((a) => ({
+      key: `${slot}-${a.id}`,
+      slotType: hero[slot].itemType,
+      label: a.label,
+    })));
+
   return (
     <div className="rpg-modal-backdrop" onClick={onClose}>
       <div
@@ -57,6 +64,7 @@ export default function CharacterInventoryDialog({
                   }
                   const meta = RARITY_META[cell.item.itemRarity] || RARITY_META.common;
                   const isSelected = selectedSlot === cell.slot;
+                  const affixCount = (cell.item.affixes || []).length;
                   return (
                     <button
                       key={cIdx}
@@ -69,6 +77,11 @@ export default function CharacterInventoryDialog({
                       onClick={() => setSelectedSlot(isSelected ? null : cell.slot)}
                     >
                       <img src={getItemImage(cell.item)} alt={cell.item.itemType} draggable={false} />
+                      {affixCount > 0 && (
+                        <span className="equip-affix-pip" title={`${affixCount} trigger affix${affixCount > 1 ? 'es' : ''}`}>
+                          ✦{affixCount}
+                        </span>
+                      )}
                       <span className="equip-slot-label">{cell.item.itemType}</span>
                     </button>
                   );
@@ -87,6 +100,27 @@ export default function CharacterInventoryDialog({
               <div className="item-inspector-stats">
                 {(inspectedItem.statDescriptions || []).map((desc, idx) => (
                   <span key={idx}>{desc}</span>
+                ))}
+              </div>
+              {(inspectedItem.affixes || []).length > 0 && (
+                <div className="item-inspector-affixes">
+                  {inspectedItem.affixes.map((affix) => (
+                    <span key={affix.id} className="inspector-affix-line">
+                      ✦ {affix.label}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Active Equipped Trigger Affixes Overview */}
+          {activeAffixEntries.length > 0 && (
+            <div className="equipped-affixes-panel">
+              <span className="equipped-affixes-title">Active Gear Triggers ({activeAffixEntries.length})</span>
+              <div className="equipped-affixes-list">
+                {activeAffixEntries.map((entry) => (
+                  <span key={entry.key}>✦ <strong>{entry.slotType}:</strong> {entry.label}</span>
                 ))}
               </div>
             </div>

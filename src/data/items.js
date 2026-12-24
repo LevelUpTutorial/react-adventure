@@ -99,6 +99,7 @@ export function createStarterEquipment() {
       subRarity: 'low',
       statDescriptions: ['Damage Reduction 0%'],
       itemStats: { damage_reduction: 0 },
+      affixes: [],
     },
     armor: {
       itemType: 'Armor',
@@ -106,13 +107,15 @@ export function createStarterEquipment() {
       subRarity: 'low',
       statDescriptions: ['Damage Reduction 0%'],
       itemStats: { damage_reduction: 0 },
+      affixes: [],
     },
     boots: {
       itemType: 'Boots',
       itemRarity: 'common',
       subRarity: 'low',
-      statDescriptions: ['Evade Chance 0%'],
+      statDescriptions: ['Parry Agility 0%'],
       itemStats: { evade_chance: 0 },
+      affixes: [],
     },
     amulet: {
       itemType: 'Amulet',
@@ -120,6 +123,7 @@ export function createStarterEquipment() {
       subRarity: 'low',
       statDescriptions: ['Bonus Damage 0%', 'Damage Reduction 0%'],
       itemStats: { bonus_damage: 0, damage_reduction: 0 },
+      affixes: [],
     },
     ring: {
       itemType: 'Ring',
@@ -127,6 +131,7 @@ export function createStarterEquipment() {
       subRarity: 'low',
       statDescriptions: ['Crit Chance 0%', 'Crit Damage 0%'],
       itemStats: { crit_chance: 0, crit_damage: 0 },
+      affixes: [],
     },
     sword: {
       itemType: 'Sword',
@@ -134,6 +139,7 @@ export function createStarterEquipment() {
       subRarity: 'low',
       statDescriptions: ['Attack 0', 'Bonus Damage 0%', 'Attack Cooldown -0ms'],
       itemStats: { attack: 0, bonus_damage: 0, attack_speed: 0 },
+      affixes: [],
     },
   };
 }

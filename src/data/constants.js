@@ -1,6 +1,6 @@
 /* Core game constants, upgrade config, timing window tiers, and combo shield settings. */
 
-export const SAVE_COMPATIBILITY = 2;
+export const SAVE_COMPATIBILITY = 3;
 
 export const DEFAULT_NAME = 'Unnamed Hero';
 export const GENDER_MALE = 'male';
@@ -13,6 +13,7 @@ export const XP_SCALING = 1.3;
 
 /* Hero stat safety clamps */
 export const MIN_ATTACK_SPEED = 350;
+export const MIN_ENEMY_ATTACK_SPEED = 1200;
 export const MAX_DAMAGE_REDUCTION = 85;
 export const MAX_EVADE_CHANCE = 75;
 
@@ -47,44 +48,85 @@ export const HERO_ARCHETYPES = {
   [GENDER_MALE]: {
     gender: GENDER_MALE,
     title: 'Vanguard',
-    summary: 'High Crit Chance & Crit Damage',
-    attack_speed: 1875,
+    roleTag: 'Breaker',
+    mechanicId: 'heavy_charge',
+    summary: 'Hold-to-Charge Heavy · Parry Shield · High HP',
+    base_health: 260,
+    attack_speed: 1760,
+    parry_window_ms: 320,
+    parry_shield_flat: 18,
+    parry_shield_pct: 10,
     evade_chance: 10,
-    crit_chance: 36,
-    crit_damage: 200,
+    crit_chance: 26,
+    crit_damage: 175,
   },
   [GENDER_FEMALE]: {
     gender: GENDER_FEMALE,
-    title: 'Blade Dancer',
-    summary: 'Fast Attacks & High Evade',
-    attack_speed: 1475,
-    evade_chance: 20,
-    crit_chance: 16,
-    crit_damage: 100,
+    title: 'Duelist',
+    roleTag: 'Striker',
+    mechanicId: 'double_beat',
+    summary: 'Double-Beat Follow-Up · Fast Tempo · Precision',
+    base_health: 165,
+    attack_speed: 1340,
+    parry_window_ms: 235,
+    parry_shield_flat: 0,
+    parry_shield_pct: 0,
+    evade_chance: 12,
+    crit_chance: 22,
+    crit_damage: 140,
   },
 };
 
-/* Active timing combat & combo shield */
+/* Active timing combat, dynamic sweet-spot, parry, combo escalation & hero mechanics */
 export const TIMING = {
-  TARGET_CENTER_MS: 160,
-  PERFECT_HALF_MS: 45,
+  DEFAULT_CENTER_RATIO: 0.28,
+  CENTER_MIN_RATIO: 0.20,
+  CENTER_MAX_RATIO: 0.48,
+  CENTER_SHIFT_MIN: 0.07,
+  CENTER_SHIFT_MAX: 0.15,
+  PERFECT_HALF_MS: 48,
   GOOD_HALF_MS: 135,
   PERFECT_DAMAGE_MULT: 1.35,
   PERFECT_CRIT_BONUS: 15,
   GOOD_DAMAGE_MULT: 1.0,
-  COUNTER_DAMAGE_MULT: 1.25,
-  COMBO_BONUS_PER_STACK: 2, // +2% per stack above 1
-  MAX_COMBO_BONUS_STACKS: 150,
-  SHIELD_CHARGE_HITS: 100, // 100 consecutive hits = 1 stored Combo Shield (max 1)
+  COUNTER_DAMAGE_MULT: 1.3,
+  // Male Vanguard: Hold-to-Charge Heavy Strike
+  HEAVY_CHARGE_MS: 240,
+  HEAVY_PERFECT_MULT: 2.15,
+  HEAVY_GOOD_MULT: 1.7,
+  HEAVY_CRIT_BONUS: 20,
+  HEAVY_STAGGER_MS: 480,
+  // Female Duelist: Double-Beat Follow-Up after Perfect Strike
+  FOLLOWUP_DURATION_MS: 680,
+  FOLLOWUP_CENTER_RATIO: 0.34,
+  FOLLOWUP_GOOD_HALF_MS: 112,
+  FOLLOWUP_PERFECT_HALF_MS: 46,
+  FOLLOWUP_PERFECT_MULT: 1.15,
+  FOLLOWUP_GOOD_MULT: 0.85,
+  // Combo Escalation
+  ESCALATION_STEP_COMBO: 5, // Every 5x Combo increases speed & grants +25% dmg
+  ESCALATION_DMG_PER_TIER: 25,
+  ESCALATION_SPEED_PER_TIER: 0.07, // +7% cursor speed per 5x tier
+  MAX_ESCALATION_SPEED_TIERS: 10,
+  MAX_ESCALATION_DMG_TIERS: 16,
+  BASE_PARRY_WINDOW_MS: 280,
+  PARRY_BONUS_PER_AGILITY: 1.5, // Slight parry window widening from agility/evade stat
+  MIN_PARRY_WINDOW_MS: 180,
+  MAX_PARRY_WINDOW_MS: 420,
+  PARRY_LOCKOUT_MS: 550,
+  SHIELD_CHARGE_HITS: 100, // 100 consecutive hits = 1 stored Combo Aegis (max 1)
 };
 
 /* Hitstop (brief combat freeze in ms for snappy tactile feel) */
 export const HITSTOP_MS = {
   good: 0,
   perfect: 45,
+  followup: 38,
   crit: 75,
   perfectCrit: 105,
-  counter: 65,
+  heavy: 115,
+  counter: 75,
+  parry: 80,
   enemyDeath: 90,
 };
 

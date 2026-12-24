@@ -1,8 +1,61 @@
-/* Weighted encounter tables per Act.
- * Phase 1 (`phase1`) is active when entering an Act; defeating the mid-act elite merges
- * `phase2` into the live table (matching ids are replaced). Ids must match exactly. */
+/* Weighted encounter tables & 10-encounter Gauntlet structure per Act.
+ * Encounters 1–4 pull from Phase 1 normal enemies, Encounter 5 guarantees the Act Mini-Boss,
+ * Encounters 6–9 pull from Phase 2 normal enemies, and Encounter 10 guarantees the Act Boss. */
 
 export const STORY_WEIGHT = 5;
+export const GAUNTLET_TOTAL_ENCOUNTERS = 10;
+export const GAUNTLET_MINIBOSS_INDEX = 5;
+
+export const ACT_GAUNTLET_META = Object.freeze({
+  act1: Object.freeze({
+    total: GAUNTLET_TOTAL_ENCOUNTERS,
+    miniBossIndex: GAUNTLET_MINIBOSS_INDEX,
+    miniBossEnemyId: 'A1B1_THE_CORRUPTED_CHIEFTAIN',
+    bossEnemyId: 'A1B2_THE_CULT_INFILTRATOR',
+  }),
+  act2: Object.freeze({
+    total: GAUNTLET_TOTAL_ENCOUNTERS,
+    miniBossIndex: GAUNTLET_MINIBOSS_INDEX,
+    miniBossEnemyId: 'A2B1_THE_SCORCHSCALE_BEHEMOTH',
+    bossEnemyId: 'A2B2_THE_ASHBINDER_PRIESTESS',
+  }),
+  act3: Object.freeze({
+    total: GAUNTLET_TOTAL_ENCOUNTERS,
+    miniBossIndex: GAUNTLET_MINIBOSS_INDEX,
+    miniBossEnemyId: 'A3B1_FROSTCLAW_ALPHA',
+    bossEnemyId: 'A3B2_THE_BOUND_MONK',
+  }),
+  act4: Object.freeze({
+    total: GAUNTLET_TOTAL_ENCOUNTERS,
+    miniBossIndex: GAUNTLET_MINIBOSS_INDEX,
+    miniBossEnemyId: 'A4B1_THE_WHISPERING_ELDERTREE',
+    bossEnemyId: 'A4B2_KAELITHS_NIGHTMARE',
+  }),
+  act5: Object.freeze({
+    total: GAUNTLET_TOTAL_ENCOUNTERS,
+    miniBossIndex: GAUNTLET_MINIBOSS_INDEX,
+    miniBossEnemyId: 'A5B1_THE_OBSIDIAN_MAW',
+    bossEnemyId: 'A5B2_THE_KEEPER_OF_THE_ABYSS',
+  }),
+  act6: Object.freeze({
+    total: GAUNTLET_TOTAL_ENCOUNTERS,
+    miniBossIndex: GAUNTLET_MINIBOSS_INDEX,
+    miniBossEnemyId: 'A6B1_THE_SHARDBOUND_ORACLE',
+    bossEnemyId: 'A6B2_THE_TYRANT_KING',
+  }),
+  act7: Object.freeze({
+    total: GAUNTLET_TOTAL_ENCOUNTERS,
+    miniBossIndex: GAUNTLET_MINIBOSS_INDEX,
+    miniBossEnemyId: 'A7B1_THE_STEPPE_TITAN',
+    bossEnemyId: 'A7B2_THE_SHROUDBOUND_HIGH_PRIEST',
+  }),
+  act8: Object.freeze({
+    total: GAUNTLET_TOTAL_ENCOUNTERS,
+    miniBossIndex: GAUNTLET_MINIBOSS_INDEX,
+    miniBossEnemyId: 'A8B1_THE_RIFTBORN_DEVOURER',
+    bossEnemyId: 'A8B2_THE_ECLIPSE_AVATAR',
+  }),
+});
 
 export const ACT_ENCOUNTERS = {
   act1: {
@@ -78,6 +131,7 @@ export const ACT_ENCOUNTERS = {
       { category: 'combat', id: 'SHADOW SPRITE', enemyId: 'SHADOW_SPRITE', weight: 50 },
       { category: 'combat', id: 'CREEPING VINE', enemyId: 'CREEPING_VINE', weight: 50 },
       { category: 'combat', id: 'PHANTOM STALKER', enemyId: 'PHANTOM_STALKER', weight: 40 },
+      { category: 'combat', id: 'TWISTED BEAST', enemyId: 'TWISTED_BEAST', weight: 35 },
       { category: 'combat', id: 'ENEMY_DARK_AKOLYTE 4', enemyId: 'DARK_ACOLYTE4', weight: 25 },
       { category: 'combat', id: 'THE WHISPERING ELDERTREE', enemyId: 'A4B1_THE_WHISPERING_ELDERTREE', weight: 10 },
     ],
@@ -85,6 +139,7 @@ export const ACT_ENCOUNTERS = {
       { category: 'combat', id: 'SHADOW SPRITE', enemyId: 'SHADOW_SPRITE', weight: 5 },
       { category: 'combat', id: 'CREEPING VINE', enemyId: 'CREEPING_VINE', weight: 5 },
       { category: 'combat', id: 'PHANTOM STALKER', enemyId: 'PHANTOM_STALKER', weight: 10 },
+      { category: 'combat', id: 'TWISTED BEAST', enemyId: 'TWISTED_BEAST', weight: 15 },
       { category: 'combat', id: 'ENEMY_DARK_AKOLYTE 4', enemyId: 'DARK_ACOLYTE4', weight: 15 },
       { category: 'combat', id: 'THE WHISPERING ELDERTREE', enemyId: 'A4B1_THE_WHISPERING_ELDERTREE', weight: 0 },
       { category: 'combat', id: 'ECHOED GUARDIAN', enemyId: 'ECHOED_GUARDIAN', weight: 25 },

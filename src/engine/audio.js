@@ -76,7 +76,38 @@ export function vibrate(pattern) {
   }
 }
 
-export function playHitFeedback(tier, isCrit) {
+export function playChargeReadyFeedback() {
+  playTone({ freq: 320, endFreq: 640, duration: 0.11, type: 'triangle', gain: 0.14 });
+  vibrate(14);
+}
+
+export function playHeavyHitFeedback(tier, isCrit) {
+  playClip(SND_SWORD_HIT, 0.78, tier === 'perfect' ? 0.88 : 0.82);
+  playTone({
+    freq: tier === 'perfect' ? 260 : 210,
+    endFreq: isCrit ? 920 : 620,
+    duration: 0.24,
+    type: 'sawtooth',
+    gain: 0.2,
+  });
+  vibrate(tier === 'perfect' ? [26, 18, 38] : [22, 16, 30]);
+}
+
+export function playFollowupSpawnFeedback() {
+  playTone({ freq: 740, endFreq: 1110, duration: 0.09, type: 'sine', gain: 0.13 });
+}
+
+export function playHitFeedback(tier, isCrit, { isHeavy = false, isFollowup = false } = {}) {
+  if (isHeavy) {
+    playHeavyHitFeedback(tier, isCrit);
+    return;
+  }
+  if (isFollowup) {
+    playClip(SND_SWORD_HIT, 0.56, 1.28);
+    playTone({ freq: 880, endFreq: isCrit ? 1560 : 1320, duration: 0.13, type: 'triangle', gain: 0.17 });
+    vibrate([12, 14, 20]);
+    return;
+  }
   if (tier === 'perfect') {
     playClip(SND_SWORD_HIT, isCrit ? 0.65 : 0.5, isCrit ? 1.18 : 1.08);
     playTone({ freq: isCrit ? 880 : 660, endFreq: isCrit ? 1320 : 990, duration: 0.16, type: 'triangle', gain: 0.16 });
@@ -114,9 +145,50 @@ export function playEvadeFeedback() {
   vibrate(12);
 }
 
+export function playParryFeedback(isCrit) {
+  playClip(SND_SWORD_HIT, isCrit ? 0.7 : 0.58, isCrit ? 1.24 : 1.14);
+  playTone({ freq: 620, endFreq: isCrit ? 1480 : 1240, duration: 0.19, type: 'triangle', gain: 0.2 });
+  vibrate(isCrit ? [18, 18, 30] : [16, 16, 24]);
+}
+
+export function playParryWhiffFeedback() {
+  playTone({ freq: 240, endFreq: 130, duration: 0.11, type: 'sawtooth', gain: 0.09 });
+  vibrate(18);
+}
+
 export function playShieldChargedFeedback() {
   playTone({ freq: 587, endFreq: 1174, duration: 0.28, type: 'triangle', gain: 0.18 });
   vibrate([12, 20, 12, 20, 24]);
+}
+
+export function playShieldShatterFeedback() {
+  playClip(SND_SWORD_HIT_ARMOR, 0.72, 1.3);
+  playTone({ freq: 920, endFreq: 260, duration: 0.22, type: 'sawtooth', gain: 0.18 });
+  vibrate([22, 14, 28]);
+}
+
+export function playEnrageFeedback() {
+  playTone({ freq: 165, endFreq: 390, duration: 0.28, type: 'sawtooth', gain: 0.16 });
+  vibrate([20, 20, 20]);
+}
+
+export function playDisruptionFeedback(interrupted = false) {
+  if (interrupted) {
+    playTone({ freq: 700, endFreq: 1350, duration: 0.15, type: 'triangle', gain: 0.16 });
+  } else {
+    playTone({ freq: 480, endFreq: 240, duration: 0.2, type: 'sine', gain: 0.14 });
+  }
+}
+
+export function playSkillFeedback(isHeal = false) {
+  if (isHeal) {
+    playTone({ freq: 440, endFreq: 880, duration: 0.24, type: 'sine', gain: 0.18 });
+    vibrate([14, 18, 22]);
+  } else {
+    playClip(SND_SWORD_HIT, 0.75, 1.04);
+    playTone({ freq: 340, endFreq: 1180, duration: 0.26, type: 'triangle', gain: 0.22 });
+    vibrate([24, 16, 36]);
+  }
 }
 
 export function playConfettiFirework() {

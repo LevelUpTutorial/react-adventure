@@ -1,39 +1,58 @@
-/* Compact Combo & 100-Hit Combo Shield HUD strip. */
+/* Compact Combo Escalation, Active Hero Shield Bar, & 100-Hit Combo Aegis HUD strip. */
 import PropTypes from 'prop-types';
 import { TIMING } from '../data/constants.js';
-import { getComboMultiplierPercent } from '../engine/combat.js';
+import { getComboEscalation } from '../engine/combat.js';
 
-export default function ComboBanner({ combo, comboShield, shieldCharge }) {
-  const multiplierPct = getComboMultiplierPercent(combo);
-  const bonusPct = multiplierPct - 100;
-  const chargePct = comboShield ? 100 : Math.min(100, (shieldCharge / TIMING.SHIELD_CHARGE_HITS) * 100);
+export default function ComboBanner({
+  combo,
+  comboShield,
+  shieldCharge,
+  heroShield,
+  shieldMax,
+}) {
+  const { tier, damageBonusPct } = getComboEscalation(combo);
+  const safeShield = Math.round(Math.max(0, heroShield || 0));
+  const safeShieldMax = Math.max(1, shieldMax || 100);
+  const shieldPct = Math.min(100, (safeShield / safeShieldMax) * 100);
+  const aegisPct = comboShield ? 100 : Math.min(100, (shieldCharge / TIMING.SHIELD_CHARGE_HITS) * 100);
 
-  const heatTier = combo >= 50 ? 'blazing' : combo >= 20 ? 'hot' : combo >= 5 ? 'warm' : 'cool';
+  const heatTier = combo >= 25 ? 'blazing' : combo >= 10 ? 'hot' : combo >= 5 ? 'warm' : 'cool';
 
   return (
     <div className="combo-strip">
       <div className={`combo-pill heat-${heatTier}`}>
         <span className="combo-count">{combo}x</span>
-        <span className="combo-label">
-          {bonusPct > 0 ? `+${bonusPct}% DMG` : 'COMBO'}
-        </span>
+        <div className="combo-meta">
+          <span className="combo-label">
+            {damageBonusPct > 0 ? `+${damageBonusPct}% DMG` : 'COMBO'}
+          </span>
+          <span className="combo-tier-sub">
+            {comboShield
+              ? '🛡 AEGIS READY'
+              : tier > 0
+                ? `TIER ${tier} · AEGIS ${shieldCharge}/100`
+                : `${combo % 5}/5 TIER · ${shieldCharge}/100`}
+          </span>
+          <div className="aegis-mini-track" aria-hidden="true">
+            <div
+              className={`aegis-mini-fill ${comboShield ? 'is-ready' : ''}`}
+              style={{ width: `${aegisPct}%` }}
+            />
+          </div>
+        </div>
       </div>
 
-      <div className={`shield-pill ${comboShield ? 'is-ready' : ''}`}>
+      <div className={`shield-pill ${safeShield > 0 ? 'has-shield' : ''} ${safeShield >= safeShieldMax ? 'is-ready' : ''}`}>
         <span className="shield-icon" aria-hidden="true">🛡</span>
-        {comboShield ? (
-          <span className="shield-ready-text">SHIELD READY</span>
-        ) : (
-          <div className="shield-meter-wrap">
-            <div className="shield-meter-head">
-              <span>SHIELD</span>
-              <span>{shieldCharge}/{TIMING.SHIELD_CHARGE_HITS}</span>
-            </div>
-            <div className="shield-meter-track">
-              <div className="shield-meter-fill" style={{ width: `${chargePct}%` }} />
-            </div>
+        <div className="shield-meter-wrap">
+          <div className="shield-meter-head">
+            <span>SHIELD</span>
+            <span>{safeShield}/{safeShieldMax}</span>
           </div>
-        )}
+          <div className="shield-meter-track">
+            <div className="shield-meter-fill" style={{ width: `${shieldPct}%` }} />
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -43,4 +62,6 @@ ComboBanner.propTypes = {
   combo: PropTypes.number.isRequired,
   comboShield: PropTypes.bool.isRequired,
   shieldCharge: PropTypes.number.isRequired,
+  heroShield: PropTypes.number,
+  shieldMax: PropTypes.number,
 };
