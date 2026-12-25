@@ -4,8 +4,9 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import PropTypes from 'prop-types';
 import { getHeroCombatImage, getHeroNeutralImage, preloadImages } from '../assets/index.js';
+import { STUN_RULES } from '../data/constants.js';
 import { ENCHANTMENT_LIST } from '../data/enchantments.js';
-import { ENEMIES } from '../data/enemies.js';
+import { getEnemyImage } from '../data/enemies.js';
 import { ARCHETYPE_FLURRY, getEnemyArchetype } from '../data/enemyArchetypes.js';
 
 function restartElementAnimation(el) {
@@ -39,10 +40,8 @@ export default function CombatArena({
     ? getHeroCombatImage(hero.gender, heroArmorRarity, hero.current_enchantment)
     : getHeroNeutralImage(hero.gender);
 
-  // Always resolve enemy portrait from the current build's asset map (guards against stale saved URLs)
-  const enemySprite = enemy
-    ? (ENEMIES[enemy.id]?.image || enemy.image || '')
-    : '';
+  // Resolve enemy portrait from static ENEMIES lookup by enemyId (never stored on active_enemy)
+  const enemySprite = enemy ? getEnemyImage(enemy.enemyId || enemy.id) : '';
 
   // Preload all enchantment portraits for the active hero gender & armor tier plus the current enemy
   useEffect(() => {
@@ -200,6 +199,17 @@ export default function CombatArena({
 
                 {(enemy.burn_ticks || 0) > 0 && (
                   <span className="enemy-burn-badge">🔥 {enemy.burn_ticks}s</span>
+                )}
+
+                {((enemy.stun_immune_cycles || 0) > 0 || (enemy.stun_count || 0) >= STUN_RULES.MAX_STUNS_PER_ENCOUNTER) && (
+                  <span
+                    className="enemy-stun-immune-badge"
+                    title={(enemy.stun_count || 0) >= STUN_RULES.MAX_STUNS_PER_ENCOUNTER
+                      ? 'Stun cap reached for this encounter'
+                      : 'Stun immune until enemy finishes a swing'}
+                  >
+                    ⚡ IMMUNE
+                  </span>
                 )}
 
                 {enemy.heavy_attack_next && (

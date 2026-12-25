@@ -42,6 +42,7 @@ describe('createInitialGameState', () => {
     expect(state.best_combo).toBe(0);
     expect(state.combo_shield).toBe(false);
     expect(state.shield_charge).toBe(0);
+    expect(state.parry_tight_active).toBe(false);
     expect(state.timing_center).toBe(TIMING.DEFAULT_CENTER_RATIO);
     expect(state.followup_active).toBe(false);
     expect(state.disruption).toBeNull();
@@ -121,6 +122,8 @@ describe('computeHeroStats', () => {
       shield_max: 169,
       parry_shield_gain: 44,
       crit_chance: 26,
+      crit_overflow: 0,
+      crit_overflow_damage: 0,
       crit_damage: 175,
       evade_chance: 10,
       parry_window_ms: 320,
@@ -152,6 +155,8 @@ describe('computeHeroStats', () => {
     expect(stats.shield_max).toBe(107);
     expect(stats.parry_shield_gain).toBe(0);
     expect(stats.crit_chance).toBe(22);
+    expect(stats.crit_overflow).toBe(0);
+    expect(stats.crit_overflow_damage).toBe(0);
     expect(stats.crit_damage).toBe(140);
     expect(stats.evade_chance).toBe(12);
     expect(stats.parry_window_ms).toBe(235);
@@ -221,6 +226,7 @@ describe('computeHeroStats', () => {
     expect(stats.shield_max).toBe(234); // round(360 * 0.65)
     expect(stats.parry_shield_gain).toBe(54); // 18 + 36
     expect(stats.crit_chance).toBe(40); // 26 + 10 + 4
+    expect(stats.crit_overflow).toBe(0);
     expect(stats.crit_damage).toBe(320); // 175 + 30 + 15 + 100 (Fire)
     expect(stats.evade_chance).toBe(24); // 10 + 8 + 6
     expect(stats.parry_window_ms).toBe(341); // round(320 + (24 - 10) * 1.5)
@@ -255,12 +261,32 @@ describe('computeHeroStats', () => {
     expect(lightningStats.crit_damage).toBe(140);
   });
 
-  it('enforces all stat safety clamps', () => {
+  it('converts overflowing Crit Chance above 100% into bonus Crit Damage (1:1)', () => {
+    const { hero } = createInitialGameState('Alden', GENDER_MALE);
+    const overCritHero = {
+      ...hero,
+      upgradeCounts: {
+        ...hero.upgradeCounts,
+        [UPGRADE_CRIT_CHANCE]: 42, // 26 + 84 = 110%
+      },
+      ring: { itemStats: { crit_chance: 10, crit_damage: 50 } }, // raw = 120%
+    };
+
+    const stats = computeHeroStats(overCritHero);
+    expect(stats.crit_chance).toBe(100);
+    expect(stats.crit_overflow).toBe(20);
+    expect(stats.crit_overflow_damage).toBe(20);
+    expect(stats.crit_damage).toBe(175 + 50 + 20);
+  });
+
+  it('enforces all stat safety clamps including MAX_EVADE_CHANCE = 50', () => {
+    expect(MAX_EVADE_CHANCE).toBe(50);
+
     const maxedHero = {
       gender: GENDER_MALE,
       current_enchantment: ID_LIGHTNING,
       upgradeCounts: {
-        [UPGRADE_CRIT_CHANCE]: 42,
+        [UPGRADE_CRIT_CHANCE]: 42, // 26 + 84 = 110
         [UPGRADE_EVADE_CHANCE]: 50,
         [UPGRADE_ATTACK_SPEED]: 100,
       },
@@ -268,36 +294,38 @@ describe('computeHeroStats', () => {
       armor: { itemStats: { damage_reduction: 50 } },
       amulet: { itemStats: { damage_reduction: 20 } },
       boots: { itemStats: { evade_chance: 50 } },
-      ring: { itemStats: { crit_chance: 50 } },
+      ring: { itemStats: { crit_chance: 50 } }, // raw = 160 -> overflow = 60
       sword: { itemStats: { attack_speed: 1000 } },
     };
 
     const stats = computeHeroStats(maxedHero);
     expect(stats.crit_chance).toBe(100);
-    expect(stats.evade_chance).toBe(MAX_EVADE_CHANCE);
-    expect(stats.parry_window_ms).toBe(Math.round(320 + (MAX_EVADE_CHANCE - 10) * TIMING.PARRY_BONUS_PER_AGILITY));
+    expect(stats.crit_overflow).toBe(60);
+    expect(stats.crit_overflow_damage).toBe(60);
+    expect(stats.crit_damage).toBe(175 + 60);
+    expect(stats.evade_chance).toBe(50);
+    expect(stats.parry_window_ms).toBe(380); // 320 + (50 - 10) * 1.5
     expect(stats.attack_speed).toBe(MIN_ATTACK_SPEED);
     expect(stats.damage_reduction).toBe(MAX_DAMAGE_REDUCTION);
   });
 
-  it('clamps parry_window_ms to MAX_PARRY_WINDOW_MS when agility bonus pushes it above cap', () => {
+  it('computes capped parry_window_ms cleanly for both archetypes at MAX_EVADE_CHANCE = 50', () => {
     const { hero } = createInitialGameState('Alden', GENDER_MALE);
     const iceBootsHero = {
       ...hero,
       current_enchantment: ID_ICE,
-      upgradeCounts: { ...hero.upgradeCounts, [UPGRADE_EVADE_CHANCE]: 30 },
-      boots: { itemStats: { evade_chance: 25 } },
+      upgradeCounts: { ...hero.upgradeCounts, [UPGRADE_EVADE_CHANCE]: 10 }, // +20%
+      boots: { itemStats: { evade_chance: 25 } }, // 10 + 20 + 25 + 10 = 65 -> clamped to 50
     };
-    const stats = computeHeroStats(iceBootsHero);
-    expect(stats.evade_chance).toBe(MAX_EVADE_CHANCE);
-    expect(stats.parry_window_ms).toBe(418); // 320 + 65 * 1.5 = 417.5 -> 418 (under 420 cap)
+    const vanguardStats = computeHeroStats(iceBootsHero);
+    expect(vanguardStats.evade_chance).toBe(50);
+    expect(vanguardStats.parry_window_ms).toBe(380);
 
-    // Duelist with same evade_chance stays lower; verify MAX_PARRY_WINDOW_MS is honored
-    // via a high-evade calculation check when gender falls back to Vanguard
-    const statsNoCapExceed = computeHeroStats({
+    const duelistStats = computeHeroStats({
       ...iceBootsHero,
       gender: GENDER_FEMALE,
     });
-    expect(statsNoCapExceed.parry_window_ms).toBe(Math.round(235 + (MAX_EVADE_CHANCE - 12) * TIMING.PARRY_BONUS_PER_AGILITY));
+    expect(duelistStats.evade_chance).toBe(50);
+    expect(duelistStats.parry_window_ms).toBe(Math.round(235 + (50 - 12) * TIMING.PARRY_BONUS_PER_AGILITY));
   });
 });

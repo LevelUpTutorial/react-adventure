@@ -3,6 +3,7 @@ import {
   GENDER_FEMALE,
   GENDER_MALE,
   MIN_ATTACK_SPEED,
+  STUN_RULES,
   TIMING,
   UPGRADE_PER_LEVELUP,
 } from '@/data/constants.js';
@@ -172,11 +173,18 @@ describe('combo escalation & timing helpers', () => {
     expect(evaluateTiming(436, 1000, 0.3)).toBe('miss');
   });
 
-  it('clamps parry window relative to hero stats and enemy attack speed', () => {
+  it('clamps parry window relative to hero stats, enemy speed, and Normal/Tight state', () => {
     expect(getParryWindowMs({ parry_window_ms: 320 }, 1500)).toBe(320);
+    expect(getParryWindowMs({ parry_window_ms: 320 }, 1500, true)).toBe(
+      Math.round(320 * TIMING.TIGHT_PARRY_WINDOW_MULT),
+    );
+    expect(getParryWindowMs({ parry_window_ms: 235 }, 1500, true)).toBe(
+      Math.round(235 * TIMING.TIGHT_PARRY_WINDOW_MULT),
+    );
     expect(getParryWindowMs(null, 0)).toBe(TIMING.BASE_PARRY_WINDOW_MS);
     expect(getParryWindowMs({ parry_window_ms: 320 }, 400)).toBe(260);
     expect(getParryWindowMs({ parry_window_ms: 320 }, 100)).toBe(TIMING.MIN_PARRY_WINDOW_MS);
+    expect(getParryWindowMs({ parry_window_ms: 180 }, 1500, true)).toBe(TIMING.MIN_PARRY_WINDOW_MS);
   });
 
   it('tracks combo hits, tier ups, 100-hit Combo Aegis charge, and miss protection', () => {
@@ -393,17 +401,17 @@ describe('resolveHeroStrike', () => {
     expect(goodPartial.nextState.active_enemy.shield).toBe(99);
     expect(goodPartial.events[0].damage).toBe(Math.max(1, Math.round(5 * ENEMY_ARCHETYPE_TIMING.ARMOR_DAMAGE_MULT)));
 
-    // Good hit breaking last 1 shield HP still applies 50% reduction (documented in audit)
+    // Good hit breaking last 1 shield HP deals full unreduced HP damage (consistent with Perfect break)
     const lowShield = { ...state, active_enemy: { ...state.active_enemy, shield: 1 } };
     const goodBreak = resolveHeroStrike(lowShield, { timingTier: 'good' });
     expect(goodBreak.events[0].shieldBroken).toBe(true);
     expect(goodBreak.nextState.active_enemy.shield).toBe(0);
-    expect(goodBreak.events[0].damage).toBe(Math.max(1, Math.round(5 * ENEMY_ARCHETYPE_TIMING.ARMOR_DAMAGE_MULT)));
+    expect(goodBreak.events[0].damage).toBe(5);
 
-    // Perfect hit partial (shield_full 100 -> ceil(100 * 0.55) = 56 due to IEEE-754 55.00000000000001, leaves 44)
+    // Perfect hit partial (shield_full 100 -> epsilon-safe ceil(55) = 55, leaves exact 45)
     const perfectPartial = resolveHeroStrike(state, { timingTier: 'perfect' });
     expect(perfectPartial.events[0].shieldBroken).toBe(false);
-    expect(perfectPartial.nextState.active_enemy.shield).toBe(100 - Math.ceil(100 * 0.55));
+    expect(perfectPartial.nextState.active_enemy.shield).toBe(45);
 
     // Perfect hit breaking shield deals full unreduced HP damage
     const midShield = { ...state, active_enemy: { ...state.active_enemy, shield: 40 } };
@@ -617,7 +625,7 @@ describe('resolveHeroSkill', () => {
       disruption: { type: 'shrink' },
       followup_active: true,
     });
-    state = withAffixes(state, [{ id: AFFIX_SKILL_REFUND, value: 99 }]); // capped at comboCost - 1 = 4
+    state = withAffixes(state, [{ id: AFFIX_SKILL_REFUND, value: 99 }]); // capped at floor(5 * 0.5) = 2
     state.hero.health = 100;
     state.hero.shield = 10;
 
@@ -628,8 +636,8 @@ describe('resolveHeroSkill', () => {
       isHeal: true,
       healed: Math.round(260 * 0.22),
       shieldGained: Math.round(169 * 0.35),
-      refunded: 4,
-      combo: 9,
+      refunded: 2,
+      combo: 7,
     });
     expect(res.nextState.disruption).toBeNull();
     expect(res.nextState.followup_active).toBe(false);
@@ -936,6 +944,11 @@ describe('edge-case interrupts and optional state fallbacks', () => {
     const hit = resolveHeroStrike(state, { timingTier: 'perfect', isHeavy: true });
     expect(hit.events[0].appliedSlow).toBe(true);
 
+    // Non-heavy Ice strike on minimal enemy without current_max_cd
+    const nonHeavySlow = resolveHeroStrike(state, { timingTier: 'good', isHeavy: false });
+    expect(nonHeavySlow.events[0].appliedSlow).toBe(true);
+    expect(nonHeavySlow.nextState.active_enemy.current_max_cd).toBe(state.active_enemy.attack_speed + 600);
+
     // Perfect hit on minimal shielded enemy without shield_full
     const partialPerf = resolveHeroStrike(
       {
@@ -979,6 +992,229 @@ describe('edge-case interrupts and optional state fallbacks', () => {
     });
     expect(critNoBonus.events[0].isCrit).toBe(true);
     expect(critNoBonus.events[0].damage).toBe(20);
+  });
+});
+
+describe('audit fixes & balance mechanics regressions', () => {
+  beforeEach(() => {
+    vi.spyOn(Math, 'random');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('emits justEnraged on enemyHit when Fire reflect pushes an Enrager to <= 50% HP', () => {
+    Math.random.mockReturnValue(0.99);
+    const state = makeCombatState(GENDER_MALE, 'WILD_WOLF');
+    state.hero.current_enchantment = ID_FIRE;
+    state.hero.health = 500;
+    state.active_enemy.archetype = ARCHETYPE_ENRAGER;
+    state.active_enemy.health_full = 100;
+    state.active_enemy.health = 52;
+    state.active_enemy.attack = 30; // reflect = ceil(30 * 0.1) = 3 -> HP 49 <= 50
+
+    const res = resolveEnemyStrike(state);
+    expect(res.events[0].reflected).toBe(3);
+    expect(res.events[0].justEnraged).toBe(true);
+    expect(res.nextState.active_enemy.enraged).toBe(true);
+  });
+
+  it('routes Skill shield-break combo through applyComboHit to advance shield_charge and charge Combo Aegis', () => {
+    Math.random.mockReturnValue(0.99);
+    let state = makeCombatState(GENDER_MALE, 'WILD_BOAR', {
+      attack_combo: 10,
+      shield_charge: 97,
+      combo_shield: false,
+    });
+    state = withAffixes(state, [
+      { id: AFFIX_SHIELD_BREAK_COMBO, value: 5 },
+      { id: AFFIX_SKILL_REFUND, value: 99 }, // capped at floor(10 * 0.5) = 5
+    ]);
+    state.active_enemy.health = 500;
+    state.active_enemy.shield = 60;
+    state.active_enemy.shield_full = 60;
+
+    const res = resolveHeroSkill(state, SKILL_SHATTER_STUN);
+    expect(res.events[0].refunded).toBe(5); // 10 - 10 + 5 = 5, then +5 shieldBreakCombo = 10
+    expect(res.events[0].shieldBreakComboBonus).toBe(5);
+    expect(res.events[0].combo).toBe(10);
+    expect(res.events[0].shieldJustCharged).toBe(true);
+    expect(res.nextState.combo_shield).toBe(true);
+    expect(res.nextState.shield_charge).toBe(0);
+  });
+
+  it('applies ARMOR_DAMAGE_MULT to COMBO_LIGHTNING when Armored enemy still has active shield', () => {
+    Math.random.mockReturnValue(0.99);
+    let state = makeCombatState(GENDER_MALE, 'WILD_BOAR', { attack_combo: 2 });
+    state = withAffixes(state, [{ id: AFFIX_COMBO_LIGHTNING, value: 200 }]);
+    state.hero.sword.itemStats = { attack: 15, bonus_damage: 0, attack_speed: 0 }; // total atk = 20, raw bolt = 40
+    state.active_enemy.archetype = ARCHETYPE_ARMORED;
+    state.active_enemy.health = 500;
+    state.active_enemy.health_full = 500;
+    state.active_enemy.shield = 200;
+    state.active_enemy.shield_full = 200;
+
+    // Good hit does not break shield -> lightning bolt reduced by 50% (40 -> 20)
+    const shieldedHit = resolveHeroStrike(state, { timingTier: 'good' });
+    expect(shieldedHit.events[0].shieldBroken).toBe(false);
+    expect(shieldedHit.events[0].lightningBoltDmg).toBe(20);
+
+    // Heavy hit shatters shield first -> lightning bolt deals full 40
+    const brokenHit = resolveHeroStrike(state, { timingTier: 'good', isHeavy: true });
+    expect(brokenHit.events[0].shieldBroken).toBe(true);
+    expect(brokenHit.events[0].lightningBoltDmg).toBe(40);
+  });
+
+  it('prevents Lightning stunlocking via post-stun cycle immunity, diminishing returns, and encounter stun cap', () => {
+    let state = makeCombatState(GENDER_MALE, 'WILD_BOAR', { attack_combo: 15 });
+    state.hero.current_enchantment = ID_LIGHTNING;
+    state.active_enemy.health = 5000;
+    state.active_enemy.health_full = 5000;
+    state.active_enemy.shield = 0;
+
+    // 1st stun (30% chance): roll 0.25 (< 0.30) succeeds
+    Math.random.mockReturnValueOnce(0.99).mockReturnValueOnce(0.25).mockReturnValue(0.5);
+    const stun1 = resolveHeroStrike(state, { timingTier: 'good' });
+    expect(stun1.events[0].appliedStun).toBe(true);
+    expect(stun1.nextState.active_enemy.stun_count).toBe(1);
+    expect(stun1.nextState.active_enemy.stun_immune_cycles).toBe(STUN_RULES.IMMUNITY_TURNS_AFTER_STUN);
+
+    // Immediate follow-up Lightning hit AND SHATTER_STUN while stun_immune_cycles > 0 are blocked
+    Math.random.mockReturnValue(0.0);
+    const blockedLightning = resolveHeroStrike(stun1.nextState, { timingTier: 'good' });
+    expect(blockedLightning.events[0].appliedStun).toBe(false);
+    expect(blockedLightning.nextState.active_enemy.stun_count).toBe(1);
+
+    const blockedSkill = resolveHeroSkill(
+      { ...stun1.nextState, attack_combo: 12 },
+      SKILL_SHATTER_STUN,
+    );
+    expect(blockedSkill.events[0].appliedStun).toBe(false);
+    expect(blockedSkill.events[0].stunResisted).toBe(true);
+
+    // Enemy completes a full swing (parried) -> immunity cycle clears back to 0
+    Math.random.mockReturnValue(0.99);
+    const afterSwing = resolveHeroParry(stun1.nextState, { inWindow: true });
+    expect(afterSwing.nextState.active_enemy.stun_immune_cycles).toBe(0);
+
+    // 2nd stun has halved chance (15%): roll 0.20 fails, roll 0.10 succeeds
+    Math.random.mockReturnValueOnce(0.99).mockReturnValueOnce(0.20).mockReturnValue(0.5);
+    const missDR = resolveHeroStrike(afterSwing.nextState, { timingTier: 'good' });
+    expect(missDR.events[0].appliedStun).toBe(false);
+
+    Math.random.mockReturnValueOnce(0.99).mockReturnValueOnce(0.10).mockReturnValue(0.5);
+    const stun2 = resolveHeroStrike(afterSwing.nextState, { timingTier: 'good' });
+    expect(stun2.events[0].appliedStun).toBe(true);
+    expect(stun2.nextState.active_enemy.stun_count).toBe(2);
+
+    // Clear immunity via enemy strike, then land 3rd stun via SHATTER_STUN (reaches MAX_STUNS_PER_ENCOUNTER = 3)
+    Math.random.mockReturnValue(0.99);
+    const afterSwing2 = resolveEnemyStrike(stun2.nextState);
+    expect(afterSwing2.nextState.active_enemy.stun_immune_cycles).toBe(0);
+
+    const stun3 = resolveHeroSkill(
+      { ...afterSwing2.nextState, attack_combo: 12 },
+      SKILL_SHATTER_STUN,
+    );
+    expect(stun3.events[0].appliedStun).toBe(true);
+    expect(stun3.nextState.active_enemy.stun_count).toBe(STUN_RULES.MAX_STUNS_PER_ENCOUNTER);
+
+    // Clear immunity again — 4th stun must still be blocked by hard encounter cap
+    const afterSwing3 = resolveEnemyStrike(stun3.nextState);
+    expect(afterSwing3.nextState.active_enemy.stun_immune_cycles).toBe(0);
+
+    const cappedSkill = resolveHeroSkill(
+      { ...afterSwing3.nextState, attack_combo: 12 },
+      SKILL_SHATTER_STUN,
+    );
+    expect(cappedSkill.events[0].appliedStun).toBe(false);
+    expect(cappedSkill.events[0].stunResisted).toBe(true);
+  });
+
+  it('implements two-state Normal/Tight Parry transitions, combo-safe Tight misses, Aegis consumption, and resets', () => {
+    Math.random.mockReturnValue(0.99);
+    const state = makeCombatState(GENDER_MALE, 'WILD_BOAR', { attack_combo: 8 });
+    state.active_enemy.health = 500;
+    state.active_enemy.shield = 0;
+    state.active_enemy.attack = 20;
+
+    // 1. Successful Normal Parry -> transitions to Tight state
+    expect(state.parry_tight_active).toBe(false);
+    const parry1 = resolveHeroParry(state, { inWindow: true });
+    expect(parry1.nextState.parry_tight_active).toBe(true);
+    expect(parry1.events[0].wasTightParry).toBe(false);
+    expect(parry1.nextState.attack_combo).toBe(9);
+
+    // 2. Consecutive Tight Parry -> stays Tight (single step, no further compounding) & advances combo
+    const parry2 = resolveHeroParry(parry1.nextState, { inWindow: true });
+    expect(parry2.nextState.parry_tight_active).toBe(true);
+    expect(parry2.events[0].wasTightParry).toBe(true);
+    expect(parry2.nextState.attack_combo).toBe(10);
+
+    // 3. Missing a Tight Parry WITHOUT Combo Aegis: takes damage (absorbed by Vanguard parry shield), resets to Normal, PRESERVES attack_combo
+    const missedTight = resolveEnemyStrike(parry2.nextState);
+    expect(missedTight.events[0]).toMatchObject({
+      type: 'enemyHit',
+      damage: 20,
+      shieldAbsorbed: 20,
+      wasTightParry: true,
+      aegisBroken: false,
+      parryResetToNormal: true,
+      comboReset: false,
+      combo: 10,
+    });
+    expect(missedTight.nextState.hero.shield).toBe(parry2.nextState.hero.shield - 20);
+    expect(missedTight.nextState.parry_tight_active).toBe(false);
+    expect(missedTight.nextState.attack_combo).toBe(10);
+
+    // 4. Missing a Tight Parry WITH active Combo Aegis: takes damage, consumes Aegis, resets to Normal, PRESERVES combo
+    const tightWithAegis = {
+      ...parry2.nextState,
+      combo_shield: true,
+      shield_charge: 0,
+      hero: { ...parry2.nextState.hero, shield: 0, health: 200 },
+    };
+    const missedTightAegis = resolveEnemyStrike(tightWithAegis);
+    expect(missedTightAegis.events[0]).toMatchObject({
+      type: 'enemyHit',
+      damage: 20,
+      wasTightParry: true,
+      aegisBroken: true,
+      parryResetToNormal: true,
+      comboReset: false,
+      combo: 10,
+    });
+    expect(missedTightAegis.nextState.hero.health).toBe(180);
+    expect(missedTightAegis.nextState.combo_shield).toBe(false);
+    expect(missedTightAegis.nextState.parry_tight_active).toBe(false);
+    expect(missedTightAegis.nextState.attack_combo).toBe(10);
+
+    // 5. Missing a NORMAL Parry without Aegis resets attack_combo to 0
+    const missedNormal = resolveEnemyStrike(missedTight.nextState);
+    expect(missedNormal.events[0]).toMatchObject({
+      type: 'enemyHit',
+      wasTightParry: false,
+      comboReset: true,
+      combo: 0,
+    });
+    expect(missedNormal.nextState.attack_combo).toBe(0);
+
+    // 6. Enemy defeat resets parry_tight_active back to Normal
+    const lethalTight = resolveHeroParry(
+      { ...parry2.nextState, active_enemy: { ...parry2.nextState.active_enemy, health: 1 } },
+      { inWindow: true },
+    );
+    expect(lethalTight.events.some((e) => e.type === 'enemyDefeated')).toBe(true);
+    expect(lethalTight.nextState.parry_tight_active).toBe(false);
+
+    // 7. Hero defeat resets parry_tight_active back to Normal
+    const heroDeath = resolveEnemyStrike({
+      ...parry2.nextState,
+      hero: { ...parry2.nextState.hero, shield: 0, health: 1 },
+    });
+    expect(heroDeath.events.some((e) => e.type === 'heroDefeated')).toBe(true);
+    expect(heroDeath.nextState.parry_tight_active).toBe(false);
   });
 });
 

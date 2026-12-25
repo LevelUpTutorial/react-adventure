@@ -46,6 +46,8 @@ export default function ListHeroStats({
           const count = hero.upgradeCounts?.[stat.upgradeKey] || 0;
           const limit = UPGRADE_LIMITS[stat.upgradeKey];
           const value = Math.round((heroStats[stat.key] || 0) * 100) / 100;
+          const critOverflow = stat.key === 'crit_chance' ? (heroStats.crit_overflow || 0) : 0;
+          const critOverflowDmg = stat.key === 'crit_damage' ? (heroStats.crit_overflow_damage || 0) : 0;
 
           return (
             <div key={stat.upgradeKey} className="stat-row">
@@ -54,6 +56,22 @@ export default function ListHeroStats({
                 <span className="stat-row-value">
                   {value}{stat.suffix}{' '}
                   <small className="stat-row-cap">({count}/{limit})</small>
+                  {critOverflow > 0 && (
+                    <span
+                      className="stat-overflow-tag"
+                      title={`Excess Crit Chance (+${critOverflow}%) converts 1:1 into +${heroStats.crit_overflow_damage || critOverflow}% Crit Damage`}
+                    >
+                      +{critOverflow}% → Crit Dmg
+                    </span>
+                  )}
+                  {critOverflowDmg > 0 && (
+                    <small
+                      className="stat-overflow-note"
+                      title="Bonus Crit Damage from Crit Chance above 100%"
+                    >
+                      (+{critOverflowDmg}% overflow)
+                    </small>
+                  )}
                 </span>
               </div>
 

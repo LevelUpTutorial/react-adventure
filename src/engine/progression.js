@@ -144,7 +144,7 @@ function weightedRoll(levelRange) {
   let r = Math.random() * totalWeight;
   for (let i = 0; i < weights.length; i += 1) {
     r -= weights[i];
-    if (r <= 0) return i;
+    if (r < 0) return i;
   }
   return levelRange;
 }
@@ -154,7 +154,8 @@ function scaleValue(baseValue, changePerLevel, targetLevel, baseLevel) {
   return Math.max(5, Math.round(scaled / 5) * 5);
 }
 
-/* Always clones from the frozen enemy template so static data can never drift. */
+/* Always clones from the frozen enemy template so static data can never drift.
+ * Strips Vite-resolved `image` URLs so persisted combat state remains strictly serializable. */
 export function createActiveEnemy(enemyId) {
   const template = ENEMIES[enemyId];
   if (!template) {
@@ -191,8 +192,12 @@ export function createActiveEnemy(enemyId) {
     : 0;
   const flurryMaxBeats = archetype === ARCHETYPE_FLURRY ? (level >= 28 ? 3 : 2) : 1;
 
+  const serializableTemplate = { ...template };
+  delete serializableTemplate.image;
+
   return {
-    ...template,
+    ...serializableTemplate,
+    enemyId: template.id,
     archetype,
     level,
     health,
@@ -212,6 +217,8 @@ export function createActiveEnemy(enemyId) {
     enraged: false,
     heavy_attack_next: false,
     burn_ticks: 0,
+    stun_count: 0,
+    stun_immune_cycles: 0,
     status: { slowed: 0 },
   };
 }
@@ -462,6 +469,9 @@ export function returnToCity(state) {
     next_encounters: [],
     random_encounters: resetTables,
     attack_combo: 0,
+    combo_shield: false,
+    shield_charge: 0,
+    parry_tight_active: false,
     followup_active: false,
     disruption: null,
     timing_center: TIMING.DEFAULT_CENTER_RATIO,
@@ -492,6 +502,7 @@ export function enterAct(state, actId) {
       ...state.random_encounters,
       [actId]: buildFreshActEncounterTable(state, actId),
     },
+    parry_tight_active: false,
     followup_active: false,
     disruption: null,
     timing_center: TIMING.DEFAULT_CENTER_RATIO,

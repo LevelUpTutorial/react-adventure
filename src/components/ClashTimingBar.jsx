@@ -22,6 +22,7 @@ export default function ClashTimingBar({
   enemyCooldownRef,
   enemyTotalSpeed,
   parryWindowMs,
+  isParryTight = false,
   parryLockoutRef,
   isEnemySlowed,
   onParryStateChange,
@@ -62,7 +63,7 @@ export default function ClashTimingBar({
    * Progress q = 1 - enemyCd / enemyTotalSpeed flows 0.0 (far right) -> 1.0 (center clash point).
    * The Parry window (0 < enemyCd <= parryWindowMs) sits flush against the center clash node. */
   const parryWidthPct = enemyTotalSpeed > 0
-    ? Math.min(65, Math.max(12, (parryWindowMs / enemyTotalSpeed) * 100))
+    ? Math.min(65, Math.max(8, (parryWindowMs / enemyTotalSpeed) * 100))
     : 22;
 
   useEffect(() => {
@@ -186,7 +187,7 @@ export default function ClashTimingBar({
   return (
     <div
       ref={barRef}
-      className={`clash-bar ${isFollowup ? 'is-followup' : ''} ${disruptionType ? 'is-disrupted' : ''} ${isEnemySlowed ? 'is-enemy-slowed' : ''}`}
+      className={`clash-bar ${isFollowup ? 'is-followup' : ''} ${disruptionType ? 'is-disrupted' : ''} ${isEnemySlowed ? 'is-enemy-slowed' : ''} ${isParryTight ? 'is-parry-tight' : ''}`}
       role="group"
       aria-label="Combat timing clash bar"
     >
@@ -229,7 +230,9 @@ export default function ClashTimingBar({
           <span className="clash-marker-beam" aria-hidden="true" />
           <span className="clash-marker-orb" aria-hidden="true" />
         </div>
-        <span className="clash-lane-label clash-label-right">PARRY</span>
+        <span className={`clash-lane-label clash-label-right ${isParryTight ? 'is-tight' : ''}`}>
+          PARRY · {isParryTight ? 'TIGHT' : 'NORMAL'}
+        </span>
       </div>
 
       {/* Center Clash / Impact Reticle */}
@@ -266,6 +269,7 @@ ClashTimingBar.propTypes = {
   enemyCooldownRef: PropTypes.shape({ current: PropTypes.number }).isRequired,
   enemyTotalSpeed: PropTypes.number.isRequired,
   parryWindowMs: PropTypes.number.isRequired,
+  isParryTight: PropTypes.bool,
   parryLockoutRef: PropTypes.shape({ current: PropTypes.number }),
   isEnemySlowed: PropTypes.bool,
   onParryStateChange: PropTypes.func,

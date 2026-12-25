@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { AFFIX_CAPS } from '@/data/constants.js';
 import {
   AFFIX_COMBO_LIGHTNING,
   AFFIX_PARRY_BURN,
@@ -11,10 +12,12 @@ import {
   AFFIX_SKILL_REFUND,
   RARITY_AFFIX_COUNT,
   aggregateEquippedAffixes,
+  getEffectiveSkillRefund,
   rollItemAffixes,
+  summarizeEquippedAffixes,
 } from '@/data/affixes.js';
 import { ID_FIRE, ID_ICE, ID_LIGHTNING, ID_NONE, getEnchantment } from '@/data/enchantments.js';
-import { ENEMIES } from '@/data/enemies.js';
+import { ENEMIES, getEnemyImage } from '@/data/enemies.js';
 import {
   ARCHETYPE_ARMORED,
   ENEMY_ARCHETYPE_BY_ID,
@@ -86,7 +89,17 @@ describe('src/data helpers', () => {
     expect(shuffled[0].id).not.toBe(shuffled[1].id);
   });
 
-  it('aggregateEquippedAffixes sums additive affixes, uses max for PARRY_BURN, and ignores invalid entries', () => {
+  it('getEffectiveSkillRefund caps refunds at Math.floor(comboCost * 0.5)', () => {
+    expect(getEffectiveSkillRefund(10, 5)).toBe(2); // 5x -> min net 3x
+    expect(getEffectiveSkillRefund(10, 8)).toBe(4); // 8x -> min net 4x
+    expect(getEffectiveSkillRefund(10, 10)).toBe(5); // 10x -> min net 5x
+    expect(getEffectiveSkillRefund(1, 5)).toBe(1);
+    expect(getEffectiveSkillRefund(0, 5)).toBe(0);
+    expect(getEffectiveSkillRefund(-3, 5)).toBe(0);
+    expect(getEffectiveSkillRefund(3, 0)).toBe(0);
+  });
+
+  it('aggregateEquippedAffixes enforces caps (PARRY_BURN +1s/piece <= 8s, PARRY_STAGGER <= 1000ms, COMBO_LIGHTNING <= 250%)', () => {
     expect(aggregateEquippedAffixes(null)).toEqual({
       perfectShield: 0,
       parryBurnSec: 0,
@@ -141,7 +154,7 @@ describe('src/data helpers', () => {
 
     expect(aggregateEquippedAffixes(hero)).toEqual({
       perfectShield: 37,
-      parryBurnSec: 5, // max(3, 5)
+      parryBurnSec: 6, // highest base (5) + 1s for 2nd piece
       comboLightningPct: 70,
       shieldBreakCombo: 4,
       perfectHeal: 14,
@@ -149,6 +162,45 @@ describe('src/data helpers', () => {
       skillRefund: 2,
       parryStaggerMs: 240,
     });
+
+    // Stack past every cap across 6 slots
+    const overCappedHero = {
+      helm: { affixes: [{ id: AFFIX_PARRY_BURN, value: 6 }, { id: AFFIX_PARRY_STAGGER, value: 600 }] },
+      armor: { affixes: [{ id: AFFIX_PARRY_BURN, value: 5 }, { id: AFFIX_PARRY_STAGGER, value: 600 }] },
+      boots: { affixes: [{ id: AFFIX_PARRY_BURN, value: 4 }, { id: AFFIX_COMBO_LIGHTNING, value: 125 }] },
+      amulet: { affixes: [{ id: AFFIX_PARRY_BURN, value: 4 }, { id: AFFIX_COMBO_LIGHTNING, value: 125 }] },
+      ring: { affixes: [{ id: AFFIX_COMBO_LIGHTNING, value: 125 }, { id: AFFIX_SKILL_REFUND, value: 4 }] },
+      sword: { affixes: [{ id: AFFIX_SKILL_REFUND, value: 4 }] },
+    };
+
+    const cappedTotals = aggregateEquippedAffixes(overCappedHero);
+    expect(cappedTotals.parryBurnSec).toBe(AFFIX_CAPS.PARRY_BURN_SEC); // min(8, 6 + 3) = 8
+    expect(cappedTotals.parryStaggerMs).toBe(AFFIX_CAPS.PARRY_STAGGER_MS); // min(1000, 1200) = 1000
+    expect(cappedTotals.comboLightningPct).toBe(AFFIX_CAPS.COMBO_LIGHTNING_PCT); // min(250, 375) = 250
+    expect(cappedTotals.skillRefund).toBe(8);
+
+    // summarizeEquippedAffixes emits one line per active trigger with MAX flags on capped entries
+    const summaries = summarizeEquippedAffixes(overCappedHero);
+    expect(summaries.map((s) => s.id)).toEqual([
+      AFFIX_PARRY_BURN,
+      AFFIX_PARRY_STAGGER,
+      AFFIX_COMBO_LIGHTNING,
+      AFFIX_SKILL_REFUND,
+    ]);
+    expect(summaries.every((s) => s.isCapped)).toBe(true);
+    expect(summaries.find((s) => s.id === AFFIX_SKILL_REFUND).label).toContain('max 50% cost');
+    expect(summaries.find((s) => s.id === AFFIX_SKILL_REFUND).value).toBe(AFFIX_CAPS.MAX_SKILL_REFUND_DISPLAY);
+
+    // Uncapped triggers report isCapped: false
+    const uncappedSummaries = summarizeEquippedAffixes(hero);
+    expect(uncappedSummaries.find((s) => s.id === AFFIX_PERFECT_SHIELD).isCapped).toBe(false);
+    expect(uncappedSummaries.find((s) => s.id === AFFIX_PARRY_BURN).isCapped).toBe(false);
+  });
+
+  it('getEnemyImage resolves artwork for valid enemyId and returns empty string for unknown IDs', () => {
+    expect(getEnemyImage('WILD_BOAR')).toBe(ENEMIES.WILD_BOAR.image);
+    expect(getEnemyImage('WILD_BOAR').length).toBeGreaterThan(0);
+    expect(getEnemyImage('NO_SUCH_ENEMY')).toBe('');
   });
 
   it('createStarterEquipment returns fresh 6-slot common gear objects', () => {

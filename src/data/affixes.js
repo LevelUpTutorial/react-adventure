@@ -1,6 +1,8 @@
 /* Declarative Trigger-Based Gear Affixes for Uncommon+ items.
  * Stored on items as plain JSON `{ id, value, label }` (zero functions in save state). */
 
+import { AFFIX_CAPS } from './constants.js';
+
 export const AFFIX_PERFECT_SHIELD = 'PERFECT_SHIELD';
 export const AFFIX_PARRY_BURN = 'PARRY_BURN';
 export const AFFIX_COMBO_LIGHTNING = 'COMBO_LIGHTNING';
@@ -62,6 +64,15 @@ export const AFFIX_POOL = Object.freeze([
   },
 ]);
 
+const AFFIX_BY_ID = Object.freeze(
+  Object.fromEntries(AFFIX_POOL.map((def) => [def.id, def])),
+);
+
+export function getEffectiveSkillRefund(skillRefund, comboCost) {
+  const maxRefund = Math.floor(Math.max(0, comboCost || 0) * AFFIX_CAPS.SKILL_REFUND_COST_RATIO);
+  return Math.min(maxRefund, Math.max(0, skillRefund || 0));
+}
+
 export function rollItemAffixes(rarity) {
   const count = RARITY_AFFIX_COUNT[rarity] || 0;
   if (count <= 0) return [];
@@ -73,7 +84,7 @@ export function rollItemAffixes(rarity) {
   }
 
   return shuffled.slice(0, count).map((def) => {
-    const val = def.values[rarity] ?? def.values.uncommon;
+    const val = def.values[rarity];
     return {
       id: def.id,
       value: val,
@@ -94,6 +105,9 @@ export function aggregateEquippedAffixes(hero) {
     parryStaggerMs: 0,
   };
 
+  let maxBurnBase = 0;
+  let burnPieces = 0;
+
   const slots = ['helm', 'armor', 'boots', 'amulet', 'ring', 'sword'];
   for (const slot of slots) {
     const affixes = hero?.[slot]?.affixes;
@@ -106,7 +120,8 @@ export function aggregateEquippedAffixes(hero) {
           totals.perfectShield += val;
           break;
         case AFFIX_PARRY_BURN:
-          totals.parryBurnSec = Math.max(totals.parryBurnSec, val);
+          maxBurnBase = Math.max(maxBurnBase, val);
+          burnPieces += 1;
           break;
         case AFFIX_COMBO_LIGHTNING:
           totals.comboLightningPct += val;
@@ -132,5 +147,47 @@ export function aggregateEquippedAffixes(hero) {
     }
   }
 
+  if (burnPieces > 0) {
+    totals.parryBurnSec = Math.min(AFFIX_CAPS.PARRY_BURN_SEC, maxBurnBase + (burnPieces - 1));
+  }
+  totals.comboLightningPct = Math.min(AFFIX_CAPS.COMBO_LIGHTNING_PCT, totals.comboLightningPct);
+  totals.parryStaggerMs = Math.min(AFFIX_CAPS.PARRY_STAGGER_MS, totals.parryStaggerMs);
+
   return totals;
+}
+
+const SUMMARY_SPEC = Object.freeze([
+  { id: AFFIX_PERFECT_SHIELD, field: 'perfectShield', cap: null },
+  { id: AFFIX_PERFECT_HEAL, field: 'perfectHeal', cap: null },
+  { id: AFFIX_PARRY_RIPOSTE, field: 'parryRipostePct', cap: null },
+  { id: AFFIX_PARRY_BURN, field: 'parryBurnSec', cap: AFFIX_CAPS.PARRY_BURN_SEC },
+  { id: AFFIX_PARRY_STAGGER, field: 'parryStaggerMs', cap: AFFIX_CAPS.PARRY_STAGGER_MS },
+  { id: AFFIX_COMBO_LIGHTNING, field: 'comboLightningPct', cap: AFFIX_CAPS.COMBO_LIGHTNING_PCT },
+  { id: AFFIX_SHIELD_BREAK_COMBO, field: 'shieldBreakCombo', cap: null },
+  { id: AFFIX_SKILL_REFUND, field: 'skillRefund', cap: AFFIX_CAPS.MAX_SKILL_REFUND_DISPLAY },
+]);
+
+export function summarizeEquippedAffixes(hero) {
+  const totals = aggregateEquippedAffixes(hero);
+  const summaries = [];
+
+  for (const spec of SUMMARY_SPEC) {
+    const rawValue = totals[spec.field];
+    if (rawValue <= 0) continue;
+    const isCapped = spec.cap !== null && rawValue >= spec.cap;
+    const displayValue = spec.cap !== null ? Math.min(spec.cap, rawValue) : rawValue;
+    const baseLabel = AFFIX_BY_ID[spec.id].format(displayValue);
+    const label = spec.id === AFFIX_SKILL_REFUND
+      ? `${baseLabel} (max 50% cost)`
+      : baseLabel;
+
+    summaries.push({
+      id: spec.id,
+      value: displayValue,
+      isCapped,
+      label,
+    });
+  }
+
+  return summaries;
 }

@@ -204,6 +204,8 @@ describe('createActiveEnemy', () => {
     const template = ENEMIES.A1B1_THE_CORRUPTED_CHIEFTAIN;
     const spawned = createActiveEnemy('A1B1_THE_CORRUPTED_CHIEFTAIN');
 
+    expect(spawned.enemyId).toBe('A1B1_THE_CORRUPTED_CHIEFTAIN');
+    expect('image' in spawned).toBe(false);
     expect(spawned.level).toBe(template.level);
     expect(spawned.health).toBe(template.health);
     expect(spawned.health_full).toBe(template.health);
@@ -213,6 +215,8 @@ describe('createActiveEnemy', () => {
     expect(spawned.stance_state).toBe('idle');
     expect(spawned.enraged).toBe(false);
     expect(spawned.heavy_attack_next).toBe(false);
+    expect(spawned.stun_count).toBe(0);
+    expect(spawned.stun_immune_cycles).toBe(0);
     expect(Object.isFrozen(template)).toBe(true);
     expect(Object.isFrozen(spawned)).toBe(false);
   });
@@ -527,12 +531,15 @@ describe('RUN_AFTER_ENEMY_REGISTRY & ON_CLOSE_STORY_REGISTRY', () => {
 });
 
 describe('returnToCity & enterAct', () => {
-  it('heals hero, resets gauntlet/combo, and preserves completed stories when returning from an Act', () => {
+  it('heals hero, resets gauntlet/combo/Aegis/Tight Parry, and preserves completed stories when returning from an Act', () => {
     let state = createInitialGameState('Alden', GENDER_MALE, 'act1');
     state = runOnCloseStory(state, 'onClose_STORY_DIALOG_ACT1_1');
     state = {
       ...state,
       attack_combo: 12,
+      combo_shield: true,
+      shield_charge: 64,
+      parry_tight_active: true,
       followup_active: true,
       disruption: { type: 'shrink' },
       active_enemy: createActiveEnemy('WILD_BOAR'),
@@ -545,6 +552,9 @@ describe('returnToCity & enterAct', () => {
     expect(city.gauntlet).toBeNull();
     expect(city.next_encounters).toEqual([]);
     expect(city.attack_combo).toBe(0);
+    expect(city.combo_shield).toBe(false);
+    expect(city.shield_charge).toBe(0);
+    expect(city.parry_tight_active).toBe(false);
     expect(city.followup_active).toBe(false);
     expect(city.disruption).toBeNull();
     expect(city.hero.isInCombat).toBe(false);
@@ -558,14 +568,16 @@ describe('returnToCity & enterAct', () => {
     expect(alreadyCity.random_encounters).toBe(city.random_encounters);
   });
 
-  it('enters an act with fresh gauntlet, preserves completed stories, and clamps shield', () => {
+  it('enters an act with fresh gauntlet, resets parry_tight_active, preserves completed stories, and clamps shield', () => {
     let state = createInitialGameState('Alden', GENDER_MALE, 'city');
     state = {
       ...state,
+      parry_tight_active: true,
       hero: { ...state.hero, shield: 999 },
     };
     const entered = enterAct(state, 'act2');
     expect(entered.locationId).toBe('act2');
+    expect(entered.parry_tight_active).toBe(false);
     expect(entered.gauntlet).toEqual({ actId: 'act2', step: 0, total: GAUNTLET_TOTAL_ENCOUNTERS });
     expect(entered.hero.shield).toBe(169);
     expect(entered.hero.isInCombat).toBe(false);

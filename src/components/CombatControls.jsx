@@ -45,6 +45,7 @@ export default function CombatControls({
     ? (enemy.current_max_cd || (enemy.attack_speed + (enemy.status?.slowed || 0)))
     : 1200;
   const isEnemySlowed = Boolean(enemy && (enemy.status?.slowed || 0) > 0);
+  const isParryTight = Boolean(gameState.parry_tight_active);
 
   const defaultStrikeHint = isCounterStance
     ? '⚠ HOLD FIRE! (REFLECTS)'
@@ -89,7 +90,7 @@ export default function CombatControls({
     }
     if (counterSubRef.current) {
       if (parryState === 'ready') {
-        counterSubRef.current.textContent = 'PARRY NOW!';
+        counterSubRef.current.textContent = isParryTight ? 'TIGHT PARRY NOW!' : 'PARRY NOW!';
       } else if (parryState === 'locked') {
         counterSubRef.current.textContent = 'GUARD LOCKED';
       } else {
@@ -99,7 +100,7 @@ export default function CombatControls({
     if (onParryStateChange) {
       onParryStateChange(parryState);
     }
-  }, [isHeavyClass, onParryStateChange]);
+  }, [isHeavyClass, isParryTight, onParryStateChange]);
 
   const handleStrikePointerDown = (e) => {
     e.preventDefault();
@@ -140,6 +141,7 @@ export default function CombatControls({
         enemyCooldownRef={enemyCooldownRef}
         enemyTotalSpeed={enemyTotalSpeed}
         parryWindowMs={parryWindowMs}
+        isParryTight={isParryTight}
         parryLockoutRef={parryLockoutRef}
         isEnemySlowed={isEnemySlowed}
         onParryStateChange={handleParryStateChange}
@@ -171,13 +173,18 @@ export default function CombatControls({
         <button
           ref={counterBtnRef}
           type="button"
-          className="btn-counter"
+          className={`btn-counter ${isParryTight ? 'is-parry-tight' : ''}`}
           data-parry="idle"
           disabled={!isCombatActive}
           onPointerDown={handleCounterPointerDown}
           onContextMenu={(e) => e.preventDefault()}
         >
-          <span className="btn-counter-title">🛡 COUNTER</span>
+          <span className="btn-counter-title">
+            🛡 COUNTER{' '}
+            <span className={`parry-state-badge ${isParryTight ? 'is-tight' : 'is-normal'}`}>
+              {isParryTight ? 'TIGHT' : 'NORMAL'}
+            </span>
+          </span>
           <span ref={counterSubRef} className="btn-counter-sub">
             {isHeavyClass ? 'Parry (+Shield)' : 'Parry on Flash'}
           </span>

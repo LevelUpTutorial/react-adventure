@@ -3,21 +3,22 @@
  * Active Parry & Riposte Counter-Attacks, Vanguard Heavy Charge & Parry Shield,
  * Duelist Double-Beat follow-ups, all 5 Enemy Archetypes, Combo-Spending Skills,
  * Trigger-Based Gear Affixes, Burn DoT ticks, and 100-hit Combo Aegis. */
-import { MIN_ATTACK_SPEED, TIMING, UPGRADE_PER_LEVELUP } from '../data/constants.js';
+import { MIN_ATTACK_SPEED, STUN_RULES, TIMING, UPGRADE_PER_LEVELUP } from '../data/constants.js';
 import { ID_FIRE, ID_ICE, ID_LIGHTNING, getEnchantment } from '../data/enchantments.js';
 import {
+  ARCHETYPE_ARMORED,
   ARCHETYPE_COUNTER,
   ARCHETYPE_DISRUPTOR,
   ARCHETYPE_ENRAGER,
   ARCHETYPE_FLURRY,
   ENEMY_ARCHETYPE_TIMING,
 } from '../data/enemyArchetypes.js';
+import { getEffectiveSkillRefund } from '../data/affixes.js';
 import {
   SKILLS,
   SKILL_ASTRAL_OVERDRIVE,
   SKILL_ELEMENTAL_BURST,
   SKILL_GUARD_RECOVER,
-  SKILL_SHATTER_STUN,
 } from '../data/skills.js';
 import { computeHeroStats } from './gameStateFactory.js';
 import { rollEnemyLoot } from './loot.js';
@@ -121,10 +122,13 @@ export function evaluateTiming(
   return 'miss';
 }
 
-export function getParryWindowMs(heroStats, enemyTotalSpeed) {
+export function getParryWindowMs(heroStats, enemyTotalSpeed, isTight = false) {
   const baseWindow = heroStats?.parry_window_ms || TIMING.BASE_PARRY_WINDOW_MS;
-  const maxForEnemy = enemyTotalSpeed > 0 ? Math.round(enemyTotalSpeed * 0.65) : baseWindow;
-  return Math.max(TIMING.MIN_PARRY_WINDOW_MS, Math.min(baseWindow, maxForEnemy));
+  const targetWindow = isTight
+    ? Math.round(baseWindow * TIMING.TIGHT_PARRY_WINDOW_MULT)
+    : baseWindow;
+  const maxForEnemy = enemyTotalSpeed > 0 ? Math.round(enemyTotalSpeed * 0.65) : targetWindow;
+  return Math.max(TIMING.MIN_PARRY_WINDOW_MS, Math.min(targetWindow, maxForEnemy));
 }
 
 export function applyComboHit(state, extraCombo = 0) {
@@ -198,11 +202,13 @@ function advanceEnemySwingCycle(enemy, { forceFullReset = false } = {}) {
   const toggleHeavy = enemy.archetype === ARCHETYPE_ENRAGER && enemy.enraged
     ? !enemy.heavy_attack_next
     : false;
+  const nextStunImmune = Math.max(0, (enemy.stun_immune_cycles || 0) - 1);
 
   return {
     ...enemy,
     flurry_beat: 0,
     heavy_attack_next: toggleHeavy,
+    stun_immune_cycles: nextStunImmune,
     attack_cooldown: fullCd,
     current_max_cd: fullCd,
   };
@@ -247,6 +253,7 @@ function resolveEnemyDefeat(state, events) {
   let nextState = {
     ...state,
     pity: nextPity,
+    parry_tight_active: false,
     followup_active: false,
     disruption: null,
     active_enemy: {
@@ -446,6 +453,7 @@ function applyHeroAttackDamageAndEffects({
   };
   let appliedSlow = false;
   let appliedStun = false;
+  let stunResisted = false;
   let shieldBroken = false;
   let castInterrupted = false;
 
@@ -456,8 +464,9 @@ function applyHeroAttackDamageAndEffects({
       shieldBroken = true;
     } else if (!ignoreArmorShield) {
       if (isPerfectHit) {
+        const maxShield = enemy.shield_full || enemy.shield;
         const shieldBreakDmg = Math.max(
-          Math.ceil((enemy.shield_full || enemy.shield) * 0.55),
+          Math.ceil(Number((maxShield * 0.55).toFixed(6))),
           unreducedDamage,
         );
         enemy.shield = Math.max(0, enemy.shield - shieldBreakDmg);
@@ -471,8 +480,9 @@ function applyHeroAttackDamageAndEffects({
         enemy.shield = Math.max(0, enemy.shield - chip);
         if (enemy.shield === 0) {
           shieldBroken = true;
+        } else {
+          finalDamage = Math.max(1, Math.round(unreducedDamage * ENEMY_ARCHETYPE_TIMING.ARMOR_DAMAGE_MULT));
         }
-        finalDamage = Math.max(1, Math.round(unreducedDamage * ENEMY_ARCHETYPE_TIMING.ARMOR_DAMAGE_MULT));
       }
     }
   }
@@ -495,19 +505,33 @@ function applyHeroAttackDamageAndEffects({
     appliedSlow = true;
   }
 
-  const stunTriggered = forceStun || (ench.stunChance > 0 && Math.random() * 100 < ench.stunChance);
+  // Anti-stunlock: diminishing returns per stun, 1 full enemy swing immunity after stun, hard cap per encounter
+  const stunCount = enemy.stun_count || 0;
+  const stunImmuneCycles = enemy.stun_immune_cycles || 0;
+  const canBeStunned = stunCount < STUN_RULES.MAX_STUNS_PER_ENCOUNTER && stunImmuneCycles <= 0;
+  const effectiveStunChance = ench.stunChance > 0
+    ? ench.stunChance * Math.pow(STUN_RULES.DR_CHANCE_MULT_PER_STUN, stunCount)
+    : 0;
+  const stunTriggered = forceStun
+    ? canBeStunned
+    : (canBeStunned && effectiveStunChance > 0 && Math.random() * 100 < effectiveStunChance);
+
   if (stunTriggered) {
-    const resetCd = enemy.attack_speed + enemy.status.slowed + (forceStun ? 900 : 0);
+    const resetCd = enemy.attack_speed + enemy.status.slowed + (forceStun ? STUN_RULES.SKILL_STUN_BONUS_MS : 0);
     enemy.flurry_beat = 0;
     enemy.stance_state = 'idle';
     enemy.attack_cooldown = resetCd;
     enemy.current_max_cd = resetCd;
+    enemy.stun_count = stunCount + 1;
+    enemy.stun_immune_cycles = STUN_RULES.IMMUNITY_TURNS_AFTER_STUN;
     appliedStun = true;
 
     if (enemy.archetype === ARCHETYPE_DISRUPTOR && (enemy.casting || hasActiveDisruption)) {
       enemy.casting = false;
       castInterrupted = true;
     }
+  } else if (forceStun) {
+    stunResisted = true;
   }
 
   // Trigger-based Combo Lightning Bolt also interrupts active Caster channel
@@ -516,7 +540,16 @@ function applyHeroAttackDamageAndEffects({
     castInterrupted = true;
   }
 
-  const totalHpLoss = finalDamage + Math.max(0, lightningBoltDmg);
+  // Armored shield also mitigates Combo Lightning bolt if shield is still active
+  const effectiveLightningDmg = (
+    lightningBoltDmg > 0
+    && enemy.archetype === ARCHETYPE_ARMORED
+    && (enemy.shield || 0) > 0
+  )
+    ? Math.max(1, Math.round(lightningBoltDmg * ENEMY_ARCHETYPE_TIMING.ARMOR_DAMAGE_MULT))
+    : Math.max(0, lightningBoltDmg);
+
+  const totalHpLoss = finalDamage + effectiveLightningDmg;
   enemy.health = Math.max(0, enemy.health - totalHpLoss);
 
   // Enrager / Boss Archetype: enters Phase 2 at <= 50% HP
@@ -526,9 +559,11 @@ function applyHeroAttackDamageAndEffects({
   return {
     enemy,
     finalDamage,
+    lightningBoltDmg: effectiveLightningDmg,
     isCrit,
     appliedSlow,
     appliedStun,
+    stunResisted,
     shieldBroken,
     castInterrupted,
     justEnraged: enrageCheck.justEnraged,
@@ -553,7 +588,7 @@ export function resolveHeroStrike(state, { timingTier, isHeavy = false }) {
   }
 
   const stats = computeHeroStats(state.hero);
-  const affixes = stats.affixTotals || {};
+  const affixes = stats.affixTotals;
   const ench = getEnchantment(state.hero.current_enchantment);
   const isFollowup = Boolean(state.followup_active);
   const effectiveHeavy = Boolean(isHeavy && stats.mechanicId === 'heavy_charge' && !isFollowup);
@@ -577,13 +612,14 @@ export function resolveHeroStrike(state, { timingTier, isHeavy = false }) {
   const staggerMs = effectiveHeavy ? TIMING.HEAVY_STAGGER_MS : 0;
 
   // Trigger Affix: Every 3rd Combo hit triggers a free Lightning bolt
-  const lightningBoltDmg = (affixes.comboLightningPct > 0 && comboResult.nextCombo % 3 === 0)
+  const rawLightningBoltDmg = (affixes.comboLightningPct > 0 && comboResult.nextCombo % 3 === 0)
     ? Math.max(1, Math.round(stats.attack * (1 + stats.bonus_damage / 100) * (affixes.comboLightningPct / 100)))
     : 0;
 
   const {
     enemy,
     finalDamage,
+    lightningBoltDmg,
     isCrit,
     appliedSlow,
     appliedStun,
@@ -600,7 +636,7 @@ export function resolveHeroStrike(state, { timingTier, isHeavy = false }) {
     isPerfectHit: timingTier === 'perfect',
     shatterShield: effectiveHeavy,
     staggerMs,
-    lightningBoltDmg,
+    lightningBoltDmg: rawLightningBoltDmg,
     hasActiveDisruption: Boolean(state.disruption),
   });
 
@@ -710,23 +746,25 @@ export function resolveHeroParry(state, { inWindow }) {
   }
 
   const stats = computeHeroStats(state.hero);
-  const affixes = stats.affixTotals || {};
+  const affixes = stats.affixTotals;
   const ench = getEnchantment(state.hero.current_enchantment);
   let comboResult = applyComboHit(state);
 
+  const wasTightParry = Boolean(state.parry_tight_active);
   const parriedHeavy = Boolean(state.active_enemy.heavy_attack_next);
   const enemyCycled = advanceEnemySwingCycle(state.active_enemy);
 
-  const riposteBoostMult = 1 + (affixes.parryRipostePct || 0) / 100;
+  const riposteBoostMult = 1 + affixes.parryRipostePct / 100;
   const baseCounterMult = (parriedHeavy ? TIMING.COUNTER_DAMAGE_MULT * 1.35 : TIMING.COUNTER_DAMAGE_MULT) * riposteBoostMult;
 
-  const lightningBoltDmg = (affixes.comboLightningPct > 0 && comboResult.nextCombo % 3 === 0)
+  const rawLightningBoltDmg = (affixes.comboLightningPct > 0 && comboResult.nextCombo % 3 === 0)
     ? Math.max(1, Math.round(stats.attack * (1 + stats.bonus_damage / 100) * (affixes.comboLightningPct / 100)))
     : 0;
 
   const {
     enemy,
     finalDamage,
+    lightningBoltDmg,
     isCrit,
     appliedSlow,
     appliedStun,
@@ -741,9 +779,9 @@ export function resolveHeroParry(state, { inWindow }) {
     timingMult: baseCounterMult,
     bonusCrit: parriedHeavy ? 25 : 10,
     isPerfectHit: parriedHeavy,
-    burnSeconds: affixes.parryBurnSec || 0,
-    staggerMs: affixes.parryStaggerMs || 0,
-    lightningBoltDmg,
+    burnSeconds: affixes.parryBurnSec,
+    staggerMs: affixes.parryStaggerMs,
+    lightningBoltDmg: rawLightningBoltDmg,
     hasActiveDisruption: Boolean(state.disruption),
   });
 
@@ -755,7 +793,7 @@ export function resolveHeroParry(state, { inWindow }) {
 
   // Male Vanguard Shield Synergy: every successful Parry generates Shield points!
   const prevShield = Math.max(0, state.hero.shield || 0);
-  const nextShield = Math.min(stats.shield_max, prevShield + (stats.parry_shield_gain || 0));
+  const nextShield = Math.min(stats.shield_max, prevShield + stats.parry_shield_gain);
   const shieldGained = Math.max(0, nextShield - prevShield);
 
   const effectiveSpeed = getEffectiveAttackSpeed(
@@ -764,12 +802,14 @@ export function resolveHeroParry(state, { inWindow }) {
     Boolean(state.followup_active),
   );
 
+  // Two-state Parry: successful parry transitions Normal -> Tight (and stays Tight on consecutive parries)
   const nextState = {
     ...state,
     attack_combo: comboResult.nextCombo,
     best_combo: comboResult.bestCombo,
     combo_shield: comboResult.comboShield,
     shield_charge: comboResult.shieldCharge,
+    parry_tight_active: true,
     disruption: castInterrupted ? null : state.disruption,
     active_enemy: enemy,
     hero: {
@@ -785,7 +825,9 @@ export function resolveHeroParry(state, { inWindow }) {
       damage: finalDamage,
       isCrit,
       parriedHeavy,
-      appliedBurnSec: affixes.parryBurnSec || 0,
+      wasTightParry,
+      parryTightActive: true,
+      appliedBurnSec: affixes.parryBurnSec,
       lightningBoltDmg,
       shieldBreakComboBonus,
       flurryRemaining: enemy.archetype === ARCHETYPE_FLURRY && enemy.flurry_beat > 0
@@ -821,10 +863,10 @@ export function resolveHeroSkill(state, skillId) {
   }
 
   const stats = computeHeroStats(state.hero);
-  const affixes = stats.affixTotals || {};
+  const affixes = stats.affixTotals;
   const ench = getEnchantment(state.hero.current_enchantment);
   const preSpendCombo = state.attack_combo;
-  const refunded = Math.min(skill.comboCost - 1, affixes.skillRefund || 0);
+  const refunded = getEffectiveSkillRefund(affixes.skillRefund, skill.comboCost);
   let remainingCombo = Math.max(0, preSpendCombo - skill.comboCost + refunded);
 
   if (skillId === SKILL_GUARD_RECOVER) {
@@ -893,7 +935,8 @@ export function resolveHeroSkill(state, skillId) {
     timingMult = 3.2;
     forceCrit = true;
     ignoreArmorShield = true;
-  } else if (skillId === SKILL_SHATTER_STUN) {
+  } else {
+    // SKILL_SHATTER_STUN
     timingMult = 2.3;
     shatterShield = true;
     forceStun = true;
@@ -910,6 +953,7 @@ export function resolveHeroSkill(state, skillId) {
     isCrit,
     appliedSlow,
     appliedStun,
+    stunResisted,
     shieldBroken,
     castInterrupted,
     justEnraged,
@@ -930,9 +974,26 @@ export function resolveHeroSkill(state, skillId) {
   });
 
   let shieldBreakComboBonus = 0;
+  let nextBestCombo = Math.max(state.best_combo || 0, remainingCombo);
+  let nextComboShield = Boolean(state.combo_shield);
+  let nextShieldCharge = state.shield_charge || 0;
+  let shieldJustCharged = false;
+
   if (shieldBroken && affixes.shieldBreakCombo > 0) {
     shieldBreakComboBonus = affixes.shieldBreakCombo;
-    remainingCombo += shieldBreakComboBonus;
+    const bonusComboResult = applyComboHit(
+      {
+        ...state,
+        attack_combo: remainingCombo,
+        best_combo: nextBestCombo,
+      },
+      shieldBreakComboBonus - 1,
+    );
+    remainingCombo = bonusComboResult.nextCombo;
+    nextBestCombo = bonusComboResult.bestCombo;
+    nextComboShield = bonusComboResult.comboShield;
+    nextShieldCharge = bonusComboResult.shieldCharge;
+    shieldJustCharged = bonusComboResult.shieldJustCharged;
   }
 
   const nextSpeed = getEffectiveAttackSpeed(stats.attack_speed, remainingCombo, false);
@@ -941,7 +1002,9 @@ export function resolveHeroSkill(state, skillId) {
   const nextState = {
     ...state,
     attack_combo: remainingCombo,
-    best_combo: Math.max(state.best_combo || 0, remainingCombo),
+    best_combo: nextBestCombo,
+    combo_shield: nextComboShield,
+    shield_charge: nextShieldCharge,
     followup_active: false,
     disruption: hexCleared ? null : state.disruption,
     active_enemy: enemy,
@@ -962,12 +1025,14 @@ export function resolveHeroSkill(state, skillId) {
       shieldBroken,
       shieldBreakComboBonus,
       appliedStun,
+      stunResisted,
       appliedSlow,
       burnSeconds,
       castInterrupted: hexCleared && (Boolean(state.disruption) || Boolean(state.active_enemy.casting)),
       justEnraged,
       combo: remainingCombo,
       refunded,
+      shieldJustCharged,
     },
   ];
 
@@ -989,7 +1054,7 @@ export function resolveEnemyBurnTick(state) {
   const burnDamage = Math.max(2, Math.round(stats.attack * (1 + stats.bonus_damage / 100) * 0.45));
   let updatedEnemy = {
     ...enemy,
-    burn_ticks: Math.max(0, (enemy.burn_ticks || 0) - 1),
+    burn_ticks: enemy.burn_ticks - 1,
     health: Math.max(0, enemy.health - burnDamage),
   };
 
@@ -1039,6 +1104,7 @@ export function resolveEnemyStrike(state) {
   );
 
   let reflected = 0;
+  let justEnraged = false;
   let updatedEnemy = advanceEnemySwingCycle(enemy);
 
   if (stats.reflect_damage > 0) {
@@ -1050,6 +1116,7 @@ export function resolveEnemyStrike(state) {
     };
     const enrageCheck = checkEnemyEnrage(updatedEnemy);
     updatedEnemy = enrageCheck.enemy;
+    justEnraged = enrageCheck.justEnraged;
   }
 
   const finalDamage = Math.max(1, Math.round(rawDamage * (1 - stats.damage_reduction / 100)));
@@ -1061,24 +1128,42 @@ export function resolveEnemyStrike(state) {
   const remainingShield = currentShield - shieldAbsorbed;
   const remainingHeroHp = Math.max(0, state.hero.health - hpDamage);
 
-  // Missing or failing to parry the incoming strike resets Combo (unless 100-hit Combo Aegis saves it)
+  /* Two-state Parry miss rules:
+   * - Missing a Tight (Shrunken) parry takes hit damage, consumes any active Combo Aegis,
+   *   and resets the Parry window back to Normal WITHOUT resetting attack_combo to 0.
+   * - Missing a Normal parry resets attack_combo to 0 (unless Combo Aegis saves it). */
+  const wasTightParry = Boolean(state.parry_tight_active);
   const hadCombo = state.attack_combo > 0;
-  const miss = hadCombo
-    ? applyComboMiss(state)
-    : {
-      nextCombo: 0,
-      comboShield: state.combo_shield,
-      shieldCharge: state.shield_charge,
-      shielded: false,
-    };
+  let nextCombo = state.attack_combo;
+  let nextComboShield = Boolean(state.combo_shield);
+  let nextShieldCharge = state.shield_charge || 0;
+  let comboReset = false;
+  let shielded = false;
+  let aegisBroken = false;
 
-  const effectiveSpeed = getEffectiveAttackSpeed(stats.attack_speed, miss.nextCombo, false);
+  if (wasTightParry) {
+    aegisBroken = Boolean(state.combo_shield);
+    nextComboShield = false;
+    if (aegisBroken) {
+      nextShieldCharge = 0;
+    }
+  } else if (hadCombo) {
+    const miss = applyComboMiss(state);
+    nextCombo = miss.nextCombo;
+    nextComboShield = miss.comboShield;
+    nextShieldCharge = miss.shieldCharge;
+    comboReset = !miss.shielded;
+    shielded = miss.shielded;
+  }
+
+  const effectiveSpeed = getEffectiveAttackSpeed(stats.attack_speed, nextCombo, false);
 
   let nextState = {
     ...state,
-    attack_combo: miss.nextCombo,
-    combo_shield: miss.comboShield,
-    shield_charge: miss.shieldCharge,
+    attack_combo: nextCombo,
+    combo_shield: nextComboShield,
+    shield_charge: nextShieldCharge,
+    parry_tight_active: false,
     followup_active: false,
     active_enemy: updatedEnemy,
     hero: {
@@ -1100,9 +1185,13 @@ export function resolveEnemyStrike(state) {
       isCrit,
       isHeavySwing,
       reflected,
-      comboReset: hadCombo && !miss.shielded,
-      shielded: hadCombo && miss.shielded,
-      combo: miss.nextCombo,
+      justEnraged,
+      wasTightParry,
+      aegisBroken,
+      parryResetToNormal: wasTightParry,
+      comboReset,
+      shielded,
+      combo: nextCombo,
     },
   ];
 

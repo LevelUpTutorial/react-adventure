@@ -10,6 +10,8 @@ import {
   MIN_ATTACK_SPEED,
   MAX_DAMAGE_REDUCTION,
   MAX_EVADE_CHANCE,
+  MAX_CRIT_CHANCE,
+  CRIT_OVERFLOW_TO_DAMAGE_RATIO,
   DAMAGE_INCREMENT,
   MAX_HEALTH_INCREMENT,
   CRIT_CHANCE_INCREMENT,
@@ -51,25 +53,26 @@ export function computeHeroStats(hero) {
     + (sword.attack || 0)
   );
 
-  const baseHealth = archetype.base_health || 200;
+  const baseHealth = archetype.base_health;
   const health_full = Math.round(
     baseHealth + (counts[UPGRADE_MAX_HEALTH] || 0) * MAX_HEALTH_INCREMENT
   );
 
-  const crit_chance = round2(
-    Math.min(
-      100,
-      archetype.crit_chance
-      + (counts[UPGRADE_CRIT_CHANCE] || 0) * CRIT_CHANCE_INCREMENT
-      + (ring.crit_chance || 0)
-    )
+  const rawCritChance = round2(
+    archetype.crit_chance
+    + (counts[UPGRADE_CRIT_CHANCE] || 0) * CRIT_CHANCE_INCREMENT
+    + (ring.crit_chance || 0)
   );
+  const crit_chance = round2(Math.min(MAX_CRIT_CHANCE, rawCritChance));
+  const crit_overflow = round2(Math.max(0, rawCritChance - MAX_CRIT_CHANCE));
+  const crit_overflow_damage = round2(crit_overflow * CRIT_OVERFLOW_TO_DAMAGE_RATIO);
 
   const crit_damage = round2(
     archetype.crit_damage
     + (counts[UPGRADE_CRIT_DAMAGE] || 0) * CRIT_DAMAGE_INCREMENT
     + (ring.crit_damage || 0)
     + ench.critDamage
+    + crit_overflow_damage
   );
 
   const evade_chance = round2(
@@ -82,7 +85,7 @@ export function computeHeroStats(hero) {
     )
   );
 
-  const baseParryWindow = archetype.parry_window_ms || TIMING.BASE_PARRY_WINDOW_MS;
+  const baseParryWindow = archetype.parry_window_ms;
   const agilityBonusMs = Math.max(0, evade_chance - archetype.evade_chance) * TIMING.PARRY_BONUS_PER_AGILITY;
   const parry_window_ms = Math.round(
     Math.min(
@@ -115,20 +118,22 @@ export function computeHeroStats(hero) {
   const reflect_damage = round2(ench.reflectDamage);
 
   const shield_max = Math.round(health_full * 0.65);
-  const parry_shield_gain = (archetype.parry_shield_flat || 0) > 0 || (archetype.parry_shield_pct || 0) > 0
-    ? Math.round((archetype.parry_shield_flat || 0) + (health_full * (archetype.parry_shield_pct || 0)) / 100)
+  const parry_shield_gain = archetype.parry_shield_flat > 0 || archetype.parry_shield_pct > 0
+    ? Math.round(archetype.parry_shield_flat + (health_full * archetype.parry_shield_pct) / 100)
     : 0;
   const affixTotals = aggregateEquippedAffixes(hero);
 
   return {
-    mechanicId: archetype.mechanicId || 'heavy_charge',
+    mechanicId: archetype.mechanicId,
     archetypeTitle: archetype.title,
-    roleTag: archetype.roleTag || '',
+    roleTag: archetype.roleTag,
     attack,
     health_full,
     shield_max,
     parry_shield_gain,
     crit_chance,
+    crit_overflow,
+    crit_overflow_damage,
     crit_damage,
     evade_chance,
     parry_window_ms,
@@ -186,6 +191,7 @@ export function createInitialGameState(
     best_combo: 0,
     combo_shield: false,
     shield_charge: 0,
+    parry_tight_active: false,
     timing_center: TIMING.DEFAULT_CENTER_RATIO,
     followup_active: false,
     disruption: null,

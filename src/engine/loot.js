@@ -35,8 +35,7 @@ function getPrimaryRange(itemType, rarity) {
     case 'Boots': return { key: 'evade_chance', range: BOOTS_STAT_RANGES[rarity] };
     case 'Ring': return { key: 'crit_chance', range: RING_STAT_RANGES[rarity].crit_chance };
     case 'Amulet': return { key: 'bonus_damage', range: AMULET_STAT_RANGES[rarity].bonus_damage };
-    case 'Sword': return { key: 'attack', range: SWORD_STAT_RANGES[rarity].attack };
-    default: return { key: null, range: { min: 0, max: 1 } };
+    default: return { key: 'attack', range: SWORD_STAT_RANGES[rarity].attack };
   }
 }
 
@@ -57,7 +56,8 @@ export function rollEnemyLoot(enemyLevel, pity = { item: 0, legendary: 0 }) {
   const itemType = pickWeightedKey(ITEM_TYPE_CHANCES);
   let itemRarity = pickWeightedKey(tier.rarity);
 
-  if (enemyLevel > 50) {
+  const hasLegendaryTier = (tier.rarity.legendary || 0) > 0 || (tier.rarity.perfectLegendary || 0) > 0;
+  if (hasLegendaryTier) {
     if (itemRarity !== 'legendary' && itemRarity !== 'perfectLegendary') {
       if (legendaryPity >= 5) {
         itemRarity = 'legendary';
@@ -101,7 +101,7 @@ export function rollEnemyLoot(enemyLevel, pity = { item: 0, legendary: 0 }) {
       `Bonus Damage ${bd}% [${r.bonus_damage.min}%–${r.bonus_damage.max}%]`,
       `Damage Reduction ${dr}% [${r.damage_reduction.min}%–${r.damage_reduction.max}%]`,
     );
-  } else if (itemType === 'Sword') {
+  } else {
     const r = SWORD_STAT_RANGES[itemRarity];
     const atk = rollStat(r.attack.min, r.attack.max);
     const bd = rollStat(r.bonus_damage.min, r.bonus_damage.max);
@@ -118,7 +118,7 @@ export function rollEnemyLoot(enemyLevel, pity = { item: 0, legendary: 0 }) {
   const midPoint = primaryRange.min + (primaryRange.max - primaryRange.min) / 2;
   const subRarity = itemRarity === 'perfectLegendary'
     ? 'high'
-    : (primaryKey && itemStats[primaryKey] >= midPoint ? 'high' : 'low');
+    : (itemStats[primaryKey] >= midPoint ? 'high' : 'low');
 
   const affixes = rollItemAffixes(itemRarity);
 

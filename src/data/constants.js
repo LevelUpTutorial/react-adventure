@@ -11,11 +11,30 @@ export const MAX_LEVEL = 70;
 export const XP_TO_LEVEL2 = 100;
 export const XP_SCALING = 1.3;
 
-/* Hero stat safety clamps */
+/* Hero stat safety clamps & overflow conversion */
 export const MIN_ATTACK_SPEED = 350;
 export const MIN_ENEMY_ATTACK_SPEED = 1200;
 export const MAX_DAMAGE_REDUCTION = 85;
-export const MAX_EVADE_CHANCE = 75;
+export const MAX_EVADE_CHANCE = 50;
+export const MAX_CRIT_CHANCE = 100;
+export const CRIT_OVERFLOW_TO_DAMAGE_RATIO = 1; // +1% Crit Damage per +1% Crit Chance above 100%
+
+/* Aggregated trigger-affix stacking caps */
+export const AFFIX_CAPS = Object.freeze({
+  SKILL_REFUND_COST_RATIO: 0.5, // Cap effective refund per skill use at Math.floor(comboCost * 0.5)
+  PARRY_STAGGER_MS: 1000,       // Max aggregated parry stagger bonus across gear slots
+  COMBO_LIGHTNING_PCT: 250,     // Max aggregated 3rd-hit lightning proc % Attack
+  PARRY_BURN_SEC: 8,            // Max aggregated parry burn duration (highest base + 1s per extra piece)
+  MAX_SKILL_REFUND_DISPLAY: 5,  // Max effective refund on highest-cost (10x) skill
+});
+
+/* Anti-stunlock diminishing returns & encounter cap */
+export const STUN_RULES = Object.freeze({
+  MAX_STUNS_PER_ENCOUNTER: 3,   // Hard cap on stuns per enemy encounter
+  IMMUNITY_TURNS_AFTER_STUN: 1, // Enemy must complete 1 full swing cycle before another stun applies
+  DR_CHANCE_MULT_PER_STUN: 0.5, // Random Lightning stun chance halves after each stun (30% -> 15% -> 7.5%)
+  SKILL_STUN_BONUS_MS: 900,     // Extra cooldown delay from Breaker & Stun skill
+});
 
 /* Level-up upgrades */
 export const UPGRADE_PER_LEVELUP = 3;
@@ -111,8 +130,9 @@ export const TIMING = {
   MAX_ESCALATION_DMG_TIERS: 16,
   BASE_PARRY_WINDOW_MS: 280,
   PARRY_BONUS_PER_AGILITY: 1.5, // Slight parry window widening from agility/evade stat
-  MIN_PARRY_WINDOW_MS: 180,
+  MIN_PARRY_WINDOW_MS: 140,
   MAX_PARRY_WINDOW_MS: 420,
+  TIGHT_PARRY_WINDOW_MULT: 0.6, // Two-state Parry: landing a Parry narrows the next window to 60% (single step)
   PARRY_LOCKOUT_MS: 550,
   SHIELD_CHARGE_HITS: 100, // 100 consecutive hits = 1 stored Combo Aegis (max 1)
 };

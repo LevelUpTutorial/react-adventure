@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import PropTypes from 'prop-types';
 import { getItemImage } from '../assets/index.js';
+import { summarizeEquippedAffixes } from '../data/affixes.js';
 import { RARITY_META } from '../data/items.js';
 import ListHeroStats from './ListHeroStats.jsx';
 
@@ -27,12 +28,7 @@ export default function CharacterInventoryDialog({
   const inspectedItem = selectedSlot ? hero[selectedSlot] : null;
   const inspectedMeta = inspectedItem ? (RARITY_META[inspectedItem.itemRarity] || RARITY_META.common) : null;
 
-  const activeAffixEntries = ['helm', 'armor', 'boots', 'sword', 'amulet', 'ring']
-    .flatMap((slot) => (hero[slot]?.affixes || []).map((a) => ({
-      key: `${slot}-${a.id}`,
-      slotType: hero[slot].itemType,
-      label: a.label,
-    })));
+  const activeAffixSummaries = summarizeEquippedAffixes(hero);
 
   return (
     <div className="rpg-modal-backdrop" onClick={onClose}>
@@ -114,13 +110,20 @@ export default function CharacterInventoryDialog({
             </div>
           )}
 
-          {/* Active Equipped Trigger Affixes Overview */}
-          {activeAffixEntries.length > 0 && (
+          {/* Active Equipped Trigger Affixes Overview (aggregated per trigger type) */}
+          {activeAffixSummaries.length > 0 && (
             <div className="equipped-affixes-panel">
-              <span className="equipped-affixes-title">Active Gear Triggers ({activeAffixEntries.length})</span>
+              <span className="equipped-affixes-title">Active Gear Triggers ({activeAffixSummaries.length})</span>
               <div className="equipped-affixes-list">
-                {activeAffixEntries.map((entry) => (
-                  <span key={entry.key}>✦ <strong>{entry.slotType}:</strong> {entry.label}</span>
+                {activeAffixSummaries.map((entry) => (
+                  <span key={entry.id} className="equipped-affix-row">
+                    <span>✦ {entry.label}</span>
+                    {entry.isCapped && (
+                      <span className="affix-max-badge" title="Trigger stacking cap reached">
+                        MAX
+                      </span>
+                    )}
+                  </span>
                 ))}
               </div>
             </div>

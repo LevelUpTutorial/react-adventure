@@ -4,7 +4,7 @@ import { ID_FIRE } from '@/data/enchantments.js';
 import { AFFIX_COMBO_LIGHTNING, AFFIX_PERFECT_SHIELD } from '@/data/affixes.js';
 import { createInitialGameState } from '@/engine/gameStateFactory.js';
 import { equipItemOnHero } from '@/engine/loot.js';
-import { applyStatUpgrade, returnToCity } from '@/engine/progression.js';
+import { applyStatUpgrade, createActiveEnemy, returnToCity } from '@/engine/progression.js';
 import { UPGRADE_DAMAGE } from '@/data/constants.js';
 import { isSaveCompatible, loadGameState, saveGameState } from '@/engine/storage.js';
 
@@ -126,9 +126,16 @@ describe('storage', () => {
     expect(isSaveCompatible(null)).toBe(false);
   });
 
-  it('persists zero functions, DOM nodes, or asset URLs across initial and progressed states', () => {
+  it('persists zero functions, DOM nodes, or asset URLs across initial, mid-combat, and progressed states', () => {
     const male = createInitialGameState('Alden', GENDER_MALE);
     const female = createInitialGameState('Lyra', GENDER_FEMALE, 'city');
+
+    const midCombat = {
+      ...createInitialGameState('Alden', GENDER_MALE, 'act1'),
+      active_enemy: createActiveEnemy('A1B2_THE_CULT_INFILTRATOR'),
+    };
+    expect(midCombat.active_enemy.enemyId).toBe('A1B2_THE_CULT_INFILTRATOR');
+    expect('image' in midCombat.active_enemy).toBe(false);
 
     let progressed = createInitialGameState('Alden', GENDER_MALE, 'act2');
     progressed.hero = applyStatUpgrade(progressed.hero, UPGRADE_DAMAGE, false);
@@ -146,7 +153,7 @@ describe('storage', () => {
     });
     progressed = returnToCity(progressed);
 
-    for (const state of [male, female, progressed]) {
+    for (const state of [male, female, midCombat, progressed]) {
       assertNoNonSerializableArtifacts(state);
       expect(JSON.parse(JSON.stringify(state))).toEqual(state);
     }

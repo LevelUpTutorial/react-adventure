@@ -145,8 +145,8 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
       || (gameState.active_enemy.attack_speed + (gameState.active_enemy.status?.slowed || 0)))
     : 1200;
   const parryWindowMs = useMemo(
-    () => getParryWindowMs(heroStats, enemyTotalSpeed),
-    [heroStats, enemyTotalSpeed],
+    () => getParryWindowMs(heroStats, enemyTotalSpeed, Boolean(gameState.parry_tight_active)),
+    [heroStats, enemyTotalSpeed, gameState.parry_tight_active],
   );
   const location = useMemo(() => getLocationById(gameState.locationId), [gameState.locationId]);
 
@@ -409,7 +409,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
 
         const parryTitle = ev.parriedHeavy
           ? 'HEAVY PARRY!'
-          : (ev.isCrit ? 'PARRY CRIT!' : 'PARRIED!');
+          : (ev.isCrit ? 'PARRY CRIT!' : (ev.wasTightParry ? 'TIGHT PARRY!' : 'PARRIED!'));
         const parrySub = ev.flurryRemaining > 0
           ? `NEXT FLURRY BEAT (${ev.flurryRemaining} LEFT)!`
           : (ev.shieldGained > 0 ? `+${ev.shieldGained} SHIELD · ${ev.combo}x` : `RIPOSTE · ${ev.combo}x COMBO`);
@@ -516,7 +516,9 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
           triggerBanner(
             `${ev.skillName.toUpperCase()}!`,
             'perfect',
-            ev.shieldBroken ? 'SHIELD SHATTERED!' : (ev.appliedStun ? 'ENEMY STUNNED!' : 'SKILL UNLEASHED'),
+            ev.shieldBroken
+              ? 'SHIELD SHATTERED!'
+              : (ev.appliedStun ? 'ENEMY STUNNED!' : (ev.stunResisted ? 'STUN RESISTED' : 'SKILL UNLEASHED')),
           );
           pushFloatingText({
             target: 'enemy',
@@ -527,9 +529,15 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
           });
           if (ev.appliedStun) {
             pushFloatingText({ target: 'enemy', text: 'STUNNED!', variant: 'stun', offsetY: -30, duration: 920 });
+          } else if (ev.stunResisted) {
+            pushFloatingText({ target: 'enemy', text: 'STUN IMMUNE', variant: 'miss', offsetY: -30, duration: 860 });
           }
           if (ev.burnSeconds > 0) {
             pushFloatingText({ target: 'enemy', text: `🔥 BURN ${ev.burnSeconds}s`, variant: 'reflect', offsetY: 24, duration: 880 });
+          }
+          if (ev.shieldJustCharged) {
+            playShieldChargedFeedback();
+            pushFloatingText({ target: 'hero', text: 'AEGIS READY!', variant: 'shield', offsetY: -40, duration: 1100 });
           }
         }
         if (ev.refunded > 0) {
@@ -600,6 +608,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
         chargeStartRef.current = 0;
         chargeReadyChimedRef.current = false;
         playEnemyHitFeedback(ev.isCrit || ev.isHeavySwing);
+        if (ev.justEnraged) playEnrageFeedback();
         triggerEnemyAnim(ev.isCrit || ev.isHeavySwing ? 'heavy-attack' : 'attack', 280);
         triggerHeroAnim(ev.isCrit || ev.isHeavySwing ? 'heavy-hit' : 'hit', 280);
         triggerShake(ev.isHeavySwing ? 'heavy' : (ev.isCrit ? 'medium' : 'light'), 210);
@@ -609,12 +618,23 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
           duration: 360,
         });
 
-        if (ev.shielded) {
+        if (ev.wasTightParry) {
+          triggerBanner(
+            'TIGHT PARRY MISSED',
+            'miss',
+            ev.aegisBroken ? 'AEGIS LOST · PARRY NORMAL' : 'COMBO KEPT · PARRY NORMAL',
+          );
+          if (ev.aegisBroken) {
+            pushFloatingText({ target: 'hero', text: 'AEGIS LOST!', variant: 'miss', offsetY: -36, duration: 920 });
+          }
+        } else if (ev.shielded) {
           triggerBanner('AEGIS SAVED!', 'shield', `COMBO ${ev.combo}x KEPT`);
         } else if (ev.isHeavySwing) {
           triggerBanner('HEAVY SLAM!', 'miss', ev.comboReset ? 'COMBO RESET' : 'BRACE FOR NEXT!');
         } else if (ev.comboReset) {
           triggerBanner('UNPARRIED HIT', 'miss', 'COMBO RESET');
+        } else if (ev.justEnraged) {
+          triggerBanner('ENRAGED!', 'crit', 'PHASE 2 · HEAVY SLAMS');
         }
 
         if (ev.hpDamage > 0) {
@@ -645,6 +665,9 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
             offsetY: 22,
             duration: 820,
           });
+        }
+        if (ev.justEnraged) {
+          pushFloatingText({ target: 'enemy', text: '🔥 ENRAGED!', variant: 'crit', offsetY: 24, duration: 980 });
         }
       } else if (ev.type === 'heroDefeated') {
         parryLockoutRef.current = 0;
@@ -739,6 +762,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
         ...currentState,
         next_encounters: nextQueue,
         gauntlet: nextGauntlet,
+        parry_tight_active: false,
         followup_active: false,
         disruption: null,
         active_enemy: enemy,
@@ -766,6 +790,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
         ...currentState,
         next_encounters: nextQueue,
         gauntlet: nextGauntlet,
+        parry_tight_active: false,
         followup_active: false,
         disruption: null,
         active_enemy: null,
@@ -1071,7 +1096,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     const liveEnemyCd = Math.max(0, enemyCooldownRef.current);
     const totalEnemySpd = cur.active_enemy.current_max_cd
       || (cur.active_enemy.attack_speed + (cur.active_enemy.status?.slowed || 0));
-    const windowMs = getParryWindowMs(stats, totalEnemySpd);
+    const windowMs = getParryWindowMs(stats, totalEnemySpd, Boolean(cur.parry_tight_active));
     const inWindow = liveEnemyCd > 0 && liveEnemyCd <= windowMs;
 
     const synced = {

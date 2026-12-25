@@ -968,3 +968,7 @@ Object.values(ENEMIES).forEach((enemy) => {
   Object.freeze(enemy);
 });
 Object.freeze(ENEMIES);
+
+export function getEnemyImage(enemyId) {
+  return ENEMIES[enemyId]?.image || '';
+}

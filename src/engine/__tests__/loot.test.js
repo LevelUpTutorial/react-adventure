@@ -171,36 +171,36 @@ describe('rollEnemyLoot', () => {
     }
   });
 
-  it('tracks legendary pity only when enemyLevel > 50', () => {
-    // enemyLevel 50: non-legendary roll does not increment legendary pity
+  it('tracks legendary pity whenever the active drop tier includes legendary drops (level 41+)', () => {
+    // enemyLevel 40 (tier minLevel 31, no legendary): non-legendary roll does not increment legendary pity
     Math.random
       .mockReturnValueOnce(0.01) // drop succeeds
       .mockReturnValueOnce(0.05) // Sword
-      .mockReturnValueOnce(0.1) // rare
+      .mockReturnValueOnce(0.1) // uncommon
       .mockReturnValue(0.5);
-    const lv50 = rollEnemyLoot(50, { item: 0, legendary: 2 });
-    expect(lv50.loot.itemRarity).toBe('rare');
-    expect(lv50.nextPity.legendary).toBe(2);
+    const lv40 = rollEnemyLoot(40, { item: 0, legendary: 2 });
+    expect(lv40.loot.itemRarity).toBe('uncommon');
+    expect(lv40.nextPity.legendary).toBe(2);
 
-    // enemyLevel 51: non-legendary increments legendary pity
+    // enemyLevel 41 (tier minLevel 41, legendary: 0.05): non-legendary increments legendary pity
     Math.random
       .mockReturnValueOnce(0.01)
       .mockReturnValueOnce(0.05)
       .mockReturnValueOnce(0.1)
       .mockReturnValue(0.5);
-    const lv51Inc = rollEnemyLoot(51, { item: 0, legendary: 2 });
-    expect(lv51Inc.loot.itemRarity).toBe('rare');
-    expect(lv51Inc.nextPity.legendary).toBe(3);
+    const lv41Inc = rollEnemyLoot(41, { item: 0, legendary: 2 });
+    expect(lv41Inc.loot.itemRarity).toBe('rare');
+    expect(lv41Inc.nextPity.legendary).toBe(3);
 
-    // enemyLevel 51 with legendary pity >= 5 forces legendary and resets to 0
+    // enemyLevel 41 with legendary pity >= 5 forces legendary and resets to 0
     Math.random
       .mockReturnValueOnce(0.01)
       .mockReturnValueOnce(0.05)
       .mockReturnValueOnce(0.1)
       .mockReturnValue(0.5);
-    const lv51Forced = rollEnemyLoot(51, { item: 0, legendary: 5 });
-    expect(lv51Forced.loot.itemRarity).toBe('legendary');
-    expect(lv51Forced.nextPity.legendary).toBe(0);
+    const lv41Forced = rollEnemyLoot(41, { item: 0, legendary: 5 });
+    expect(lv41Forced.loot.itemRarity).toBe('legendary');
+    expect(lv41Forced.nextPity.legendary).toBe(0);
 
     // enemyLevel 51 with natural legendary resets pity to 0
     Math.random
