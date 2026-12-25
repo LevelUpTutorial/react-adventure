@@ -7,20 +7,23 @@ Guide for AI coding agents working on `react-adventure`. Read this before modify
 - **What it is**: Mobile-first single-player browser active-timing rhythm-RPG (optimized for phones like Samsung Galaxy S26 FE and scaling cleanly to tablets) with 8 ten-encounter Act gauntlets, dynamic shifting Perfect/Good sweet spots, Active Parry & Riposte combat, 5x Combo Escalation, distinct Male/Female hero rhythm mechanics, 5 Enemy Behavior Archetypes, Combo-Spending Skills, weapon enchantments, roguelite level-ups, and 6-slot ARPG loot with trigger-based affixes.
 - **Stack**: React 18 (plain JS/JSX, no TypeScript), Vite, custom mobile-first CSS (no Bootstrap runtime), `canvas-confetti` CDN, ESLint 9.
 - **Persistence**: `localStorage` under `react-adventure-male` and `react-adventure-female`, gated by `SAVE_COMPATIBILITY = 3` in `src/data/constants.js`.
-- **Tests**: None configured yet; pure logic in `src/engine/` is DOM-free and ready for Vitest if requested.
+- **Tests**: Vitest + `@vitest/coverage-v8` unit test suites in `src/engine/__tests__/` and `src/data/__tests__/` covering all engine modules and data helpers/integrity.
 - **Deployment & Branching**: Vercel builds and deploys from `main` (not `master`). Always use `main` as the base and target branch for pull requests and merges unless specified otherwise.
 
 ## 2. Commands
 
 ```bash
-npm install      # Install dependencies
-npm run dev      # Start Vite dev server
-npm run lint     # Run ESLint (must pass with 0 errors)
-npm run build    # Verify production bundle
-npm run preview  # Serve production bundle
+npm install           # Install dependencies
+npm run dev           # Start Vite dev server
+npm test              # Run Vitest unit tests once
+npm run test:watch    # Run Vitest in watch mode
+npm run test:coverage # Run Vitest with V8 coverage report
+npm run lint          # Run ESLint (must pass with 0 errors)
+npm run build         # Verify production bundle
+npm run preview       # Serve production bundle
 ```
 
-Always run `npm run lint` and `npm run build` after code edits.
+Always run `npm test`, `npm run lint`, and `npm run build` after code edits.
 
 ## 3. Architecture & Module Map
 
@@ -51,6 +54,12 @@ Always run `npm run lint` and `npm run build` after code edits.
 ### Git & Pull Requests
 - Vercel builds and deploys the `main` branch (not `master`).
 - Always branch from `main` and open/merge pull requests into `main` unless explicitly specified otherwise.
+
+### Testing & Verification Rule (Mandatory)
+- Every code change MUST run `npm test`, `npm run lint`, and `npm run build` before finishing.
+- When gameplay logic, formulas, caps, affixes, skills, archetypes, loot, or progression are intentionally changed, update existing affected tests to reflect the new intended behavior and add tests for any new logic or branches.
+- If a test fails unexpectedly, treat it as a regression and fix the implementation—NEVER skip (`it.skip`), delete, or weaken assertions to force a pass.
+- Keep iterating and fixing until **100% of tests pass**, ESLint reports 0 errors, and the production build succeeds.
 
 ### Save-State Serialization
 - `gameState` is persisted with `JSON.stringify` / `JSON.parse`.
