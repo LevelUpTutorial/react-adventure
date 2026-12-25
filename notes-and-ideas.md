@@ -31,10 +31,17 @@ none
 - Tutorials 
 - Enchantments not always on?
 --- Es ist langweilig, dass man das ganze game dasselbe enchantment aktiviert haben kann, wie kann man das sinnvoll verändern? 
------- z.b. Könnte man bei einem sieg currency verdienen um das enchantment nach x Minuten Aktivität beim Händler in der Stadt wieder zu aktivieren. Das ändert aber nichts daran, dass jemand immer dasselbe nehmen würde. 
------- Gegner in Act xy könnten schwach/stark gegen ein Element sein, sodass man das enchantment dem act anpassen muss. 
------- Waffen könnten das enchantment als affix haben, das führt aber dazu, dass man es sich nicht mehr aussuchen kann, sondern das von seiner stärksten Waffen akzeptieren muss.  Es könnte aber z.b. Einen Händler geben, der das enchantment neu ausrollen kann gegen currency 
------- Wenn Enchantments affixy würden oder anders passiv auf der Waffe oder für x min gekauft würden, muss eine weitere aktive Mechanik die Schaltpläne ersetzen. z.b. Tumble Roll, cancels your attack but gives +XX evade chance for xxx ms. (Boring? weitere timing zone für tumble zu kompliziert oder positiv aktiver? ) 
+--- Jedes enchantment soll einen Sinn haben: 
+---- fire does 30% of its damage to enemy hp through shields and the rest 80-70% to shield bar and burn dot ignores shield 
+---- ice counters flurry by slowing more and more up until a cap 
+---- lightning can counter a big heavy hit or big hex through stun. danger needs to be telegraphed to react. 
+--- rebalancing: to make switching enchantments meaningful, they need to significantly impact the fight, not make the hero do x+1 hits instead of x with the right enchantment. 
+----- make encounters 20/20 instead of 10/10 with the mini boss on 10/20 now and act boss on 20/20. except act one stays an 10/10 encounter as brief introduction and act 8 becomes a 30/30 gauntlet with mini boss on 15/30. 
+---- make the speed of normal attack and normal parry slightly faster, they are to easy to hit for male and female, although female is almost good as it is, but male could use a little bit more difficulty to hit. 
+---- right now you can't see if the enemy has shield, flurry and so on because you don't have the time to look up. find a visual indicator closer to the clash zone (recommendations?) 
+---- decrease chances for rarity rare and above a little bit 
+---- increase hero hp and enemy hp/shield to roughly double an encounters duration 
+
 - welche Animationen sind sinnvoll?
 --- Animation wenn combo meter meilensteine erreicht 
 - Animationen Battle 
