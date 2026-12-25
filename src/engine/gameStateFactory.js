@@ -29,7 +29,21 @@ import {
 import { ID_NONE, getEnchantment } from '../data/enchantments.js';
 import { createStarterEquipment } from '../data/items.js';
 import { aggregateEquippedAffixes } from '../data/affixes.js';
-import { ACT_ENCOUNTERS, GAUNTLET_TOTAL_ENCOUNTERS } from '../data/encounters.js';
+import { ACT_ENCOUNTERS, ACT_GAUNTLET_META, GAUNTLET_TOTAL_ENCOUNTERS } from '../data/encounters.js';
+import { CITY_ID } from '../data/locations.js';
+
+export function createActiveRun(actId, initialStep = 0) {
+  if (!actId || actId === CITY_ID) return null;
+  const meta = ACT_GAUNTLET_META[actId];
+  const total = meta?.total || GAUNTLET_TOTAL_ENCOUNTERS;
+  const highestEncounter = Math.min(total, Math.max(0, Number(initialStep) || 0));
+  return {
+    actId,
+    highestEncounter,
+    peakCombo: 0,
+    equippedUpgradesBySlot: {},
+  };
+}
 
 function round2(value) {
   return Math.round(value * 100) / 100;
@@ -181,6 +195,7 @@ export function createInitialGameState(
   };
 
   const stats = computeHeroStats(baseHero);
+  const isActStart = Boolean(startLocationId && startLocationId !== CITY_ID);
 
   return {
     compatability: SAVE_COMPATIBILITY,
@@ -195,9 +210,11 @@ export function createInitialGameState(
     timing_center: TIMING.DEFAULT_CENTER_RATIO,
     followup_active: false,
     disruption: null,
-    gauntlet: startLocationId && startLocationId !== 'city'
+    gauntlet: isActStart
       ? { actId: startLocationId, step: 0, total: GAUNTLET_TOTAL_ENCOUNTERS }
       : null,
+    activeRun: isActStart ? createActiveRun(startLocationId, 0) : null,
+    lastRunSummary: null,
     pity: {
       item: 0,
       legendary: 0,

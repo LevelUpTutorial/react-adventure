@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
+  CAUSE_OF_DEATH,
   GENDER_FEMALE,
   GENDER_MALE,
   MIN_ATTACK_SPEED,
+  RUN_OUTCOMES,
   STUN_RULES,
   TIMING,
   UPGRADE_PER_LEVELUP,
@@ -34,7 +36,7 @@ import {
 } from '@/data/skills.js';
 import { CITY_ID } from '@/data/locations.js';
 import { createInitialGameState, computeHeroStats } from '@/engine/gameStateFactory.js';
-import { createActiveEnemy } from '@/engine/progression.js';
+import { createActiveEnemy, returnToCity } from '@/engine/progression.js';
 import {
   applyComboHit,
   applyComboMiss,
@@ -331,11 +333,17 @@ describe('resolveHeroStrike', () => {
     expect(reflected.nextState.hero.shield).toBe(0);
     expect(reflected.nextState.hero.health).toBe(158);
 
-    // Lethal reflection triggers returnToCity + heroDefeated
+    // Lethal reflection stages defeat Run Summary with Counter-Stance Reflect cause of death
     const lowHp = { ...state, hero: { ...state.hero, shield: 0, health: 10 } };
     const defeated = resolveHeroStrike(lowHp, { timingTier: 'good' });
     expect(defeated.events.map((e) => e.type)).toEqual(['counterReflected', 'heroDefeated']);
-    expect(defeated.nextState.locationId).toBe(CITY_ID);
+    expect(defeated.nextState.hero.isInCombat).toBe(false);
+    expect(defeated.nextState.lastRunSummary).toMatchObject({
+      outcome: RUN_OUTCOMES.DEFEAT,
+      causeOfDeath: CAUSE_OF_DEATH.COUNTER_STANCE_REFLECT,
+      enemyId: 'BANDIT_CAPTAIN',
+    });
+    expect(returnToCity(defeated.nextState).locationId).toBe(CITY_ID);
   });
 
   it('handles Vanguard Heavy Charge (shield shatter + stagger) and Duelist Double-Beat follow-up', () => {
@@ -498,7 +506,7 @@ describe('resolveHeroStrike', () => {
     expect(enraged.nextState.active_enemy.attack_speed).toBe(920);
   });
 
-  it('defeats normal and elite enemies, awards XP/level-up, runs runAfterKey, and detects act change', () => {
+  it('defeats normal and elite enemies, awards XP/level-up, runs runAfterKey, and stages victory Run Summary on Act Boss', () => {
     Math.random.mockReturnValue(0.01); // crit + loot drop
     const state = makeCombatState(GENDER_MALE, 'A1B2_THE_CULT_INFILTRATOR');
     state.active_enemy.health = 1;
@@ -507,10 +515,22 @@ describe('resolveHeroStrike', () => {
     const res = resolveHeroStrike(state, { timingTier: 'perfect' });
     expect(res.nextState.hero.isInCombat).toBe(false);
     expect(res.nextState.active_enemy.health).toBe(0);
+    expect(res.nextState.acts_progression).toBe(2);
+    expect(res.nextState.locationId).toBe('act1');
+    expect(res.nextState.lastRunSummary).toMatchObject({
+      outcome: RUN_OUTCOMES.VICTORY,
+      actId: 'act1',
+      reachedEncounter: 10,
+      totalEncounters: 10,
+      enemyId: 'A1B2_THE_CULT_INFILTRATOR',
+      causeOfDeath: null,
+    });
     const defeatEvent = res.events.find((e) => e.type === 'enemyDefeated');
     expect(defeatEvent).toBeDefined();
     expect(defeatEvent.actChanged).toBe(true);
-    expect(defeatEvent.nextLocationId).toBe('act2');
+    expect(defeatEvent.actBossDefeated).toBe(true);
+    expect(defeatEvent.nextActUnlocked).toBe(true);
+    expect(defeatEvent.nextLocationId).toBe('act1');
     expect(defeatEvent.levelsGained).toBeGreaterThanOrEqual(1);
     expect(defeatEvent.upgradesEarned).toBe(defeatEvent.levelsGained * UPGRADE_PER_LEVELUP);
   });
@@ -838,7 +858,7 @@ describe('resolveEnemyStrike', () => {
     expect(reflectWin.events[0].reflected).toBe(2);
     expect(reflectWin.events.map((e) => e.type)).toEqual(['enemyHit', 'enemyDefeated']);
 
-    // Hero defeat takes precedence when both drop to 0 HP
+    // Hero defeat takes precedence when both drop to 0 HP and stages defeat Run Summary
     const mutualKO = {
       ...state,
       hero: { ...state.hero, health: 1 },
@@ -846,7 +866,13 @@ describe('resolveEnemyStrike', () => {
     };
     const koRes = resolveEnemyStrike(mutualKO);
     expect(koRes.events.map((e) => e.type)).toEqual(['enemyHit', 'heroDefeated']);
-    expect(koRes.nextState.locationId).toBe(CITY_ID);
+    expect(koRes.nextState.hero.isInCombat).toBe(false);
+    expect(koRes.nextState.lastRunSummary).toMatchObject({
+      outcome: RUN_OUTCOMES.DEFEAT,
+      causeOfDeath: CAUSE_OF_DEATH.MISSED_NORMAL_PARRY,
+      enemyId: 'WILD_WOLF',
+    });
+    expect(returnToCity(koRes.nextState).locationId).toBe(CITY_ID);
   });
 });
 
@@ -1215,6 +1241,120 @@ describe('audit fixes & balance mechanics regressions', () => {
     });
     expect(heroDeath.events.some((e) => e.type === 'heroDefeated')).toBe(true);
     expect(heroDeath.nextState.parry_tight_active).toBe(false);
+  });
+});
+
+describe('Run Summary combat tracking & causeOfDeath specificity', () => {
+  beforeEach(() => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.99);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('classifies Missed Normal Parry, Missed Tight Parry, Unparried Heavy Slam, and Counter-Stance Reflect on hero death', () => {
+    const base = makeCombatState(GENDER_MALE, 'WILD_WOLF', {
+      gauntlet: { actId: 'act1', step: 4, total: 10 },
+      activeRun: { actId: 'act1', highestEncounter: 4, peakCombo: 11, equippedUpgradesBySlot: {} },
+    });
+    base.hero.health = 1;
+    base.hero.shield = 0;
+
+    // 1. Missed Normal Parry
+    const normalDeath = resolveEnemyStrike({ ...base, parry_tight_active: false });
+    expect(normalDeath.events[1]).toMatchObject({
+      type: 'heroDefeated',
+      causeOfDeath: CAUSE_OF_DEATH.MISSED_NORMAL_PARRY,
+      enemyName: base.active_enemy.name,
+      enemyId: 'WILD_WOLF',
+    });
+    expect(normalDeath.nextState.lastRunSummary).toMatchObject({
+      outcome: RUN_OUTCOMES.DEFEAT,
+      causeOfDeath: CAUSE_OF_DEATH.MISSED_NORMAL_PARRY,
+      enemyName: base.active_enemy.name,
+      encounterContext: 'Act 1 · Encounter 4/10',
+      peakCombo: 11,
+    });
+
+    // 2. Missed Tight Parry
+    const tightDeath = resolveEnemyStrike({ ...base, parry_tight_active: true });
+    expect(tightDeath.nextState.lastRunSummary.causeOfDeath).toBe(CAUSE_OF_DEATH.MISSED_TIGHT_PARRY);
+    expect(tightDeath.nextState.parry_tight_active).toBe(false);
+
+    // 3. Unparried Heavy Slam (takes precedence over Tight Parry)
+    const heavyDeath = resolveEnemyStrike({
+      ...base,
+      parry_tight_active: true,
+      active_enemy: { ...base.active_enemy, heavy_attack_next: true },
+    });
+    expect(heavyDeath.nextState.lastRunSummary.causeOfDeath).toBe(CAUSE_OF_DEATH.UNPARRIED_HEAVY_SLAM);
+
+    // 4. Counter-Stance Reflect
+    const counterDeath = resolveHeroStrike(
+      {
+        ...base,
+        active_enemy: {
+          ...base.active_enemy,
+          archetype: ARCHETYPE_COUNTER,
+          stance_state: 'active',
+        },
+      },
+      { timingTier: 'perfect' },
+    );
+    expect(counterDeath.nextState.lastRunSummary.causeOfDeath).toBe(CAUSE_OF_DEATH.COUNTER_STANCE_REFLECT);
+  });
+
+  it('tracks peakCombo across strikes, parries, and skills, and preserves it after combo breaks', () => {
+    let state = makeCombatState(GENDER_MALE, 'WILD_BOAR');
+    state.active_enemy.health = 5000;
+    state.active_enemy.shield = 0;
+
+    // Build combo via strikes and parries
+    for (let i = 0; i < 4; i += 1) {
+      state = resolveHeroStrike(state, { timingTier: 'good' }).nextState;
+    }
+    state = resolveHeroParry(state, { inWindow: true }).nextState; // combo = 5
+    expect(state.attack_combo).toBe(5);
+    expect(state.activeRun.peakCombo).toBe(5);
+
+    // Spend combo on skill -> attack_combo drops, peakCombo stays 5
+    state = resolveHeroSkill(state, SKILL_GUARD_RECOVER).nextState;
+    expect(state.attack_combo).toBe(0);
+    expect(state.activeRun.peakCombo).toBe(5);
+
+    // Build up to 2 then miss -> peakCombo remains 5
+    state = resolveHeroStrike(state, { timingTier: 'good' }).nextState;
+    state = resolveHeroStrike(state, { timingTier: 'good' }).nextState;
+    state = resolveHeroMiss(state, 'timing').nextState;
+    expect(state.attack_combo).toBe(0);
+    expect(state.activeRun.peakCombo).toBe(5);
+  });
+
+  it('stages victory Run Summary on Act 8 Boss defeat while preserving queued ACT8_ENDING story', () => {
+    const state = makeCombatState(GENDER_MALE, 'A8B2_THE_ECLIPSE_AVATAR', {
+      locationId: 'act8',
+      gauntlet: { actId: 'act8', step: 10, total: 10 },
+      activeRun: { actId: 'act8', highestEncounter: 10, peakCombo: 42, equippedUpgradesBySlot: {} },
+      next_encounters: [],
+    });
+    state.active_enemy.health = 1;
+    state.hero.sword = { ...state.hero.sword, itemStats: { attack: 120, bonus_damage: 0, attack_speed: 0 } };
+
+    const res = resolveHeroStrike(state, { timingTier: 'perfect' });
+    expect(res.nextState.acts_progression).toBe(9);
+    expect(res.nextState.next_encounters).toEqual([
+      expect.objectContaining({ category: 'story', id: 'STORY_ACT8_ENDING', storyId: 'ACT8_ENDING' }),
+    ]);
+    expect(res.nextState.lastRunSummary).toMatchObject({
+      outcome: RUN_OUTCOMES.VICTORY,
+      actId: 'act8',
+      reachedEncounter: 10,
+      totalEncounters: 10,
+      peakCombo: 42,
+      enemyId: 'A8B2_THE_ECLIPSE_AVATAR',
+      causeOfDeath: null,
+    });
   });
 });
 

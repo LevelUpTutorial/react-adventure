@@ -2,7 +2,7 @@
  * Keeps 60/120fps cooldown, hold-charge, burn DoT, and enemy archetype timers in mutable refs
  * (zero React re-render churn) while updating React state on discrete combat events. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { HITSTOP_MS, TIMING } from '../data/constants.js';
+import { HITSTOP_MS, RUN_OUTCOMES, TIMING } from '../data/constants.js';
 import {
   ARCHETYPE_COUNTER,
   ARCHETYPE_DISRUPTOR,
@@ -30,11 +30,14 @@ import {
   applyStatUpgrade,
   createActiveEnemy,
   enterAct,
+  recordRunEquippedUpgrade,
   refundStatUpgrade,
   resolveNextGauntletEncounter,
+  retreatWithRunSummary,
   returnToCity,
   rollLevelUpChoices,
   runOnCloseStory,
+  syncActiveRun,
 } from '../engine/progression.js';
 import { saveGameState } from '../engine/storage.js';
 import {
@@ -106,6 +109,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
   const [isInventoryOpen, setInventoryOpen] = useState(false);
   const [isEnchantmentOpen, setEnchantmentOpen] = useState(false);
   const [isSkillsOpen, setSkillsOpen] = useState(false);
+  const [isCityConfirmOpen, setCityConfirmOpen] = useState(false);
   const [isMuted, setMutedState] = useState(() => isAudioMuted());
 
   // Combat juice & visual feedback state
@@ -118,6 +122,20 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
 
   const chestTimerRef = useRef(null);
 
+  const hasQueuedVictoryStory = Boolean(
+    gameState.lastRunSummary?.outcome === RUN_OUTCOMES.VICTORY
+    && gameState.next_encounters?.[0]?.category === 'story',
+  );
+
+  const showRunSummary = Boolean(
+    gameState.lastRunSummary
+    && !activeStory
+    && pendingUpgrades === 0
+    && !chestReveal
+    && !pendingLoot
+    && !hasQueuedVictoryStory,
+  );
+
   const isPaused = Boolean(
     activeStory
     || pendingUpgrades > 0
@@ -125,7 +143,9 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     || pendingLoot
     || isInventoryOpen
     || isEnchantmentOpen
-    || isSkillsOpen,
+    || isSkillsOpen
+    || isCityConfirmOpen
+    || Boolean(gameState.lastRunSummary),
   );
   const isPausedRef = useRef(isPaused);
   isPausedRef.current = isPaused;
@@ -675,7 +695,10 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
         chargeReadyChimedRef.current = false;
         disruptionRemainingRef.current = 0;
         burnAccumulatorRef.current = 0;
-        triggerBanner('DEFEATED', 'miss', 'RETURNED TO CITY');
+        setSkillsOpen(false);
+        setEnchantmentOpen(false);
+        setCityConfirmOpen(false);
+        triggerBanner('DEFEATED', 'miss', ev.causeOfDeath || 'RUN ENDED');
         saveGameState(nextState);
       } else if (ev.type === 'enemyDefeated') {
         parryLockoutRef.current = 0;
@@ -695,12 +718,19 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
           duration: 950,
         });
 
-        if (ev.actChanged) {
-          triggerBanner('GAUNTLET CLEARED!', 'perfect', 'NEXT ACT UNLOCKED');
+        if (ev.actBossDefeated || ev.actChanged) {
+          playConfettiFirework();
+          triggerBanner(
+            'GAUNTLET CLEARED!',
+            'perfect',
+            ev.nextActUnlocked ? 'NEXT ACT UNLOCKED' : 'ACT BOSS DEFEATED',
+          );
         }
 
         if (ev.levelsGained > 0) {
-          playConfettiFirework();
+          if (!ev.actBossDefeated && !ev.actChanged) {
+            playConfettiFirework();
+          }
           setPendingUpgrades((prev) => prev + ev.upgradesEarned);
         }
 
@@ -724,6 +754,32 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
       setUpgradeOptions(rollLevelUpChoices(stateRef.current.hero));
     }
   }, [pendingUpgrades, upgradeOptions.length]);
+
+  // Open any queued victory story (e.g. Act 8 Ending) cleanly after boss upgrades/loot finish,
+  // before RunSummaryModal appears.
+  useEffect(() => {
+    if (
+      !hasQueuedVictoryStory
+      || activeStory
+      || pendingUpgrades > 0
+      || chestReveal
+      || pendingLoot
+    ) {
+      return;
+    }
+    const cur = stateRef.current;
+    const queued = cur.next_encounters?.[0];
+    if (!queued || queued.category !== 'story') return;
+    const story = STORIES[queued.storyId];
+    const nextState = {
+      ...cur,
+      next_encounters: cur.next_encounters.slice(1),
+    };
+    commitState(nextState);
+    if (story) {
+      setActiveStory(story);
+    }
+  }, [hasQueuedVictoryStory, activeStory, pendingUpgrades, chestReveal, pendingLoot, commitState]);
 
   // Cleanup chest timer on unmount
   useEffect(() => () => {
@@ -758,20 +814,23 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
         enemyArchetypeTimerRef.current = 0;
       }
 
-      const nextState = {
-        ...currentState,
-        next_encounters: nextQueue,
-        gauntlet: nextGauntlet,
-        parry_tight_active: false,
-        followup_active: false,
-        disruption: null,
-        active_enemy: enemy,
-        hero: {
-          ...currentState.hero,
-          isInCombat: true,
-          attack_cooldown: effSpeed,
+      const nextState = syncActiveRun(
+        {
+          ...currentState,
+          next_encounters: nextQueue,
+          gauntlet: nextGauntlet,
+          parry_tight_active: false,
+          followup_active: false,
+          disruption: null,
+          active_enemy: enemy,
+          hero: {
+            ...currentState.hero,
+            isInCombat: true,
+            attack_cooldown: effSpeed,
+          },
         },
-      };
+        { encounterStep: nextGauntlet.step, combo: currentState.attack_combo },
+      );
       commitState(nextState);
       saveGameState(nextState);
 
@@ -1148,17 +1207,46 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     chargeReadyChimedRef.current = false;
     disruptionRemainingRef.current = 0;
     burnAccumulatorRef.current = 0;
+    setCityConfirmOpen(false);
     commitState(nextState);
   }, [commitState]);
 
-  const handleReturnToCity = useCallback(() => {
+  const handleRequestCityRetreat = useCallback(() => {
+    chargeStartRef.current = 0;
+    chargeReadyChimedRef.current = false;
+    setSkillsOpen(false);
+    setEnchantmentOpen(false);
+    setCityConfirmOpen(true);
+  }, []);
+
+  const handleCancelCityRetreat = useCallback(() => {
+    setCityConfirmOpen(false);
+  }, []);
+
+  const handleConfirmCityRetreat = useCallback(() => {
+    parryLockoutRef.current = 0;
+    chargeStartRef.current = 0;
+    chargeReadyChimedRef.current = false;
+    disruptionRemainingRef.current = 0;
+    burnAccumulatorRef.current = 0;
+    setCityConfirmOpen(false);
+    setSkillsOpen(false);
+    setEnchantmentOpen(false);
+    const nextState = retreatWithRunSummary(stateRef.current);
+    commitState(nextState);
+    saveGameState(nextState);
+  }, [commitState]);
+
+  const handleFinalizeReturnToCity = useCallback(() => {
     const nextState = returnToCity(stateRef.current);
     parryLockoutRef.current = 0;
     chargeStartRef.current = 0;
     chargeReadyChimedRef.current = false;
     disruptionRemainingRef.current = 0;
     burnAccumulatorRef.current = 0;
+    setCityConfirmOpen(false);
     setSkillsOpen(false);
+    setEnchantmentOpen(false);
     commitState(nextState);
     saveGameState(nextState);
   }, [commitState]);
@@ -1220,7 +1308,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     if (!pendingLoot) return;
     const cur = stateRef.current;
     const updatedHero = equipItemOnHero(cur.hero, pendingLoot);
-    const nextState = { ...cur, hero: updatedHero };
+    const nextState = recordRunEquippedUpgrade({ ...cur, hero: updatedHero }, pendingLoot);
     commitState(nextState);
     setPendingLoot(null);
     saveGameState(nextState);
@@ -1302,6 +1390,9 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
       isInventoryOpen,
       isEnchantmentOpen,
       isSkillsOpen,
+      isCityConfirmOpen,
+      showRunSummary,
+      runSummary: gameState.lastRunSummary,
     },
     actions: {
       handleStrikePress,
@@ -1310,7 +1401,10 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
       handleUseSkill,
       handleSelectEnchantment,
       handleTravelToAct,
-      handleReturnToCity,
+      handleRequestCityRetreat,
+      handleCancelCityRetreat,
+      handleConfirmCityRetreat,
+      handleFinalizeReturnToCity,
       handleCloseStory,
       handleChooseUpgrade,
       handleAllocateStat,

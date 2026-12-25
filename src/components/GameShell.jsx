@@ -16,6 +16,8 @@ import UpgradeModal from './UpgradeModal.jsx';
 import ChestRevealOverlay from './ChestRevealOverlay.jsx';
 import LootPopup from './LootPopup.jsx';
 import CharacterInventoryDialog from './CharacterInventoryDialog.jsx';
+import CityConfirmModal from './CityConfirmModal.jsx';
+import RunSummaryModal from './RunSummaryModal.jsx';
 
 export default function GameShell({ heroName, gender, savedGameState, onExitToTitle }) {
   const {
@@ -148,7 +150,7 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
               onCounter={actions.handleCounter}
               onOpenEnchantments={() => actions.setEnchantmentOpen(true)}
               onOpenSkills={() => actions.setSkillsOpen(true)}
-              onReturnToCity={actions.handleReturnToCity}
+              onReturnToCity={actions.handleRequestCityRetreat}
             />
           </div>
         )}
@@ -208,6 +210,22 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
         isInCombat={Boolean(gameState.hero.isInCombat && gameState.active_enemy)}
         onUseSkill={actions.handleUseSkill}
         onClose={() => actions.setSkillsOpen(false)}
+      />
+
+      <CityConfirmModal
+        show={modals.isCityConfirmOpen && !modals.showRunSummary}
+        actName={location.name}
+        encounterStep={gauntletStep}
+        encounterTotal={gauntletTotal}
+        combo={gameState.attack_combo}
+        onContinue={actions.handleCancelCityRetreat}
+        onConfirmRetreat={actions.handleConfirmCityRetreat}
+      />
+
+      <RunSummaryModal
+        show={modals.showRunSummary}
+        summary={modals.runSummary}
+        onReturnToCity={actions.handleFinalizeReturnToCity}
       />
     </div>
   );

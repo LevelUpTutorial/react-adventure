@@ -1,7 +1,9 @@
 /* Pure progression engine: XP curve, level-up rolls, stat allocation/respec,
  * immutable enemy spawning, weighted encounter picking, and boss/story callbacks. */
 import {
+  CAUSE_OF_DEATH,
   MAX_LEVEL,
+  RUN_OUTCOMES,
   XP_TO_LEVEL2,
   XP_SCALING,
   OPTIONS_PER_LEVELUP,
@@ -30,8 +32,9 @@ import {
   GAUNTLET_TOTAL_ENCOUNTERS,
   STORY_WEIGHT,
 } from '../data/encounters.js';
-import { CITY_ID } from '../data/locations.js';
-import { computeHeroStats } from './gameStateFactory.js';
+import { ITEM_SLOT_KEYS, RARITY_META } from '../data/items.js';
+import { CITY_ID, getLocationById } from '../data/locations.js';
+import { computeHeroStats, createActiveRun } from './gameStateFactory.js';
 
 export const UPGRADE_POOL = [
   { key: UPGRADE_DAMAGE, label: UPGRADE_DAMAGE, shortLabel: 'Attack', delta: '+5' },
@@ -352,10 +355,200 @@ function transitionToPhase2(state, actId) {
   };
 }
 
+export const GEAR_SLOT_ORDER = Object.freeze(['helm', 'amulet', 'sword', 'armor', 'ring', 'boots']);
+
+const ACT_BOSS_ENEMY_IDS = new Set(
+  Object.values(ACT_GAUNTLET_META).map((meta) => meta.bossEnemyId),
+);
+
+export function isActBossEnemy(enemyId) {
+  return Boolean(enemyId && ACT_BOSS_ENEMY_IDS.has(enemyId));
+}
+
+export function createEquippedUpgradeSnapshot(item) {
+  const slot = ITEM_SLOT_KEYS[item?.itemType];
+  if (!slot) return null;
+  const rarity = item.itemRarity || 'common';
+  const rarityMeta = RARITY_META[rarity] || RARITY_META.common;
+  const subRarity = item.subRarity || 'low';
+  const affixes = Array.isArray(item.affixes) ? item.affixes : [];
+  const rawFirstStat = Array.isArray(item.statDescriptions) && item.statDescriptions.length > 0
+    ? String(item.statDescriptions[0])
+    : '';
+  const primaryStat = rawFirstStat.replace(/\s*\[[^\]]*\]$/, '').trim();
+  const summaryTags = [];
+  if (primaryStat) summaryTags.push(primaryStat);
+  if (affixes.length > 0) {
+    summaryTags.push(affixes.length === 1 ? '1 Affix' : `${affixes.length} Affixes`);
+  }
+
+  return {
+    slot,
+    itemType: item.itemType,
+    rarity,
+    rarityLabel: rarityMeta.label,
+    subRarity,
+    label: `${rarityMeta.label} ${item.itemType}`,
+    affixCount: affixes.length,
+    summaryTags,
+  };
+}
+
+function getOrderedUpgrades(upgradesMap) {
+  const source = upgradesMap || {};
+  return GEAR_SLOT_ORDER
+    .filter((slot) => Boolean(source[slot]))
+    .map((slot) => ({
+      ...source[slot],
+      summaryTags: [...(source[slot].summaryTags || [])],
+    }));
+}
+
+export function syncActiveRun(state, { encounterStep, combo } = {}) {
+  const actId = state.activeRun?.actId
+    || state.gauntlet?.actId
+    || (state.locationId && state.locationId !== CITY_ID ? state.locationId : null);
+  if (!actId) return state;
+
+  const meta = ACT_GAUNTLET_META[actId];
+  const total = meta?.total || state.gauntlet?.total || GAUNTLET_TOTAL_ENCOUNTERS;
+  const baseRun = state.activeRun && state.activeRun.actId === actId
+    ? state.activeRun
+    : createActiveRun(actId, state.gauntlet?.step || 0);
+
+  const stepCandidate = encounterStep !== undefined ? encounterStep : (state.gauntlet?.step || 0);
+  const nextHighest = Math.min(total, Math.max(baseRun.highestEncounter || 0, stepCandidate || 0));
+  const comboCandidate = combo !== undefined ? combo : (state.attack_combo || 0);
+  const nextPeakCombo = Math.max(baseRun.peakCombo || 0, comboCandidate || 0);
+
+  return {
+    ...state,
+    activeRun: {
+      ...baseRun,
+      highestEncounter: nextHighest,
+      peakCombo: nextPeakCombo,
+    },
+  };
+}
+
+export function recordRunEquippedUpgrade(state, item) {
+  const snapshot = createEquippedUpgradeSnapshot(item);
+  if (!snapshot) return state;
+
+  const actId = state.activeRun?.actId
+    || state.gauntlet?.actId
+    || (state.locationId && state.locationId !== CITY_ID ? state.locationId : null);
+  if (!actId) return state;
+
+  const baseRun = state.activeRun && state.activeRun.actId === actId
+    ? state.activeRun
+    : createActiveRun(actId, state.gauntlet?.step || 0);
+
+  const nextUpgradesBySlot = {
+    ...(baseRun.equippedUpgradesBySlot || {}),
+    [snapshot.slot]: snapshot,
+  };
+
+  const nextRun = {
+    ...baseRun,
+    equippedUpgradesBySlot: nextUpgradesBySlot,
+  };
+
+  const nextLastRunSummary = state.lastRunSummary
+    ? {
+      ...state.lastRunSummary,
+      equippedUpgrades: getOrderedUpgrades(nextUpgradesBySlot),
+    }
+    : state.lastRunSummary;
+
+  return {
+    ...state,
+    activeRun: nextRun,
+    lastRunSummary: nextLastRunSummary,
+  };
+}
+
+export function classifyEnemyStrikeCauseOfDeath({
+  isHeavySwing = false,
+  wasTightParry,
+  isParryable = true,
+} = {}) {
+  if (isHeavySwing) return CAUSE_OF_DEATH.UNPARRIED_HEAVY_SLAM;
+  if (!isParryable) return CAUSE_OF_DEATH.ENEMY_STRIKE;
+  if (wasTightParry === true) return CAUSE_OF_DEATH.MISSED_TIGHT_PARRY;
+  if (wasTightParry === false) return CAUSE_OF_DEATH.MISSED_NORMAL_PARRY;
+  return CAUSE_OF_DEATH.ENEMY_STRIKE;
+}
+
+export function buildRunSummary(
+  state,
+  { outcome = RUN_OUTCOMES.RETREAT, enemyName = null, enemyId = null, causeOfDeath = null } = {},
+) {
+  const run = state?.activeRun || null;
+  const actId = run?.actId
+    || state?.gauntlet?.actId
+    || (state?.locationId && state.locationId !== CITY_ID ? state.locationId : 'act1');
+  const actLocation = getLocationById(actId);
+  const meta = ACT_GAUNTLET_META[actId];
+  const totalEncounters = meta?.total || state?.gauntlet?.total || GAUNTLET_TOTAL_ENCOUNTERS;
+  const rawHighest = Math.max(run?.highestEncounter || 0, state?.gauntlet?.step || 0);
+  const reachedEncounter = outcome === RUN_OUTCOMES.VICTORY
+    ? totalEncounters
+    : Math.min(totalEncounters, Math.max(1, rawHighest));
+  const peakCombo = Math.max(run?.peakCombo || 0, state?.attack_combo || 0);
+  const equippedUpgrades = getOrderedUpgrades(run?.equippedUpgradesBySlot);
+
+  const actNumber = actLocation?.actNumber || 0;
+  const actLabel = actNumber > 0 ? `Act ${actNumber}` : (actLocation?.shortName || actId);
+  const encounterContext = `${actLabel} · Encounter ${reachedEncounter}/${totalEncounters}`;
+  const normalizedCause = outcome === RUN_OUTCOMES.DEFEAT
+    ? (causeOfDeath || CAUSE_OF_DEATH.ENEMY_STRIKE)
+    : null;
+
+  return {
+    outcome,
+    actId,
+    actNumber,
+    actName: actLocation?.name || actId,
+    actShortName: actLocation?.shortName || actLocation?.name || actId,
+    reachedEncounter,
+    totalEncounters,
+    encounterContext,
+    peakCombo,
+    enemyName: enemyName || null,
+    enemyId: enemyId || null,
+    causeOfDeath: normalizedCause,
+    equippedUpgrades,
+  };
+}
+
+export function stageRunSummary(state, summaryOptions) {
+  const summary = buildRunSummary(state, summaryOptions);
+  return {
+    ...state,
+    parry_tight_active: false,
+    followup_active: false,
+    disruption: null,
+    lastRunSummary: summary,
+    hero: {
+      ...state.hero,
+      isInCombat: false,
+    },
+  };
+}
+
+export function retreatWithRunSummary(state) {
+  return stageRunSummary(state, {
+    outcome: RUN_OUTCOMES.RETREAT,
+    enemyName: null,
+    enemyId: null,
+    causeOfDeath: null,
+  });
+}
+
 function completeActBoss(state, actId, bossEncounterId, nextActNum, nextActId) {
   const current = state.random_encounters[actId] || [];
   const updatedList = current.map((e) => (e.id === bossEncounterId ? { ...e, weight: 0 } : e));
-  const nextMeta = ACT_GAUNTLET_META[nextActId];
   const stateWithNextTable = {
     ...state,
     random_encounters: {
@@ -366,12 +559,6 @@ function completeActBoss(state, actId, bossEncounterId, nextActNum, nextActId) {
   return {
     ...stateWithNextTable,
     acts_progression: Math.max(state.acts_progression, nextActNum),
-    locationId: nextActId,
-    gauntlet: {
-      actId: nextActId,
-      step: 0,
-      total: nextMeta?.total || GAUNTLET_TOTAL_ENCOUNTERS,
-    },
     random_encounters: {
       ...stateWithNextTable.random_encounters,
       [nextActId]: buildFreshActEncounterTable(stateWithNextTable, nextActId),
@@ -441,7 +628,7 @@ export const ON_CLOSE_STORY_REGISTRY = {
   onClose_STORY_DIALOG_ACT1_5: (s) => completeStoryAndChain(s, 'act1', 'STORY_ACT1_5', { id: 'STORY_ACT1_6', storyId: 'ACT1_6' }),
   onClose_STORY_DIALOG_ACT1_6: (s) => completeStoryAndChain(s, 'act1', 'STORY_ACT1_6', null),
   onClose_STORY_DIALOG_ACT1_SECRET: (s) => completeStoryAndChain(s, 'act1', 'STORY_ACT1_SECRET', null),
-  onClose_STORY_DIALOG_ACT8_ENDING: (s) => returnToCity(s),
+  onClose_STORY_DIALOG_ACT8_ENDING: (s) => (s.lastRunSummary ? s : returnToCity(s)),
 };
 
 export function runOnCloseStory(state, key) {
@@ -450,7 +637,7 @@ export function runOnCloseStory(state, key) {
 }
 
 /* Returning to City restores 100% HP and allows free stat/gear management,
- * while resetting the current Act gauntlet progress back to Encounter 1. */
+ * while resetting the current Act gauntlet, run tracking, and Run Summary state. */
 export function returnToCity(state) {
   const stats = computeHeroStats(state.hero);
   const prevActId = state.locationId && state.locationId !== CITY_ID ? state.locationId : null;
@@ -466,6 +653,8 @@ export function returnToCity(state) {
     locationId: CITY_ID,
     active_enemy: null,
     gauntlet: null,
+    activeRun: null,
+    lastRunSummary: null,
     next_encounters: [],
     random_encounters: resetTables,
     attack_combo: 0,
@@ -498,6 +687,8 @@ export function enterAct(state, actId) {
       step: 0,
       total,
     },
+    activeRun: createActiveRun(actId, 0),
+    lastRunSummary: null,
     random_encounters: {
       ...state.random_encounters,
       [actId]: buildFreshActEncounterTable(state, actId),
@@ -515,4 +706,4 @@ export function enterAct(state, actId) {
   };
 }
 
-export { GAUNTLET_MINIBOSS_INDEX, GAUNTLET_TOTAL_ENCOUNTERS };
+export { createActiveRun, GAUNTLET_MINIBOSS_INDEX, GAUNTLET_TOTAL_ENCOUNTERS };

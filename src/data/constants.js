@@ -157,3 +157,21 @@ export const ENEMY_SCALING = {
   ATTACK_CHANGE: 0.08,
   LEVEL_RANGE: 3,
 };
+
+/* Unified Run Summary outcomes, causes of death, and modal input guard */
+export const RUN_OUTCOMES = Object.freeze({
+  VICTORY: 'victory',
+  DEFEAT: 'defeat',
+  RETREAT: 'retreat',
+});
+
+export const CAUSE_OF_DEATH = Object.freeze({
+  MISSED_NORMAL_PARRY: 'Missed Normal Parry',
+  MISSED_TIGHT_PARRY: 'Missed Tight Parry',
+  UNPARRIED_HEAVY_SLAM: 'Unparried Heavy Slam',
+  COUNTER_STANCE_REFLECT: 'Counter-Stance Reflect',
+  ENEMY_STRIKE: 'Enemy Strike',
+});
+
+export const RUN_SUMMARY_INPUT_GUARD_MS = 600;
+

@@ -3,7 +3,14 @@
  * Active Parry & Riposte Counter-Attacks, Vanguard Heavy Charge & Parry Shield,
  * Duelist Double-Beat follow-ups, all 5 Enemy Archetypes, Combo-Spending Skills,
  * Trigger-Based Gear Affixes, Burn DoT ticks, and 100-hit Combo Aegis. */
-import { MIN_ATTACK_SPEED, STUN_RULES, TIMING, UPGRADE_PER_LEVELUP } from '../data/constants.js';
+import {
+  CAUSE_OF_DEATH,
+  MIN_ATTACK_SPEED,
+  RUN_OUTCOMES,
+  STUN_RULES,
+  TIMING,
+  UPGRADE_PER_LEVELUP,
+} from '../data/constants.js';
 import { ID_FIRE, ID_ICE, ID_LIGHTNING, getEnchantment } from '../data/enchantments.js';
 import {
   ARCHETYPE_ARMORED,
@@ -22,7 +29,14 @@ import {
 } from '../data/skills.js';
 import { computeHeroStats } from './gameStateFactory.js';
 import { rollEnemyLoot } from './loot.js';
-import { awardExperience, runAfterEnemy, returnToCity } from './progression.js';
+import {
+  awardExperience,
+  classifyEnemyStrikeCauseOfDeath,
+  isActBossEnemy,
+  runAfterEnemy,
+  stageRunSummary,
+  syncActiveRun,
+} from './progression.js';
 
 export function getComboEscalation(combo) {
   const rawTier = Math.floor(Math.max(0, combo || 0) / TIMING.ESCALATION_STEP_COMBO);
@@ -250,38 +264,59 @@ function resolveEnemyDefeat(state, events) {
   const stats = computeHeroStats(heroAfterXp);
   const effectiveSpeed = getEffectiveAttackSpeed(stats.attack_speed, state.attack_combo, false);
 
-  let nextState = {
-    ...state,
-    pity: nextPity,
-    parry_tight_active: false,
-    followup_active: false,
-    disruption: null,
-    active_enemy: {
-      ...enemy,
-      health: 0,
-      burn_ticks: 0,
-      casting: false,
-      stance_state: 'idle',
+  let nextState = syncActiveRun(
+    {
+      ...state,
+      pity: nextPity,
+      parry_tight_active: false,
+      followup_active: false,
+      disruption: null,
+      active_enemy: {
+        ...enemy,
+        health: 0,
+        burn_ticks: 0,
+        casting: false,
+        stance_state: 'idle',
+      },
+      hero: {
+        ...heroAfterXp,
+        isInCombat: false,
+        attack_cooldown: effectiveSpeed,
+      },
     },
-    hero: {
-      ...heroAfterXp,
-      isInCombat: false,
-      attack_cooldown: effectiveSpeed,
-    },
-  };
+    { combo: state.attack_combo },
+  );
 
   if (enemy.runAfterKey) {
     nextState = runAfterEnemy(nextState, enemy.runAfterKey);
   }
 
+  const actBossDefeated = isActBossEnemy(enemy.enemyId);
+  const nextActUnlocked = nextState.acts_progression > state.acts_progression;
+  if (actBossDefeated) {
+    nextState = syncActiveRun(nextState, {
+      encounterStep: nextState.gauntlet?.total || 10,
+      combo: nextState.attack_combo,
+    });
+    nextState = stageRunSummary(nextState, {
+      outcome: RUN_OUTCOMES.VICTORY,
+      enemyName: enemy.name,
+      enemyId: enemy.enemyId,
+      causeOfDeath: null,
+    });
+  }
+
   events.push({
     type: 'enemyDefeated',
     enemyName: enemy.name,
+    enemyId: enemy.enemyId,
     xpGained: enemy.xp_reward,
     levelsGained,
     upgradesEarned: levelsGained * UPGRADE_PER_LEVELUP,
     loot,
-    actChanged: nextState.locationId !== state.locationId,
+    actChanged: nextActUnlocked || nextState.locationId !== state.locationId,
+    actBossDefeated,
+    nextActUnlocked,
     nextLocationId: nextState.locationId,
   });
 
@@ -410,8 +445,21 @@ function resolveCounterStanceReflect(state) {
   ];
 
   if (remainingHeroHp <= 0) {
-    nextState = returnToCity(nextState);
-    events.push({ type: 'heroDefeated' });
+    const causeOfDeath = CAUSE_OF_DEATH.COUNTER_STANCE_REFLECT;
+    nextState = syncActiveRun(nextState, { combo: Math.max(state.attack_combo || 0, miss.nextCombo) });
+    nextState = stageRunSummary(nextState, {
+      outcome: RUN_OUTCOMES.DEFEAT,
+      enemyName: enemy.name,
+      enemyId: enemy.enemyId,
+      causeOfDeath,
+    });
+    events.push({
+      type: 'heroDefeated',
+      causeOfDeath,
+      enemyName: enemy.name,
+      enemyId: enemy.enemyId,
+      summary: nextState.lastRunSummary,
+    });
   }
 
   return { nextState, events };
@@ -683,23 +731,26 @@ export function resolveHeroStrike(state, { timingTier, isHeavy = false }) {
     spawnFollowup,
   );
 
-  const nextState = {
-    ...state,
-    attack_combo: comboResult.nextCombo,
-    best_combo: comboResult.bestCombo,
-    combo_shield: comboResult.comboShield,
-    shield_charge: comboResult.shieldCharge,
-    followup_active: spawnFollowup,
-    disruption: castInterrupted ? null : state.disruption,
-    timing_center: nextTimingCenter,
-    active_enemy: enemy,
-    hero: {
-      ...state.hero,
-      health: nextHeroHealth,
-      shield: nextHeroShield,
-      attack_cooldown: nextCooldown,
+  const nextState = syncActiveRun(
+    {
+      ...state,
+      attack_combo: comboResult.nextCombo,
+      best_combo: comboResult.bestCombo,
+      combo_shield: comboResult.comboShield,
+      shield_charge: comboResult.shieldCharge,
+      followup_active: spawnFollowup,
+      disruption: castInterrupted ? null : state.disruption,
+      timing_center: nextTimingCenter,
+      active_enemy: enemy,
+      hero: {
+        ...state.hero,
+        health: nextHeroHealth,
+        shield: nextHeroShield,
+        attack_cooldown: nextCooldown,
+      },
     },
-  };
+    { combo: comboResult.nextCombo },
+  );
 
   const events = [
     {
@@ -803,21 +854,24 @@ export function resolveHeroParry(state, { inWindow }) {
   );
 
   // Two-state Parry: successful parry transitions Normal -> Tight (and stays Tight on consecutive parries)
-  const nextState = {
-    ...state,
-    attack_combo: comboResult.nextCombo,
-    best_combo: comboResult.bestCombo,
-    combo_shield: comboResult.comboShield,
-    shield_charge: comboResult.shieldCharge,
-    parry_tight_active: true,
-    disruption: castInterrupted ? null : state.disruption,
-    active_enemy: enemy,
-    hero: {
-      ...state.hero,
-      shield: nextShield,
-      attack_cooldown: Math.min(state.hero.attack_cooldown, effectiveSpeed),
+  const nextState = syncActiveRun(
+    {
+      ...state,
+      attack_combo: comboResult.nextCombo,
+      best_combo: comboResult.bestCombo,
+      combo_shield: comboResult.comboShield,
+      shield_charge: comboResult.shieldCharge,
+      parry_tight_active: true,
+      disruption: castInterrupted ? null : state.disruption,
+      active_enemy: enemy,
+      hero: {
+        ...state.hero,
+        shield: nextShield,
+        attack_cooldown: Math.min(state.hero.attack_cooldown, effectiveSpeed),
+      },
     },
-  };
+    { combo: comboResult.nextCombo },
+  );
 
   const events = [
     {
@@ -878,18 +932,21 @@ export function resolveHeroSkill(state, skillId) {
     const actualShielded = Math.max(0, Math.round(nextShield - (state.hero.shield || 0)));
     const nextSpeed = getEffectiveAttackSpeed(stats.attack_speed, remainingCombo, false);
 
-    const nextState = {
-      ...state,
-      attack_combo: remainingCombo,
-      followup_active: false,
-      disruption: null,
-      hero: {
-        ...state.hero,
-        health: nextHealth,
-        shield: nextShield,
-        attack_cooldown: nextSpeed,
+    const nextState = syncActiveRun(
+      {
+        ...state,
+        attack_combo: remainingCombo,
+        followup_active: false,
+        disruption: null,
+        hero: {
+          ...state.hero,
+          health: nextHealth,
+          shield: nextShield,
+          attack_cooldown: nextSpeed,
+        },
       },
-    };
+      { combo: Math.max(preSpendCombo, remainingCombo) },
+    );
 
     return {
       nextState,
@@ -999,20 +1056,23 @@ export function resolveHeroSkill(state, skillId) {
   const nextSpeed = getEffectiveAttackSpeed(stats.attack_speed, remainingCombo, false);
   const hexCleared = clearHexAndCast || castInterrupted;
 
-  const nextState = {
-    ...state,
-    attack_combo: remainingCombo,
-    best_combo: nextBestCombo,
-    combo_shield: nextComboShield,
-    shield_charge: nextShieldCharge,
-    followup_active: false,
-    disruption: hexCleared ? null : state.disruption,
-    active_enemy: enemy,
-    hero: {
-      ...state.hero,
-      attack_cooldown: nextSpeed,
+  const nextState = syncActiveRun(
+    {
+      ...state,
+      attack_combo: remainingCombo,
+      best_combo: nextBestCombo,
+      combo_shield: nextComboShield,
+      shield_charge: nextShieldCharge,
+      followup_active: false,
+      disruption: hexCleared ? null : state.disruption,
+      active_enemy: enemy,
+      hero: {
+        ...state.hero,
+        attack_cooldown: nextSpeed,
+      },
     },
-  };
+    { combo: Math.max(preSpendCombo, remainingCombo) },
+  );
 
   const events = [
     {
@@ -1196,8 +1256,21 @@ export function resolveEnemyStrike(state) {
   ];
 
   if (remainingHeroHp <= 0) {
-    nextState = returnToCity(nextState);
-    events.push({ type: 'heroDefeated' });
+    const causeOfDeath = classifyEnemyStrikeCauseOfDeath({ isHeavySwing, wasTightParry });
+    nextState = syncActiveRun(nextState, { combo: Math.max(state.attack_combo || 0, nextCombo) });
+    nextState = stageRunSummary(nextState, {
+      outcome: RUN_OUTCOMES.DEFEAT,
+      enemyName: enemy.name,
+      enemyId: enemy.enemyId,
+      causeOfDeath,
+    });
+    events.push({
+      type: 'heroDefeated',
+      causeOfDeath,
+      enemyName: enemy.name,
+      enemyId: enemy.enemyId,
+      summary: nextState.lastRunSummary,
+    });
     return { nextState, events };
   }
 

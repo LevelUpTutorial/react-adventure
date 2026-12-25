@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
+  CAUSE_OF_DEATH,
   GENDER_MALE,
   MAX_LEVEL,
   MIN_ENEMY_ATTACK_SPEED,
   OPTIONS_PER_LEVELUP,
+  RUN_OUTCOMES,
   UPGRADE_ATTACK_SPEED,
   UPGRADE_CRIT_CHANCE,
   UPGRADE_CRIT_DAMAGE,
@@ -25,17 +27,25 @@ import {
   UPGRADE_POOL,
   applyStatUpgrade,
   awardExperience,
+  buildRunSummary,
   calculateXpToLevelUp,
+  classifyEnemyStrikeCauseOfDeath,
   createActiveEnemy,
+  createEquippedUpgradeSnapshot,
   enterAct,
+  isActBossEnemy,
   mergeEncounterLists,
   pickWeightedEncounter,
+  recordRunEquippedUpgrade,
   refundStatUpgrade,
   resolveNextGauntletEncounter,
+  retreatWithRunSummary,
   returnToCity,
   rollLevelUpChoices,
   runAfterEnemy,
   runOnCloseStory,
+  stageRunSummary,
+  syncActiveRun,
 } from '@/engine/progression.js';
 
 describe('calculateXpToLevelUp', () => {
@@ -466,9 +476,10 @@ describe('RUN_AFTER_ENEMY_REGISTRY & ON_CLOSE_STORY_REGISTRY', () => {
       };
       const next = runAfterEnemy(withBoss, key);
       expect(next.acts_progression).toBe(nextProg);
-      expect(next.locationId).toBe(nextActId);
-      expect(next.gauntlet).toEqual({ actId: nextActId, step: 0, total: GAUNTLET_TOTAL_ENCOUNTERS });
+      // Stays on cleared act until RunSummaryModal finalizes transition to CityHub
+      expect(next.locationId).toBe(actId);
       expect(next.random_encounters[actId].find((e) => e.id === bossId).weight).toBe(0);
+      expect(next.random_encounters[nextActId].length).toBeGreaterThan(0);
     }
 
     // completeActBoss with missing current table
@@ -476,8 +487,10 @@ describe('RUN_AFTER_ENEMY_REGISTRY & ON_CLOSE_STORY_REGISTRY', () => {
       { ...base, random_encounters: {} },
       'runAfterEnemyA1B2TheCultInfiltrator',
     );
-    expect(bossMissing.locationId).toBe('act2');
+    expect(bossMissing.acts_progression).toBe(2);
+    expect(bossMissing.locationId).toBe('act1');
     expect(bossMissing.random_encounters.act1).toEqual([]);
+    expect(bossMissing.random_encounters.act2.length).toBeGreaterThan(0);
 
     // Act 8 final boss queues STORY_ACT8_ENDING and sets progression >= 9
     const act8Done = runAfterEnemy({ ...base, next_encounters: [] }, 'runAfterEnemyA8B2TheEclipseAvatar');
@@ -520,18 +533,27 @@ describe('RUN_AFTER_ENEMY_REGISTRY & ON_CLOSE_STORY_REGISTRY', () => {
     const missingTable = runOnCloseStory({ ...base, random_encounters: {} }, 'onClose_STORY_DIALOG_ACT1_1');
     expect(missingTable.random_encounters.act1).toHaveLength(1);
 
-    // Act 8 ending returns to city
+    // Act 8 ending returns to city when no victory summary is staged,
+    // and preserves staged victory summary so RunSummaryModal opens cleanly after the story closes
     const ending = runOnCloseStory({ ...base, locationId: 'act8' }, 'onClose_STORY_DIALOG_ACT8_ENDING');
     expect(ending.locationId).toBe(CITY_ID);
     expect(ending.gauntlet).toBeNull();
     expect(ending.hero.health).toBe(260);
+
+    const stagedAct8 = stageRunSummary(
+      { ...base, locationId: 'act8', activeRun: { actId: 'act8', highestEncounter: 10, peakCombo: 25, equippedUpgradesBySlot: {} } },
+      { outcome: RUN_OUTCOMES.VICTORY, enemyName: 'The Eclipse Avatar', enemyId: 'A8B2_THE_ECLIPSE_AVATAR' },
+    );
+    const afterStory = runOnCloseStory(stagedAct8, 'onClose_STORY_DIALOG_ACT8_ENDING');
+    expect(afterStory.locationId).toBe('act8');
+    expect(afterStory.lastRunSummary.outcome).toBe(RUN_OUTCOMES.VICTORY);
 
     expect(Object.keys(ON_CLOSE_STORY_REGISTRY)).toHaveLength(10);
   });
 });
 
 describe('returnToCity & enterAct', () => {
-  it('heals hero, resets gauntlet/combo/Aegis/Tight Parry, and preserves completed stories when returning from an Act', () => {
+  it('heals hero, resets gauntlet/activeRun/lastRunSummary/combo/Aegis/Tight Parry, and preserves completed stories', () => {
     let state = createInitialGameState('Alden', GENDER_MALE, 'act1');
     state = runOnCloseStory(state, 'onClose_STORY_DIALOG_ACT1_1');
     state = {
@@ -543,6 +565,8 @@ describe('returnToCity & enterAct', () => {
       followup_active: true,
       disruption: { type: 'shrink' },
       active_enemy: createActiveEnemy('WILD_BOAR'),
+      activeRun: { actId: 'act1', highestEncounter: 6, peakCombo: 19, equippedUpgradesBySlot: {} },
+      lastRunSummary: buildRunSummary(state, { outcome: RUN_OUTCOMES.RETREAT }),
       hero: { ...state.hero, isInCombat: true, health: 42, shield: 80 },
     };
 
@@ -550,6 +574,8 @@ describe('returnToCity & enterAct', () => {
     expect(city.locationId).toBe(CITY_ID);
     expect(city.active_enemy).toBeNull();
     expect(city.gauntlet).toBeNull();
+    expect(city.activeRun).toBeNull();
+    expect(city.lastRunSummary).toBeNull();
     expect(city.next_encounters).toEqual([]);
     expect(city.attack_combo).toBe(0);
     expect(city.combo_shield).toBe(false);
@@ -568,23 +594,283 @@ describe('returnToCity & enterAct', () => {
     expect(alreadyCity.random_encounters).toBe(city.random_encounters);
   });
 
-  it('enters an act with fresh gauntlet, resets parry_tight_active, preserves completed stories, and clamps shield', () => {
+  it('enters an act with fresh gauntlet & activeRun, clears lastRunSummary, resets parry_tight_active, and clamps shield', () => {
     let state = createInitialGameState('Alden', GENDER_MALE, 'city');
     state = {
       ...state,
       parry_tight_active: true,
+      lastRunSummary: { outcome: RUN_OUTCOMES.RETREAT },
       hero: { ...state.hero, shield: 999 },
     };
     const entered = enterAct(state, 'act2');
     expect(entered.locationId).toBe('act2');
     expect(entered.parry_tight_active).toBe(false);
     expect(entered.gauntlet).toEqual({ actId: 'act2', step: 0, total: GAUNTLET_TOTAL_ENCOUNTERS });
+    expect(entered.activeRun).toEqual({
+      actId: 'act2',
+      highestEncounter: 0,
+      peakCombo: 0,
+      equippedUpgradesBySlot: {},
+    });
+    expect(entered.lastRunSummary).toBeNull();
     expect(entered.hero.shield).toBe(169);
     expect(entered.hero.isInCombat).toBe(false);
 
     // Unknown act falls back gracefully
     const unknown = enterAct(state, 'act99');
     expect(unknown.gauntlet).toEqual({ actId: 'act99', step: 0, total: GAUNTLET_TOTAL_ENCOUNTERS });
+    expect(unknown.activeRun).toEqual({
+      actId: 'act99',
+      highestEncounter: 0,
+      peakCombo: 0,
+      equippedUpgradesBySlot: {},
+    });
     expect(unknown.random_encounters.act99).toEqual([]);
+  });
+});
+
+describe('Unified Run Summary & Run Tracking', () => {
+  it('identifies Act Boss enemy IDs accurately across all 8 acts', () => {
+    for (const meta of Object.values(ACT_GAUNTLET_META)) {
+      expect(isActBossEnemy(meta.bossEnemyId)).toBe(true);
+      expect(isActBossEnemy(meta.miniBossEnemyId)).toBe(false);
+    }
+    expect(isActBossEnemy('WILD_BOAR')).toBe(false);
+    expect(isActBossEnemy(null)).toBe(false);
+  });
+
+  it('tracks highestEncounter (capped at 10) and monotonic peakCombo across a run', () => {
+    let state = enterAct(createInitialGameState('Alden', GENDER_MALE, 'city'), 'act1');
+    expect(state.activeRun.highestEncounter).toBe(0);
+    expect(state.activeRun.peakCombo).toBe(0);
+
+    state = syncActiveRun(state, { encounterStep: 3, combo: 14 });
+    expect(state.activeRun.highestEncounter).toBe(3);
+    expect(state.activeRun.peakCombo).toBe(14);
+
+    // Lower encounter or combo never reduces recorded highs
+    state = syncActiveRun(state, { encounterStep: 2, combo: 0 });
+    expect(state.activeRun.highestEncounter).toBe(3);
+    expect(state.activeRun.peakCombo).toBe(14);
+
+    // Encounter clamps at total (10)
+    state = syncActiveRun(state, { encounterStep: 15, combo: 31 });
+    expect(state.activeRun.highestEncounter).toBe(10);
+    expect(state.activeRun.peakCombo).toBe(31);
+
+    // Handles legacy state without activeRun and no-ops in City
+    const legacy = syncActiveRun(
+      { ...createInitialGameState('Alden', GENDER_MALE, 'act2'), activeRun: null, gauntlet: { actId: 'act2', step: 4, total: 10 }, attack_combo: 9 },
+    );
+    expect(legacy.activeRun).toEqual({
+      actId: 'act2',
+      highestEncounter: 4,
+      peakCombo: 9,
+      equippedUpgradesBySlot: {},
+    });
+
+    const inCity = createInitialGameState('Alden', GENDER_MALE, 'city');
+    expect(syncActiveRun(inCity, { encounterStep: 2, combo: 5 })).toBe(inCity);
+  });
+
+  it('records only the latest equipped upgrade per slot, ignores invalid/kept items, and updates staged summaries', () => {
+    let state = enterAct(createInitialGameState('Alden', GENDER_MALE, 'city'), 'act3');
+
+    const uncommonSword = {
+      itemType: 'Sword',
+      itemRarity: 'uncommon',
+      subRarity: 'low',
+      statDescriptions: ['Attack 16 [10–20]', 'Bonus Damage 3% [2%–5%]'],
+      affixes: [{ id: 'PERFECT_SHIELD', value: 15, label: 'Perfect Strikes restore 15 Shield' }],
+    };
+    const epicSword = {
+      itemType: 'Sword',
+      itemRarity: 'epic',
+      subRarity: 'high',
+      statDescriptions: ['Attack 54 [40–60]'],
+      affixes: [
+        { id: 'PERFECT_SHIELD', value: 30, label: 'Perfect Strikes restore 30 Shield' },
+        { id: 'PARRY_BURN', value: 4, label: 'Parrying applies Burn for 4s' },
+      ],
+    };
+    const rareHelm = {
+      itemType: 'Helm',
+      itemRarity: 'rare',
+      subRarity: 'high',
+      statDescriptions: ['Damage Reduction 9% [5%–10%]'],
+      affixes: [],
+    };
+
+    // Equip first sword -> recorded under sword
+    state = recordRunEquippedUpgrade(state, uncommonSword);
+    expect(state.activeRun.equippedUpgradesBySlot.sword).toEqual({
+      slot: 'sword',
+      itemType: 'Sword',
+      rarity: 'uncommon',
+      rarityLabel: 'Uncommon',
+      subRarity: 'low',
+      label: 'Uncommon Sword',
+      affixCount: 1,
+      summaryTags: ['Attack 16', '1 Affix'],
+    });
+
+    // Equip second sword -> overwrites sword slot (only latest kept)
+    state = recordRunEquippedUpgrade(state, epicSword);
+    expect(Object.keys(state.activeRun.equippedUpgradesBySlot)).toEqual(['sword']);
+    expect(state.activeRun.equippedUpgradesBySlot.sword).toMatchObject({
+      slot: 'sword',
+      rarity: 'epic',
+      label: 'Epic Sword',
+      affixCount: 2,
+      summaryTags: ['Attack 54', '2 Affixes'],
+    });
+
+    // Equip helm -> recorded under helm; declining a drop ("Keep") does not call recordRunEquippedUpgrade
+    state = recordRunEquippedUpgrade(state, rareHelm);
+    expect(Object.keys(state.activeRun.equippedUpgradesBySlot).sort()).toEqual(['helm', 'sword']);
+
+    // Invalid item or City state no-ops safely
+    expect(createEquippedUpgradeSnapshot({ itemType: 'Unknown' })).toBeNull();
+    expect(recordRunEquippedUpgrade(state, { itemType: 'Unknown' })).toBe(state);
+    const cityState = createInitialGameState('Alden', GENDER_MALE, 'city');
+    expect(recordRunEquippedUpgrade(cityState, rareHelm)).toBe(cityState);
+
+    // Equipping Act Boss loot after victory summary is staged refreshes summary.equippedUpgrades
+    const stagedVictory = stageRunSummary(state, {
+      outcome: RUN_OUTCOMES.VICTORY,
+      enemyName: 'The Bound Monk',
+      enemyId: 'A3B2_THE_BOUND_MONK',
+    });
+    const bossBoots = {
+      itemType: 'Boots',
+      itemRarity: 'legendary',
+      subRarity: 'high',
+      statDescriptions: ['Parry Agility 21% [13%–24%]'],
+      affixes: [{ id: 'PARRY_STAGGER', value: 480, label: 'Parrying staggers enemy by +480ms' }],
+    };
+    const withBossLoot = recordRunEquippedUpgrade(stagedVictory, bossBoots);
+    expect(withBossLoot.lastRunSummary.equippedUpgrades.map((u) => u.slot)).toEqual(['helm', 'sword', 'boots']);
+    expect(withBossLoot.lastRunSummary.equippedUpgrades[2].label).toBe('Legendary Boots');
+
+    // Legacy state without activeRun still records cleanly during an Act
+    const legacyNoRun = recordRunEquippedUpgrade(
+      { ...createInitialGameState('Alden', GENDER_MALE, 'act1'), activeRun: null },
+      { itemType: 'Ring', itemRarity: 'unknownRarity' },
+    );
+    expect(legacyNoRun.activeRun.equippedUpgradesBySlot.ring).toMatchObject({
+      slot: 'ring',
+      rarity: 'unknownRarity',
+      rarityLabel: 'Common',
+      affixCount: 0,
+      summaryTags: [],
+    });
+  });
+
+  it('builds unified Run Summaries cleanly for victory, defeat, and retreat without XP/level fields', () => {
+    let state = enterAct(createInitialGameState('Alden', GENDER_MALE, 'city'), 'act2');
+    state = syncActiveRun(state, { encounterStep: 6, combo: 24 });
+    state = recordRunEquippedUpgrade(state, {
+      itemType: 'Boots',
+      itemRarity: 'rare',
+      subRarity: 'low',
+      statDescriptions: ['Parry Agility 5% [4%–7%]'],
+      affixes: [],
+    });
+    state = recordRunEquippedUpgrade(state, {
+      itemType: 'Helm',
+      itemRarity: 'epic',
+      subRarity: 'high',
+      statDescriptions: ['Damage Reduction 16% [9%–20%]'],
+      affixes: [{ id: 'PERFECT_HEAL', value: 22, label: 'Perfect Strikes restore 22 HP' }],
+    });
+
+    // 1. Victory always reports reachedEncounter = 10/10 and causeOfDeath = null
+    const victory = buildRunSummary(state, {
+      outcome: RUN_OUTCOMES.VICTORY,
+      enemyName: 'The Ashbinder Priestess',
+      enemyId: 'A2B2_THE_ASHBINDER_PRIESTESS',
+      causeOfDeath: CAUSE_OF_DEATH.ENEMY_STRIKE, // ignored on victory
+    });
+    expect(victory).toEqual({
+      outcome: RUN_OUTCOMES.VICTORY,
+      actId: 'act2',
+      actNumber: 2,
+      actName: 'Act 2: The Crimson Dunes',
+      actShortName: 'The Crimson Dunes',
+      reachedEncounter: 10,
+      totalEncounters: 10,
+      encounterContext: 'Act 2 · Encounter 10/10',
+      peakCombo: 24,
+      enemyName: 'The Ashbinder Priestess',
+      enemyId: 'A2B2_THE_ASHBINDER_PRIESTESS',
+      causeOfDeath: null,
+      equippedUpgrades: [
+        expect.objectContaining({ slot: 'helm', label: 'Epic Helm' }),
+        expect.objectContaining({ slot: 'boots', label: 'Rare Boots' }),
+      ],
+    });
+    expect('levelsGained' in victory).toBe(false);
+    expect('xpGained' in victory).toBe(false);
+
+    // 2. Defeat records structured causeOfDeath (with Enemy Strike fallback) and lethal enemy info
+    const defeat = buildRunSummary(state, {
+      outcome: RUN_OUTCOMES.DEFEAT,
+      enemyName: 'Dune Wraith',
+      enemyId: 'DUNE_WRAITH',
+      causeOfDeath: CAUSE_OF_DEATH.MISSED_TIGHT_PARRY,
+    });
+    expect(defeat.outcome).toBe(RUN_OUTCOMES.DEFEAT);
+    expect(defeat.reachedEncounter).toBe(6);
+    expect(defeat.encounterContext).toBe('Act 2 · Encounter 6/10');
+    expect(defeat.causeOfDeath).toBe(CAUSE_OF_DEATH.MISSED_TIGHT_PARRY);
+    expect(defeat.enemyName).toBe('Dune Wraith');
+    expect(defeat.enemyId).toBe('DUNE_WRAITH');
+
+    const fallbackDefeat = buildRunSummary(state, { outcome: RUN_OUTCOMES.DEFEAT });
+    expect(fallbackDefeat.causeOfDeath).toBe(CAUSE_OF_DEATH.ENEMY_STRIKE);
+
+    // 3. Retreat uses shared retreatWithRunSummary staging helper
+    const retreated = retreatWithRunSummary({
+      ...state,
+      parry_tight_active: true,
+      followup_active: true,
+      disruption: { type: 'shrink' },
+      hero: { ...state.hero, isInCombat: true },
+    });
+    expect(retreated.hero.isInCombat).toBe(false);
+    expect(retreated.parry_tight_active).toBe(false);
+    expect(retreated.followup_active).toBe(false);
+    expect(retreated.disruption).toBeNull();
+    expect(retreated.lastRunSummary).toMatchObject({
+      outcome: RUN_OUTCOMES.RETREAT,
+      actId: 'act2',
+      reachedEncounter: 6,
+      totalEncounters: 10,
+      peakCombo: 24,
+      causeOfDeath: null,
+      enemyName: null,
+      enemyId: null,
+    });
+
+    // Edge fallback when called on empty/unknown act state
+    const minimal = buildRunSummary({});
+    expect(minimal.outcome).toBe(RUN_OUTCOMES.RETREAT);
+    expect(minimal.actId).toBe('act1');
+    expect(minimal.reachedEncounter).toBe(1);
+    expect(minimal.equippedUpgrades).toEqual([]);
+  });
+
+  it('classifies all enemy-strike causes of death accurately', () => {
+    expect(classifyEnemyStrikeCauseOfDeath({ isHeavySwing: true, wasTightParry: true }))
+      .toBe(CAUSE_OF_DEATH.UNPARRIED_HEAVY_SLAM);
+    expect(classifyEnemyStrikeCauseOfDeath({ isHeavySwing: true, wasTightParry: false }))
+      .toBe(CAUSE_OF_DEATH.UNPARRIED_HEAVY_SLAM);
+    expect(classifyEnemyStrikeCauseOfDeath({ isHeavySwing: false, wasTightParry: true }))
+      .toBe(CAUSE_OF_DEATH.MISSED_TIGHT_PARRY);
+    expect(classifyEnemyStrikeCauseOfDeath({ isHeavySwing: false, wasTightParry: false }))
+      .toBe(CAUSE_OF_DEATH.MISSED_NORMAL_PARRY);
+    expect(classifyEnemyStrikeCauseOfDeath({ isHeavySwing: false, isParryable: false }))
+      .toBe(CAUSE_OF_DEATH.ENEMY_STRIKE);
+    expect(classifyEnemyStrikeCauseOfDeath()).toBe(CAUSE_OF_DEATH.ENEMY_STRIKE);
   });
 });

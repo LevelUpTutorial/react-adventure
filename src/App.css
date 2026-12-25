@@ -1911,6 +1911,337 @@
   border-color: var(--border-subtle);
 }
 
+.rpg-btn-danger {
+  background: linear-gradient(180deg, #dc2626, #991b1b);
+  border-color: rgba(252, 165, 165, 0.55);
+}
+
+.rpg-btn:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+  transform: none;
+}
+
+/* City Confirmation Modal */
+.city-confirm-modal {
+  max-width: 390px;
+}
+
+.city-confirm-header {
+  background: linear-gradient(135deg, #1e3a8a, #0f172a);
+}
+
+.city-confirm-body {
+  gap: 10px;
+}
+
+.city-confirm-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: #e2e8f0;
+}
+
+.city-confirm-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(30, 41, 59, 0.95);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #cbd5e1;
+}
+
+.city-confirm-pill.is-combo {
+  background: rgba(250, 204, 21, 0.16);
+  border-color: rgba(250, 204, 21, 0.55);
+  color: var(--gold-bright);
+}
+
+.city-confirm-note {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.48;
+  color: #cbd5e1;
+}
+
+.city-confirm-actions {
+  padding: 0 16px 16px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+/* Unified Run Summary Modal */
+.run-summary-modal {
+  max-width: 440px;
+}
+
+.run-summary-header.is-victory {
+  background: linear-gradient(135deg, #b45309, #15803d);
+}
+
+.run-summary-header.is-defeat {
+  background: linear-gradient(135deg, #991b1b, #450a0a);
+}
+
+.run-summary-header.is-retreat {
+  background: linear-gradient(135deg, #1d4ed8, #1e293b);
+}
+
+.run-summary-kicker {
+  display: block;
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.run-outcome-badge {
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  background: rgba(15, 23, 42, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+
+.run-outcome-badge.is-victory {
+  background: rgba(250, 204, 21, 0.22);
+  border-color: rgba(254, 240, 138, 0.75);
+  color: #fef08a;
+}
+
+.run-outcome-badge.is-defeat {
+  background: rgba(248, 113, 113, 0.24);
+  border-color: rgba(252, 165, 165, 0.7);
+  color: #fee2e2;
+}
+
+.run-outcome-badge.is-retreat {
+  background: rgba(147, 197, 253, 0.2);
+  border-color: rgba(147, 197, 253, 0.65);
+  color: #dbeafe;
+}
+
+.run-summary-body {
+  gap: 10px;
+}
+
+.run-summary-metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.run-metric-card {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(30, 41, 59, 0.8);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.run-metric-label {
+  font-size: 0.68rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.run-metric-value {
+  font-size: 1.32rem;
+  font-weight: 900;
+  line-height: 1.1;
+  color: #f8fafc;
+}
+
+.run-metric-value.is-combo {
+  color: var(--gold-bright);
+}
+
+.run-metric-sub {
+  font-size: 0.7rem;
+  color: #94a3b8;
+}
+
+.run-cause-card {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(30, 41, 59, 0.78);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.run-cause-card.is-defeat {
+  background: rgba(127, 29, 29, 0.34);
+  border-color: rgba(248, 113, 113, 0.5);
+}
+
+.run-cause-card.is-victory {
+  background: rgba(20, 83, 45, 0.36);
+  border-color: rgba(74, 222, 128, 0.45);
+}
+
+.run-cause-card.is-retreat {
+  background: rgba(30, 58, 138, 0.28);
+  border-color: rgba(96, 165, 250, 0.42);
+}
+
+.run-cause-label {
+  font-size: 0.68rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.run-cause-value {
+  font-size: 0.98rem;
+  font-weight: 900;
+  color: #ffffff;
+}
+
+.run-cause-card.is-defeat .run-cause-value {
+  color: #fecaca;
+}
+
+.run-cause-card.is-victory .run-cause-value {
+  color: #bbf7d0;
+}
+
+.run-cause-detail {
+  font-size: 0.76rem;
+  color: #cbd5e1;
+  line-height: 1.35;
+}
+
+.run-upgrades-section {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(250, 204, 21, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.run-upgrades-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.run-upgrades-title {
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--gold);
+}
+
+.run-upgrades-count {
+  font-size: 0.68rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(250, 204, 21, 0.16);
+  color: var(--gold-bright);
+}
+
+.run-upgrades-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.run-upgrade-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(30, 41, 59, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.run-upgrade-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 9px;
+  border: 2px solid var(--border-subtle);
+  background: #0b1120;
+  overflow: hidden;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+
+.run-upgrade-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.run-upgrade-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.run-upgrade-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.82rem;
+}
+
+.run-upgrade-slot {
+  font-size: 0.64rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.run-upgrade-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.run-upgrade-tag {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.85);
+  color: #cbd5e1;
+}
+
+.run-summary-cta.is-guarded {
+  filter: saturate(0.65);
+}
+
 /* Enchantment Bottom Sheet */
 .rpg-sheet {
   width: 100%;

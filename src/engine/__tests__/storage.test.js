@@ -1,11 +1,25 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { GENDER_FEMALE, GENDER_MALE, SAVE_COMPATIBILITY } from '@/data/constants.js';
+import {
+  CAUSE_OF_DEATH,
+  GENDER_FEMALE,
+  GENDER_MALE,
+  RUN_OUTCOMES,
+  SAVE_COMPATIBILITY,
+  UPGRADE_DAMAGE,
+} from '@/data/constants.js';
 import { ID_FIRE } from '@/data/enchantments.js';
 import { AFFIX_COMBO_LIGHTNING, AFFIX_PERFECT_SHIELD } from '@/data/affixes.js';
 import { createInitialGameState } from '@/engine/gameStateFactory.js';
 import { equipItemOnHero } from '@/engine/loot.js';
-import { applyStatUpgrade, createActiveEnemy, returnToCity } from '@/engine/progression.js';
-import { UPGRADE_DAMAGE } from '@/data/constants.js';
+import {
+  applyStatUpgrade,
+  createActiveEnemy,
+  recordRunEquippedUpgrade,
+  retreatWithRunSummary,
+  returnToCity,
+  stageRunSummary,
+  syncActiveRun,
+} from '@/engine/progression.js';
 import { isSaveCompatible, loadGameState, saveGameState } from '@/engine/storage.js';
 
 function createMemoryStorage() {
@@ -140,7 +154,7 @@ describe('storage', () => {
     let progressed = createInitialGameState('Alden', GENDER_MALE, 'act2');
     progressed.hero = applyStatUpgrade(progressed.hero, UPGRADE_DAMAGE, false);
     progressed.hero.current_enchantment = ID_FIRE;
-    progressed.hero = equipItemOnHero(progressed.hero, {
+    const epicSword = {
       itemType: 'Sword',
       itemRarity: 'epic',
       subRarity: 'high',
@@ -150,10 +164,36 @@ describe('storage', () => {
         { id: AFFIX_COMBO_LIGHTNING, value: 85, label: 'Every 3rd Combo hit triggers a free Lightning bolt (85% Atk)' },
         { id: AFFIX_PERFECT_SHIELD, value: 30, label: 'Perfect Strikes restore 30 Shield' },
       ],
-    });
-    progressed = returnToCity(progressed);
+    };
+    progressed.hero = equipItemOnHero(progressed.hero, epicSword);
+    progressed = syncActiveRun(progressed, { encounterStep: 7, combo: 22 });
+    progressed = recordRunEquippedUpgrade(progressed, epicSword);
 
-    for (const state of [male, female, midCombat, progressed]) {
+    const defeatSummaryState = stageRunSummary(progressed, {
+      outcome: RUN_OUTCOMES.DEFEAT,
+      enemyName: 'Dune Wraith',
+      enemyId: 'DUNE_WRAITH',
+      causeOfDeath: CAUSE_OF_DEATH.MISSED_TIGHT_PARRY,
+    });
+    const victorySummaryState = stageRunSummary(progressed, {
+      outcome: RUN_OUTCOMES.VICTORY,
+      enemyName: 'The Ashbinder Priestess',
+      enemyId: 'A2B2_THE_ASHBINDER_PRIESTESS',
+      causeOfDeath: null,
+    });
+    const retreatSummaryState = retreatWithRunSummary(progressed);
+    const cityReset = returnToCity(defeatSummaryState);
+
+    for (const state of [
+      male,
+      female,
+      midCombat,
+      progressed,
+      defeatSummaryState,
+      victorySummaryState,
+      retreatSummaryState,
+      cityReset,
+    ]) {
       assertNoNonSerializableArtifacts(state);
       expect(JSON.parse(JSON.stringify(state))).toEqual(state);
     }

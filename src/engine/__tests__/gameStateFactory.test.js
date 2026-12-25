@@ -28,7 +28,7 @@ import {
   AFFIX_SKILL_REFUND,
 } from '@/data/affixes.js';
 import { ACT_ENCOUNTERS, GAUNTLET_TOTAL_ENCOUNTERS } from '@/data/encounters.js';
-import { computeHeroStats, createInitialGameState } from '@/engine/gameStateFactory.js';
+import { computeHeroStats, createActiveRun, createInitialGameState } from '@/engine/gameStateFactory.js';
 
 describe('createInitialGameState', () => {
   it('creates default male Vanguard state starting in act1', () => {
@@ -47,6 +47,13 @@ describe('createInitialGameState', () => {
     expect(state.followup_active).toBe(false);
     expect(state.disruption).toBeNull();
     expect(state.gauntlet).toEqual({ actId: 'act1', step: 0, total: GAUNTLET_TOTAL_ENCOUNTERS });
+    expect(state.activeRun).toEqual({
+      actId: 'act1',
+      highestEncounter: 0,
+      peakCombo: 0,
+      equippedUpgradesBySlot: {},
+    });
+    expect(state.lastRunSummary).toBeNull();
     expect(state.pity).toEqual({ item: 0, legendary: 0 });
     expect(state.active_enemy).toBeNull();
 
@@ -86,14 +93,27 @@ describe('createInitialGameState', () => {
     expect(state.hero.attack_cooldown).toBe(1340);
     expect(state.locationId).toBe('city');
     expect(state.gauntlet).toBeNull();
+    expect(state.activeRun).toBeNull();
+    expect(state.lastRunSummary).toBeNull();
   });
 
-  it('falls back to DEFAULT_NAME when heroName is empty and sets gauntlet for custom acts', () => {
+  it('falls back to DEFAULT_NAME when heroName is empty and sets gauntlet and activeRun for custom acts', () => {
     const state = createInitialGameState('', GENDER_MALE, 'act3');
 
     expect(state.hero.name).toBe(DEFAULT_NAME);
     expect(state.locationId).toBe('act3');
     expect(state.gauntlet).toEqual({ actId: 'act3', step: 0, total: GAUNTLET_TOTAL_ENCOUNTERS });
+    expect(state.activeRun).toEqual({
+      actId: 'act3',
+      highestEncounter: 0,
+      peakCombo: 0,
+      equippedUpgradesBySlot: {},
+    });
+
+    expect(createActiveRun('city')).toBeNull();
+    expect(createActiveRun(null)).toBeNull();
+    expect(createActiveRun('act2', 15).highestEncounter).toBe(GAUNTLET_TOTAL_ENCOUNTERS);
+    expect(createActiveRun('act2', -3).highestEncounter).toBe(0);
   });
 
   it('deep-clones random_encounters so mutating state never mutates static ACT_ENCOUNTERS', () => {

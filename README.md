@@ -7,9 +7,10 @@ A mobile-first browser active-timing rhythm-RPG built with React and Vite, optim
 1. **Choose a Distinct Rhythm Hero** (each with its own `localStorage` save slot):
    - **Vanguard · Breaker (Male)**: Higher base HP (`260`), wider Parry window (`320ms`), **Hold-to-Charge Heavy Strike** (shatters enemy shields & staggers), and **Shield Synergy** (every successful Parry generates active Shield points on the `SHIELD` bar).
    - **Duelist · Striker (Female)**: Faster tempo (`1340ms` base cooldown), **Double-Beat Combo** (hitting a Gold **Perfect** strike immediately spawns a rapid follow-up mini-sweet-spot for a bonus strike), and high-risk precision (`165` base HP, tighter `235ms` Parry window).
-2. **City Hub & 10-Encounter Act Gauntlets**:
+2. **City Hub, 10-Encounter Act Gauntlets & Unified Run Summary**:
    - Each Act is a **10-encounter gauntlet** (`Encounter 1/10` → `10/10`) where your **HP persists between fights**, culminating in a guaranteed **Mini-Boss (`5/10`)** and **Act Boss (`10/10`)**.
-   - Returning to the **City** restores 100% HP and allows free stat respec & gear inspection, while resetting your current Act gauntlet back to `Encounter 1/10`, along with Combo, Combo Aegis charge, and Parry state.
+   - Tapping **City** mid-run pauses combat and opens a safety confirmation (**Continue Run** / **Return to City**) to prevent accidental retreats.
+   - All three Act endings — **Act Boss (`10/10`) Victory** (after level-up/chest/story reveals finish), **Hero Defeat** (with specific Cause of Death such as *Missed Normal Parry*, *Missed Tight Parry*, *Unparried Heavy Slam*, or *Counter-Stance Reflect* and lethal enemy name), and **Confirmed City Retreat** — present the unified **Run Summary** modal (with a `600ms` input guard) showing Act & reached encounter, peak Combo streak, outcome/cause, and latest equipped gear upgrades per slot before returning to **City Hub** with 100% HP restored and gauntlet/Combo/Aegis/Parry state reset.
    - **Stat Ceilings & Crit Overflow**: Parry Agility (`evade_chance`) caps at `50%`, Damage Reduction caps at `85%`, and Crit Chance above `100%` converts `1:1` into bonus **Crit Damage** so gear swaps and upgrades are never wasted.
 3. **Active Two-Way Rhythm Combat**:
    - **Center-Converging Clash Bar & Dynamic Sweet Spots**: Both Hero **STRIKE** (left → center) and Enemy **PARRY** (right → center) timing tracks converge on a single glowing central clash reticle right above the action buttons. The **Good** (cyan/green) and **Perfect** (gold) zones shift dynamically after every strike so you can never zone out on a static spot. Perfect strikes grant **+35% damage**, **+15% crit chance**, hitstop freeze-frame, slash bursts, and haptic feedback.
@@ -78,7 +79,7 @@ npm run dev
     │   ├── images/                      # Hero sprites, 8 Acts of enemies/bosses, items, backgrounds
     │   └── sounds/                      # sword-hit.ogg, sword-hit-armor.wav
     ├── data/                            # Immutable static game data
-    │   ├── constants.js                 # Save v3, hero classes, timing/parry/escalation config, clamps
+    │   ├── constants.js                 # Save v3, hero classes, timing/parry/escalation, run outcomes/causes
     │   ├── locations.js                 # City + Acts 1–8 metadata & portrait/widescreen backgrounds
     │   ├── enchantments.js              # Declarative Fire / Ice / Lightning / None definitions
     │   ├── skills.js                    # Declarative Combo-Spending Skills (5x / 8x / 10x Combo)
@@ -89,10 +90,10 @@ npm run dev
     │   ├── encounters.js                # 10-encounter Act Gauntlet metadata & Phase 1/2 tables
     │   └── stories.js                   # Narrative & tutorial dialogs
     ├── engine/                          # Pure, DOM-free game logic
-    │   ├── gameStateFactory.js          # Fresh state creation + pure derived `computeHeroStats`
-    │   ├── combat.js                    # Dynamic timing, Parry, Heavy/Double-Beat, Archetypes, Skills
+    │   ├── gameStateFactory.js          # Fresh state creation, activeRun init + derived `computeHeroStats`
+    │   ├── combat.js                    # Dynamic timing, Parry, Heavy/Double-Beat, Archetypes, Skills, death causes
     │   ├── loot.js                      # Pure loot & affix rolls, pity counters, equipment swaps
-    │   ├── progression.js               # XP curve, Act Gauntlet scheduler, enemy scaling, City reset
+    │   ├── progression.js               # XP curve, Act Gauntlet scheduler, unified Run Summary & City reset
     │   ├── storage.js                   # localStorage save/load + compatibility validation
     │   └── audio.js                     # Sound clips, Web Audio synth chimes, haptics, confetti
     ├── hooks/
@@ -112,6 +113,8 @@ npm run dev
         ├── CharacterInventoryDialog.jsx # 3×3 equipment grid, affix summary, inspector & respec modal
         ├── ListHeroStats.jsx            # Derived stats table & +/- respec controls
         ├── StoryDialog.jsx              # Narrative & tutorial modal
+        ├── CityConfirmModal.jsx         # Combat-pausing City retreat safety confirmation prompt
+        ├── RunSummaryModal.jsx          # Unified Victory/Defeat/Retreat run summary with 600ms input guard
         └── PlaytimeDisplay.jsx          # Formatted HH:MM:SS runtime badge
 ```
 
