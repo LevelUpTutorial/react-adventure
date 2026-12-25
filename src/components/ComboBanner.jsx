@@ -1,7 +1,16 @@
-/* Compact Combo Escalation, Active Hero Shield Bar, & 50-Hit Combo Aegis HUD strip. */
+/* Compact Combo Escalation, Active Hero Shield Bar, & 50-Hit Combo Aegis HUD strip
+ * with crisp milestone badge pops (15x / 25x / 50x) and Aegis lock/crack highlights. */
+import { useLayoutEffect, useRef } from 'react';
 import PropTypes from 'prop-types';
 import { TIMING } from '../data/constants.js';
 import { getComboEscalation } from '../engine/combat.js';
+
+function restartAnimation(el) {
+  if (!el) return;
+  el.style.animation = 'none';
+  void el.offsetWidth;
+  el.style.animation = '';
+}
 
 export default function ComboBanner({
   combo,
@@ -9,7 +18,10 @@ export default function ComboBanner({
   shieldCharge,
   heroShield,
   shieldMax,
+  milestoneFx = null,
+  aegisFx = null,
 }) {
+  const comboPillRef = useRef(null);
   const { tier, damageBonusPct } = getComboEscalation(combo);
   const safeShield = Math.round(Math.max(0, heroShield || 0));
   const safeShieldMax = Math.max(1, shieldMax || 100);
@@ -19,9 +31,23 @@ export default function ComboBanner({
 
   const heatTier = combo >= 25 ? 'blazing' : combo >= 10 ? 'hot' : combo >= 5 ? 'warm' : 'cool';
 
+  const milestoneId = milestoneFx?.id || 0;
+  const aegisFxId = aegisFx?.id || 0;
+  useLayoutEffect(() => {
+    if (milestoneId || aegisFxId) {
+      restartAnimation(comboPillRef.current);
+    }
+  }, [milestoneId, aegisFxId]);
+
+  const milestoneClass = milestoneFx ? `combo-pop-m${milestoneFx.milestone}` : '';
+  const aegisAnimClass = aegisFx ? `aegis-pill-${aegisFx.type}` : '';
+
   return (
     <div className="combo-strip">
-      <div className={`combo-pill heat-${heatTier}`}>
+      <div
+        ref={comboPillRef}
+        className={`combo-pill heat-${heatTier} ${comboShield ? 'has-aegis-ready' : ''} ${milestoneClass} ${aegisAnimClass}`}
+      >
         <span className="combo-count">{combo}x</span>
         <div className="combo-meta">
           <span className="combo-label">
@@ -65,4 +91,12 @@ ComboBanner.propTypes = {
   shieldCharge: PropTypes.number.isRequired,
   heroShield: PropTypes.number,
   shieldMax: PropTypes.number,
+  milestoneFx: PropTypes.shape({
+    id: PropTypes.number.isRequired,
+    milestone: PropTypes.number.isRequired,
+  }),
+  aegisFx: PropTypes.shape({
+    id: PropTypes.number.isRequired,
+    type: PropTypes.string.isRequired,
+  }),
 };

@@ -10,6 +10,7 @@ import {
 import { ID_FIRE } from '@/data/enchantments.js';
 import { AFFIX_COMBO_LIGHTNING, AFFIX_PERFECT_SHIELD } from '@/data/affixes.js';
 import { createInitialGameState } from '@/engine/gameStateFactory.js';
+import { createChestRevealState } from '@/engine/chestReveal.js';
 import { equipItemOnHero } from '@/engine/loot.js';
 import {
   applyStatUpgrade,
@@ -192,6 +193,8 @@ describe('storage', () => {
     const retreatSummaryState = retreatWithRunSummary(progressed);
     const cityReset = returnToCity(defeatSummaryState);
 
+    const chestState = createChestRevealState(progressed.hero, epicSword);
+
     for (const state of [
       male,
       female,
@@ -201,6 +204,7 @@ describe('storage', () => {
       victorySummaryState,
       retreatSummaryState,
       cityReset,
+      chestState,
     ]) {
       assertNoNonSerializableArtifacts(state);
       expect(JSON.parse(JSON.stringify(state))).toEqual(state);

@@ -1913,9 +1913,106 @@ export function playLowHpPulse(nowMs = Date.now()) {
   return true;
 }
 
-/* Celebration Confetti */
-export function playConfettiFirework() {
-  if (typeof window === 'undefined' || typeof window.confetti !== 'function') return;
+/* Interactive Chest Tap: tactile latch creak + ascending anticipation chime */
+const CHEST_TAP_BASE_FREQ = Object.freeze({
+  common: 392,
+  uncommon: 440,
+  rare: 523.25,
+  epic: 587.33,
+  legendary: 659.25,
+  perfectLegendary: 783.99,
+});
+
+export function playChestTapFeedback(rarity = 'common', tapIndex = 1, requiredTaps = 1) {
+  const safeReq = Math.max(1, requiredTaps || 1);
+  const safeTap = Math.max(1, Math.min(safeReq, tapIndex || 1));
+  const ratio = safeTap / safeReq;
+  const baseFreq = CHEST_TAP_BASE_FREQ[rarity] || CHEST_TAP_BASE_FREQ.common;
+  const pitch = baseFreq * (1 + ratio * 0.45);
+
+  const graph = getSfxGraph();
+  if (graph) {
+    // Tactile wood/iron latch knock
+    scheduleNoise(graph, graph.sfxGain, {
+      duration: 0.045,
+      gain: 0.11 + ratio * 0.05,
+      filterType: 'bandpass',
+      filterFreq: 1400 + ratio * 1200,
+      filterEndFreq: 700,
+      filterQ: 2.0,
+    });
+    scheduleTone(graph, graph.sfxGain, {
+      freq: 170 + ratio * 65,
+      endFreq: 95,
+      duration: 0.07,
+      type: 'triangle',
+      gain: 0.14,
+    });
+    // Rising rarity spark chime
+    scheduleTone(graph, graph.sfxGain, {
+      freq: pitch,
+      endFreq: pitch * 1.18,
+      startOffset: 0.015,
+      duration: 0.12,
+      type: 'sine',
+      gain: 0.13 + ratio * 0.04,
+    });
+  }
+  vibrate(Math.round(10 + ratio * 10));
+}
+
+/* Boss / Mini-Boss arena entrance impact cue */
+export function playBossEntryFeedback(isActBoss = true) {
+  const graph = getSfxGraph();
+  if (graph) {
+    scheduleTone(graph, graph.sfxGain, {
+      freq: isActBoss ? 92 : 112,
+      endFreq: isActBoss ? 36 : 48,
+      duration: isActBoss ? 0.42 : 0.26,
+      type: 'sine',
+      gain: isActBoss ? 0.26 : 0.19,
+      attack: 0.008,
+    });
+    scheduleTone(graph, graph.sfxGain, {
+      freq: isActBoss ? 146.83 : 196,
+      endFreq: isActBoss ? 110 : 146.83,
+      startOffset: 0.05,
+      duration: isActBoss ? 0.38 : 0.22,
+      type: 'sawtooth',
+      gain: isActBoss ? 0.12 : 0.09,
+      filterType: 'lowpass',
+      filterFreq: isActBoss ? 860 : 1050,
+    });
+  }
+  vibrate(isActBoss ? [24, 24, 38] : [16, 18]);
+}
+
+/* Motion accessibility check (respects prefers-reduced-motion) */
+export function prefersReducedMotion() {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  try {
+    return Boolean(window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  } catch {
+    return false;
+  }
+}
+
+export const CONFETTI_COOLDOWN_MS = 380;
+let lastConfettiAt = -Infinity;
+
+export function resetConfettiCooldown() {
+  lastConfettiAt = -Infinity;
+}
+
+/* Celebration Confetti (respects prefers-reduced-motion & prevents double-stacking) */
+export function playConfettiFirework(nowMs = Date.now()) {
+  if (typeof window === 'undefined' || typeof window.confetti !== 'function') return false;
+  if (prefersReducedMotion()) return false;
+  if (nowMs - lastConfettiAt < CONFETTI_COOLDOWN_MS) return false;
+
+  lastConfettiAt = nowMs;
   const fire = (ratio, opts) => {
     window.confetti({
       origin: { y: 0.72 },
@@ -1927,4 +2024,58 @@ export function playConfettiFirework() {
   fire(0.25, { spread: 70 });
   fire(0.3, { spread: 110, decay: 0.92, scalar: 0.85 });
   fire(0.15, { spread: 120, startVelocity: 40 });
+  return true;
 }
+
+/* Rarity-scaled confetti bursts for Interactive Loot Chest reveals (Rare+ only; Common/Uncommon use crisp CSS sparks) */
+const RARITY_CONFETTI_CONFIG = Object.freeze({
+  rare: Object.freeze({
+    colors: Object.freeze(['#3b82f6', '#93c5fd', '#e0f2fe', '#ffffff']),
+    bursts: Object.freeze([
+      Object.freeze({ particleCount: 40, spread: 58, startVelocity: 38, scalar: 0.88 }),
+    ]),
+  }),
+  epic: Object.freeze({
+    colors: Object.freeze(['#c084fc', '#e879f9', '#facc15', '#ffffff']),
+    bursts: Object.freeze([
+      Object.freeze({ particleCount: 48, spread: 55, startVelocity: 44, scalar: 0.92 }),
+      Object.freeze({ particleCount: 34, spread: 92, startVelocity: 34, decay: 0.92, scalar: 0.85 }),
+    ]),
+  }),
+  legendary: Object.freeze({
+    colors: Object.freeze(['#fb923c', '#f97316', '#facc15', '#fef08a', '#ffffff']),
+    bursts: Object.freeze([
+      Object.freeze({ particleCount: 58, spread: 48, startVelocity: 48 }),
+      Object.freeze({ particleCount: 48, spread: 86, startVelocity: 38, decay: 0.92 }),
+      Object.freeze({ particleCount: 34, spread: 118, startVelocity: 32, scalar: 0.88 }),
+    ]),
+  }),
+  perfectLegendary: Object.freeze({
+    colors: Object.freeze(['#facc15', '#fef08a', '#fb923c', '#c084fc', '#38bdf8', '#ffffff']),
+    bursts: Object.freeze([
+      Object.freeze({ particleCount: 68, spread: 44, startVelocity: 52 }),
+      Object.freeze({ particleCount: 56, spread: 80, startVelocity: 44 }),
+      Object.freeze({ particleCount: 50, spread: 112, decay: 0.92, scalar: 0.92 }),
+      Object.freeze({ particleCount: 38, spread: 130, startVelocity: 38, scalar: 0.85 }),
+    ]),
+  }),
+});
+
+export function playRarityConfetti(rarity = 'common', nowMs = Date.now()) {
+  const config = RARITY_CONFETTI_CONFIG[rarity];
+  if (!config) return false;
+  if (typeof window === 'undefined' || typeof window.confetti !== 'function') return false;
+  if (prefersReducedMotion()) return false;
+  if (nowMs - lastConfettiAt < CONFETTI_COOLDOWN_MS) return false;
+
+  lastConfettiAt = nowMs;
+  for (const burst of config.bursts) {
+    window.confetti({
+      origin: { y: 0.56 },
+      colors: [...config.colors],
+      ...burst,
+    });
+  }
+  return true;
+}
+

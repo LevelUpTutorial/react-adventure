@@ -22,8 +22,14 @@ export default function LootPopup({ show, hero, newItem, onEquip, onKeep }) {
   const newAffixes = newItem.affixes || [];
 
   return (
-    <div className="rpg-modal-backdrop">
-      <div className="rpg-modal loot-modal" role="dialog" aria-modal="true" aria-label={`New ${newItem.itemType}`}>
+    <div className="rpg-modal-backdrop loot-modal-backdrop">
+      <div
+        className={`rpg-modal loot-modal rarity-${newItem.itemRarity || 'common'}`}
+        style={{ '--rarity-color': newMeta.color, '--rarity-glow': newMeta.glow }}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`New ${newItem.itemType}`}
+      >
         <div
           className="rpg-modal-header"
           style={{ background: newMeta.bg }}

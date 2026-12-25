@@ -71,6 +71,23 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
     <div className="game-viewport" style={{ backgroundImage: bgUrl ? `url(${bgUrl})` : undefined }}>
       <div className="game-scrim" />
 
+      {/* Non-blocking Screen-Edge FX Layer (Low-HP Vignette, Hero Hit Jolt, Combo Milestone & Aegis Aura) */}
+      <div className="screen-edge-fx" aria-hidden="true">
+        <div className={`low-hp-vignette low-hp-${fx.lowHpMode || 'off'}`} />
+        {fx.edgeJolt && (
+          <div key={fx.edgeJolt.id} className={`edge-hit-jolt jolt-${fx.edgeJolt.intensity}`} />
+        )}
+        {fx.comboMilestoneFx && (
+          <div
+            key={fx.comboMilestoneFx.id}
+            className={`edge-combo-aura milestone-${fx.comboMilestoneFx.milestone}`}
+          />
+        )}
+        {fx.aegisFx && (
+          <div key={fx.aegisFx.id} className={`edge-aegis-flare flare-${fx.aegisFx.type}`} />
+        )}
+      </div>
+
       <main className={`game-shell ${isCity ? 'mode-city' : 'mode-combat'}`}>
         {/* Compact Top Bar */}
         <header className="top-hud">
@@ -181,6 +198,8 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
               shieldCharge={gameState.shield_charge}
               heroShield={gameState.hero.shield}
               shieldMax={heroStats.shield_max}
+              milestoneFx={fx.comboMilestoneFx}
+              aegisFx={fx.aegisFx}
             />
 
             <CombatArena
@@ -223,7 +242,7 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
       )}
 
       <UpgradeModal
-        show={modals.pendingUpgrades > 0 && !modals.activeStory}
+        show={modals.showUpgradeModal}
         level={gameState.hero.level}
         remainingPicks={modals.pendingUpgrades}
         upgrades={modals.upgradeOptions}
@@ -231,12 +250,14 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
       />
 
       <ChestRevealOverlay
-        loot={modals.chestReveal}
+        show={modals.showChestReveal}
+        chestState={modals.chestReveal}
+        onTap={actions.handleTapChest}
         onSkip={actions.handleSkipChest}
       />
 
       <LootPopup
-        show={Boolean(modals.pendingLoot && modals.pendingUpgrades === 0 && !modals.activeStory)}
+        show={modals.showLootPopup}
         hero={gameState.hero}
         newItem={modals.pendingLoot}
         onEquip={actions.handleEquipLoot}

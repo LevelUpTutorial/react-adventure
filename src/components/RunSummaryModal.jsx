@@ -59,7 +59,7 @@ export default function RunSummaryModal({
   const upgrades = Array.isArray(summary.equippedUpgrades) ? summary.equippedUpgrades : [];
 
   return (
-    <div className="rpg-modal-backdrop">
+    <div className={`rpg-modal-backdrop run-summary-backdrop ${meta.variant}`}>
       <div
         className={`rpg-modal run-summary-modal ${meta.variant}`}
         role="dialog"
@@ -67,6 +67,7 @@ export default function RunSummaryModal({
         aria-label={`Run Summary — ${meta.badge}`}
       >
         <div className={`rpg-modal-header run-summary-header ${meta.variant}`}>
+          {isVictory && <span className="run-summary-shimmer" aria-hidden="true" />}
           <div>
             <span className="run-summary-kicker">{meta.kicker}</span>
             <h3 className="rpg-modal-title">{summary.actName}</h3>

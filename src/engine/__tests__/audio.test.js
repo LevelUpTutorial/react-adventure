@@ -738,12 +738,43 @@ describe('procedural Web Audio engine (src/engine/audio.js)', () => {
     expect(() => audio.setSfxMuted(true)).not.toThrow();
   });
 
-  it('fires 4 confetti bursts when window.confetti is available', async () => {
+  it('synthesizes escalating chest tap SFX and boss/miniboss entry SFX while respecting sfxMuted', async () => {
+    const ctx = createMockAudioContext();
+    const vibrate = vi.fn();
+    vi.stubGlobal('window', { AudioContext: createConstructible(() => ctx) });
+    vi.stubGlobal('navigator', { vibrate });
+
+    const audio = await import('@/engine/audio.js');
+    const oscStart = ctx._oscillators.length;
+
+    audio.playChestTapFeedback('rare', 1, 2);
+    const firstTapOscs = ctx._oscillators.slice(oscStart);
+    expect(firstTapOscs.length).toBeGreaterThanOrEqual(2);
+
+    const oscMid = ctx._oscillators.length;
+    audio.playChestTapFeedback('perfectLegendary', 3, 4);
+    const higherTapOscs = ctx._oscillators.slice(oscMid);
+    expect(higherTapOscs[1].frequency.value).toBeGreaterThan(firstTapOscs[1].frequency.value);
+
+    const oscBeforeBoss = ctx._oscillators.length;
+    audio.playBossEntryFeedback(true);
+    audio.playBossEntryFeedback(false);
+    expect(ctx._oscillators.length).toBeGreaterThan(oscBeforeBoss + 2);
+
+    audio.setSfxMuted(true);
+    const mutedCount = ctx._oscillators.length;
+    audio.playChestTapFeedback('epic', 2, 3);
+    audio.playBossEntryFeedback(true);
+    expect(ctx._oscillators.length).toBe(mutedCount);
+  });
+
+  it('fires 4 confetti bursts when window.confetti is available, enforces cooldown, and respects prefers-reduced-motion', async () => {
     const confetti = vi.fn();
     vi.stubGlobal('window', { confetti });
 
     const audio = await import('@/engine/audio.js');
-    audio.playConfettiFirework();
+    expect(audio.prefersReducedMotion()).toBe(false);
+    expect(audio.playConfettiFirework(1000)).toBe(true);
 
     expect(confetti).toHaveBeenCalledTimes(4);
     expect(confetti).toHaveBeenNthCalledWith(1, {
@@ -770,5 +801,60 @@ describe('procedural Web Audio engine (src/engine/audio.js)', () => {
       startVelocity: 40,
       particleCount: 36,
     });
+
+    // Cooldown prevents double-stacking immediate back-to-back calls
+    expect(audio.playConfettiFirework(1100)).toBe(false);
+    expect(confetti).toHaveBeenCalledTimes(4);
+
+    // Reduced-motion preference suppresses confetti cleanly
+    vi.resetModules();
+    const reducedConfetti = vi.fn();
+    vi.stubGlobal('window', {
+      confetti: reducedConfetti,
+      matchMedia: vi.fn(() => ({ matches: true })),
+    });
+    const reducedAudio = await import('@/engine/audio.js');
+    expect(reducedAudio.prefersReducedMotion()).toBe(true);
+    expect(reducedAudio.playConfettiFirework(5000)).toBe(false);
+    expect(reducedAudio.playRarityConfetti('legendary', 6000)).toBe(false);
+    expect(reducedConfetti).not.toHaveBeenCalled();
+
+    // Throwing matchMedia falls back safely to false
+    vi.resetModules();
+    vi.stubGlobal('window', {
+      matchMedia: vi.fn(() => {
+        throw new Error('matchMedia unavailable');
+      }),
+    });
+    const safeAudio = await import('@/engine/audio.js');
+    expect(safeAudio.prefersReducedMotion()).toBe(false);
+  });
+
+  it('scales playRarityConfetti bursts cleanly by rarity and skips common/uncommon', async () => {
+    const confetti = vi.fn();
+    vi.stubGlobal('window', { confetti });
+
+    const audio = await import('@/engine/audio.js');
+    expect(audio.playRarityConfetti('common', 1000)).toBe(false);
+    expect(audio.playRarityConfetti('uncommon', 2000)).toBe(false);
+    expect(confetti).not.toHaveBeenCalled();
+
+    expect(audio.playRarityConfetti('rare', 3000)).toBe(true);
+    expect(confetti).toHaveBeenCalledTimes(1);
+
+    // Cooldown blocks immediate re-fire
+    expect(audio.playRarityConfetti('epic', 3100)).toBe(false);
+    expect(confetti).toHaveBeenCalledTimes(1);
+
+    audio.resetConfettiCooldown();
+    expect(audio.playRarityConfetti('epic', 3100)).toBe(true);
+    expect(confetti).toHaveBeenCalledTimes(3); // +2 bursts
+
+    expect(audio.playRarityConfetti('legendary', 4000)).toBe(true);
+    expect(confetti).toHaveBeenCalledTimes(6); // +3 bursts
+
+    expect(audio.playRarityConfetti('perfectLegendary', 5000)).toBe(true);
+    expect(confetti).toHaveBeenCalledTimes(10); // +4 bursts
   });
 });
+
