@@ -2,7 +2,7 @@
  * Keeps 60/120fps cooldown, hold-charge, burn DoT, and enemy archetype timers in mutable refs
  * (zero React re-render churn) while updating React state on discrete combat events. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { HITSTOP_MS, RUN_OUTCOMES, TIMING } from '../data/constants.js';
+import { HITSTOP_MS, LOW_HP_THRESHOLD_RATIO, RUN_OUTCOMES, TIMING } from '../data/constants.js';
 import {
   ARCHETYPE_COUNTER,
   ARCHETYPE_DISRUPTOR,
@@ -27,6 +27,8 @@ import {
 } from '../engine/combat.js';
 import { equipItemOnHero } from '../engine/loot.js';
 import {
+  GAUNTLET_MINIBOSS_INDEX,
+  GAUNTLET_TOTAL_ENCOUNTERS,
   applyStatUpgrade,
   createActiveEnemy,
   enterAct,
@@ -41,21 +43,39 @@ import {
 } from '../engine/progression.js';
 import { saveGameState } from '../engine/storage.js';
 import {
-  isAudioMuted,
+  isMusicMuted,
+  isSfxMuted,
+  playAegisSavedFeedback,
+  playAegisShatteredFeedback,
+  playCasterCastFeedback,
   playChargeReadyFeedback,
+  playChargeStartFeedback,
+  playComboMilestoneFeedback,
   playConfettiFirework,
+  playCounterStanceTelegraphFeedback,
   playDisruptionFeedback,
+  playEnchantmentSwapFeedback,
   playEnemyHitFeedback,
   playEnrageFeedback,
   playFollowupSpawnFeedback,
   playHitFeedback,
+  playLevelUpFeedback,
+  playLootDropFeedback,
+  playLowHpPulse,
   playMissFeedback,
   playParryFeedback,
   playParryWhiffFeedback,
+  playRunOutcomeFeedback,
   playShieldChargedFeedback,
   playShieldShatterFeedback,
   playSkillFeedback,
-  setAudioMuted,
+  playUpgradeConfirmFeedback,
+  resetLowHpPulseCooldown,
+  setMusicMuted,
+  setSfxMuted,
+  stopMusic,
+  unlockAudio,
+  updateMusicContext,
 } from '../engine/audio.js';
 
 const MAX_DT_MS = 80;
@@ -110,7 +130,8 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
   const [isEnchantmentOpen, setEnchantmentOpen] = useState(false);
   const [isSkillsOpen, setSkillsOpen] = useState(false);
   const [isCityConfirmOpen, setCityConfirmOpen] = useState(false);
-  const [isMuted, setMutedState] = useState(() => isAudioMuted());
+  const [sfxMutedState, setSfxMutedState] = useState(() => isSfxMuted());
+  const [musicMutedState, setMusicMutedState] = useState(() => isMusicMuted());
 
   // Combat juice & visual feedback state
   const [floatingTexts, setFloatingTexts] = useState([]);
@@ -151,6 +172,8 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
   isPausedRef.current = isPaused;
 
   const heroStats = useMemo(() => computeHeroStats(gameState.hero), [gameState.hero]);
+  const heroMaxHpRef = useRef(heroStats.health_full);
+  heroMaxHpRef.current = heroStats.health_full;
   const effectiveAttackSpeed = useMemo(
     () => getEffectiveAttackSpeed(
       heroStats.attack_speed,
@@ -169,6 +192,43 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     [heroStats, enemyTotalSpeed, gameState.parry_tight_active],
   );
   const location = useMemo(() => getLocationById(gameState.locationId), [gameState.locationId]);
+
+  const gauntletStep = gameState.gauntlet?.step || 0;
+  const gauntletTotal = gameState.gauntlet?.total || GAUNTLET_TOTAL_ENCOUNTERS;
+  const isMiniBoss = gameState.locationId !== CITY_ID && gauntletStep === GAUNTLET_MINIBOSS_INDEX;
+  const isActBoss = gameState.locationId !== CITY_ID && gauntletStep >= gauntletTotal;
+  const isLowHp = Boolean(
+    gameState.locationId !== CITY_ID
+    && gameState.hero.health > 0
+    && heroStats.health_full > 0
+    && gameState.hero.health / heroStats.health_full < LOW_HP_THRESHOLD_RATIO,
+  );
+
+  // Sync adaptive non-synced City / per-Act music grooves & boss/low-HP tension bed
+  useEffect(() => {
+    updateMusicContext({
+      locationId: gameState.locationId,
+      isMiniBoss,
+      isActBoss,
+      isLowHp,
+      isPaused: isPaused && gameState.locationId !== CITY_ID,
+    });
+  }, [gameState.locationId, isMiniBoss, isActBoss, isLowHp, isPaused]);
+
+  // Resume suspended Web Audio context cleanly on first user gesture and stop grooves on unmount
+  useEffect(() => {
+    const handleGestureUnlock = () => {
+      unlockAudio();
+    };
+    window.addEventListener('pointerdown', handleGestureUnlock, { passive: true });
+    window.addEventListener('keydown', handleGestureUnlock);
+    return () => {
+      window.removeEventListener('pointerdown', handleGestureUnlock);
+      window.removeEventListener('keydown', handleGestureUnlock);
+      stopMusic();
+      resetLowHpPulseCooldown();
+    };
+  }, []);
 
   const commitState = useCallback((nextState) => {
     stateRef.current = nextState;
@@ -403,13 +463,17 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
           pushFloatingText({ target: 'enemy', text: 'SLOWED', variant: 'slow', offsetY: -26, duration: 800 });
         }
 
+        if (ev.comboMilestone) {
+          playComboMilestoneFeedback(ev.comboMilestone);
+        }
+
         if (ev.shieldJustCharged) {
           playShieldChargedFeedback();
           pushFloatingText({ target: 'hero', text: 'AEGIS READY!', variant: 'shield', offsetY: -20, duration: 1100 });
         }
       } else if (ev.type === 'heroParry') {
         parryLockoutRef.current = 0;
-        playParryFeedback(ev.isCrit || ev.parriedHeavy);
+        playParryFeedback(ev.isCrit || ev.parriedHeavy, { isTight: Boolean(ev.wasTightParry) });
         hitstopRemainingRef.current = ev.parriedHeavy ? HITSTOP_MS.heavy : HITSTOP_MS.parry;
 
         if (ev.shieldBroken) playShieldShatterFeedback();
@@ -499,13 +563,24 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
           pushFloatingText({ target: 'enemy', text: 'SLOWED', variant: 'slow', offsetY: -26, duration: 800 });
         }
 
+        if (ev.comboMilestone) {
+          playComboMilestoneFeedback(ev.comboMilestone);
+        }
+
         if (ev.shieldJustCharged) {
           playShieldChargedFeedback();
           pushFloatingText({ target: 'hero', text: 'AEGIS READY!', variant: 'shield', offsetY: -40, duration: 1100 });
         }
       } else if (ev.type === 'heroSkill') {
-        playSkillFeedback(ev.isHeal);
+        playSkillFeedback(ev.isHeal, {
+          skillId: ev.skillId,
+          enchantmentId: nextState.hero.current_enchantment,
+        });
         if (ev.isHeal) {
+          const healedStats = computeHeroStats(nextState.hero);
+          if (healedStats.health_full > 0 && nextState.hero.health / healedStats.health_full >= LOW_HP_THRESHOLD_RATIO) {
+            resetLowHpPulseCooldown();
+          }
           pushBurst({ target: 'hero', variant: 'shield', duration: 480 });
           triggerBanner(
             ev.skillName.toUpperCase(),
@@ -524,6 +599,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
           if (ev.castInterrupted) {
             disruptionRemainingRef.current = 0;
             enemyArchetypeTimerRef.current = ENEMY_ARCHETYPE_TIMING.DISRUPTOR_COOLDOWN_MS;
+            playDisruptionFeedback(true);
           }
           if (ev.burnSeconds > 0) burnAccumulatorRef.current = 0;
           if (ev.justEnraged) playEnrageFeedback();
@@ -555,6 +631,9 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
           if (ev.burnSeconds > 0) {
             pushFloatingText({ target: 'enemy', text: `🔥 BURN ${ev.burnSeconds}s`, variant: 'reflect', offsetY: 24, duration: 880 });
           }
+          if (ev.comboMilestone) {
+            playComboMilestoneFeedback(ev.comboMilestone);
+          }
           if (ev.shieldJustCharged) {
             playShieldChargedFeedback();
             pushFloatingText({ target: 'hero', text: 'AEGIS READY!', variant: 'shield', offsetY: -40, duration: 1100 });
@@ -584,7 +663,16 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
       } else if (ev.type === 'counterReflected') {
         chargeStartRef.current = 0;
         chargeReadyChimedRef.current = false;
-        playEnemyHitFeedback(true);
+        playEnemyHitFeedback(true, { blockedByShield: ev.shieldAbsorbed > 0 && ev.hpDamage === 0 });
+        if (ev.shielded) playAegisSavedFeedback();
+        const postReflectStats = computeHeroStats(nextState.hero);
+        if (
+          nextState.hero.health > 0
+          && postReflectStats.health_full > 0
+          && nextState.hero.health / postReflectStats.health_full < LOW_HP_THRESHOLD_RATIO
+        ) {
+          playLowHpPulse();
+        }
         triggerEnemyAnim('heavy-attack', 300);
         triggerHeroAnim('heavy-hit', 300);
         triggerShake('medium', 240);
@@ -627,8 +715,23 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
         parryLockoutRef.current = 0;
         chargeStartRef.current = 0;
         chargeReadyChimedRef.current = false;
-        playEnemyHitFeedback(ev.isCrit || ev.isHeavySwing);
+        playEnemyHitFeedback(ev.isCrit || ev.isHeavySwing, {
+          blockedByShield: ev.shieldAbsorbed > 0 && ev.hpDamage === 0,
+        });
+        if (ev.aegisBroken) {
+          playAegisShatteredFeedback();
+        } else if (ev.shielded) {
+          playAegisSavedFeedback();
+        }
         if (ev.justEnraged) playEnrageFeedback();
+        const postHitStats = computeHeroStats(nextState.hero);
+        if (
+          nextState.hero.health > 0
+          && postHitStats.health_full > 0
+          && nextState.hero.health / postHitStats.health_full < LOW_HP_THRESHOLD_RATIO
+        ) {
+          playLowHpPulse();
+        }
         triggerEnemyAnim(ev.isCrit || ev.isHeavySwing ? 'heavy-attack' : 'attack', 280);
         triggerHeroAnim(ev.isCrit || ev.isHeavySwing ? 'heavy-hit' : 'hit', 280);
         triggerShake(ev.isHeavySwing ? 'heavy' : (ev.isCrit ? 'medium' : 'light'), 210);
@@ -695,6 +798,8 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
         chargeReadyChimedRef.current = false;
         disruptionRemainingRef.current = 0;
         burnAccumulatorRef.current = 0;
+        resetLowHpPulseCooldown();
+        playRunOutcomeFeedback(RUN_OUTCOMES.DEFEAT);
         setSkillsOpen(false);
         setEnchantmentOpen(false);
         setCityConfirmOpen(false);
@@ -719,6 +824,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
         });
 
         if (ev.actBossDefeated || ev.actChanged) {
+          playRunOutcomeFeedback(RUN_OUTCOMES.VICTORY);
           playConfettiFirework();
           triggerBanner(
             'GAUNTLET CLEARED!',
@@ -728,6 +834,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
         }
 
         if (ev.levelsGained > 0) {
+          playLevelUpFeedback();
           if (!ev.actBossDefeated && !ev.actChanged) {
             playConfettiFirework();
           }
@@ -735,6 +842,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
         }
 
         if (ev.loot) {
+          playLootDropFeedback(ev.loot.itemRarity);
           setChestReveal(ev.loot);
           if (chestTimerRef.current) clearTimeout(chestTimerRef.current);
           chestTimerRef.current = setTimeout(() => {
@@ -952,6 +1060,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
             if (enemyArchetypeTimerRef.current <= 0) {
               if (!liveEnemy.casting) {
                 enemyArchetypeTimerRef.current = ENEMY_ARCHETYPE_TIMING.DISRUPTOR_CAST_MS;
+                playCasterCastFeedback();
                 commitState({
                   ...stateRef.current,
                   hero: { ...stateRef.current.hero, attack_cooldown: heroCooldownRef.current },
@@ -990,6 +1099,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
             if (enemyArchetypeTimerRef.current <= 0) {
               if (liveEnemy.stance_state === 'idle') {
                 enemyArchetypeTimerRef.current = ENEMY_ARCHETYPE_TIMING.COUNTER_WARN_MS;
+                playCounterStanceTelegraphFeedback('warn');
                 commitState({
                   ...stateRef.current,
                   hero: { ...stateRef.current.hero, attack_cooldown: heroCooldownRef.current },
@@ -1003,6 +1113,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
                 chargeStartRef.current = 0;
                 chargeReadyChimedRef.current = false;
                 enemyArchetypeTimerRef.current = ENEMY_ARCHETYPE_TIMING.COUNTER_ACTIVE_MS;
+                playCounterStanceTelegraphFeedback('active');
                 commitState({
                   ...stateRef.current,
                   hero: { ...stateRef.current.hero, attack_cooldown: heroCooldownRef.current },
@@ -1026,6 +1137,17 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
                 });
               }
             }
+          }
+
+          // Subtle rate-limited heartbeat cue while actively fighting below 35% HP
+          const liveHero = stateRef.current.hero;
+          const liveMaxHp = heroMaxHpRef.current;
+          if (
+            liveHero.health > 0
+            && liveMaxHp > 0
+            && liveHero.health / liveMaxHp < LOW_HP_THRESHOLD_RATIO
+          ) {
+            playLowHpPulse();
           }
 
           // Advance hero cooldown
@@ -1125,6 +1247,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
       if (liveCd > windows.goodMax) {
         chargeStartRef.current = performance.now();
         chargeReadyChimedRef.current = false;
+        playChargeStartFeedback();
         return;
       }
     }
@@ -1149,7 +1272,10 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     if (isPausedRef.current) return;
     const cur = stateRef.current;
     if (!cur.hero.isInCombat || !cur.active_enemy) return;
-    if (parryLockoutRef.current > 0) return;
+    if (parryLockoutRef.current > 0) {
+      playParryWhiffFeedback({ isLockoutTap: true });
+      return;
+    }
 
     const stats = computeHeroStats(cur.hero);
     const liveEnemyCd = Math.max(0, enemyCooldownRef.current);
@@ -1194,12 +1320,15 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     chargeStartRef.current = 0;
     chargeReadyChimedRef.current = false;
     const nextState = selectHeroEnchantment(stateRef.current, enchantmentId);
+    playEnchantmentSwapFeedback(enchantmentId);
     commitState(nextState);
     setEnchantmentOpen(false);
     saveGameState(nextState);
   }, [commitState]);
 
   const handleTravelToAct = useCallback((actId) => {
+    unlockAudio();
+    resetLowHpPulseCooldown();
     const nextState = enterAct(stateRef.current, actId);
     encounterDelayRef.current = 0;
     parryLockoutRef.current = 0;
@@ -1229,6 +1358,8 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     chargeReadyChimedRef.current = false;
     disruptionRemainingRef.current = 0;
     burnAccumulatorRef.current = 0;
+    resetLowHpPulseCooldown();
+    playRunOutcomeFeedback(RUN_OUTCOMES.RETREAT);
     setCityConfirmOpen(false);
     setSkillsOpen(false);
     setEnchantmentOpen(false);
@@ -1244,6 +1375,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     chargeReadyChimedRef.current = false;
     disruptionRemainingRef.current = 0;
     burnAccumulatorRef.current = 0;
+    resetLowHpPulseCooldown();
     setCityConfirmOpen(false);
     setSkillsOpen(false);
     setEnchantmentOpen(false);
@@ -1263,6 +1395,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     const cur = stateRef.current;
     const updatedHero = applyStatUpgrade(cur.hero, upgradeKey, false);
     const nextState = { ...cur, hero: updatedHero };
+    playUpgradeConfirmFeedback();
     commitState(nextState);
 
     setPendingUpgrades((prev) => {
@@ -1280,6 +1413,9 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
   const handleAllocateStat = useCallback((upgradeKey) => {
     const cur = stateRef.current;
     const updatedHero = applyStatUpgrade(cur.hero, upgradeKey, true);
+    if (updatedHero !== cur.hero) {
+      playUpgradeConfirmFeedback();
+    }
     const nextState = { ...cur, hero: updatedHero };
     commitState(nextState);
   }, [commitState]);
@@ -1309,6 +1445,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     const cur = stateRef.current;
     const updatedHero = equipItemOnHero(cur.hero, pendingLoot);
     const nextState = recordRunEquippedUpgrade({ ...cur, hero: updatedHero }, pendingLoot);
+    playUpgradeConfirmFeedback();
     commitState(nextState);
     setPendingLoot(null);
     saveGameState(nextState);
@@ -1318,10 +1455,20 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     setPendingLoot(null);
   }, []);
 
-  const toggleMute = useCallback(() => {
-    setMutedState((prev) => {
+  const toggleSfxMute = useCallback(() => {
+    unlockAudio();
+    setSfxMutedState((prev) => {
       const next = !prev;
-      setAudioMuted(next);
+      setSfxMuted(next);
+      return next;
+    });
+  }, []);
+
+  const toggleMusicMute = useCallback(() => {
+    unlockAudio();
+    setMusicMutedState((prev) => {
+      const next = !prev;
+      setMusicMuted(next);
       return next;
     });
   }, []);
@@ -1366,8 +1513,10 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     parryWindowMs,
     location,
     isPaused,
-    isMuted,
-    toggleMute,
+    isSfxMuted: sfxMutedState,
+    isMusicMuted: musicMutedState,
+    toggleSfxMute,
+    toggleMusicMute,
     heroCooldownRef,
     heroAttackSpeedRef,
     enemyCooldownRef,

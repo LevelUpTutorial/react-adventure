@@ -1,4 +1,4 @@
-/* Compact Combo Escalation, Active Hero Shield Bar, & 100-Hit Combo Aegis HUD strip. */
+/* Compact Combo Escalation, Active Hero Shield Bar, & 50-Hit Combo Aegis HUD strip. */
 import PropTypes from 'prop-types';
 import { TIMING } from '../data/constants.js';
 import { getComboEscalation } from '../engine/combat.js';
@@ -14,7 +14,8 @@ export default function ComboBanner({
   const safeShield = Math.round(Math.max(0, heroShield || 0));
   const safeShieldMax = Math.max(1, shieldMax || 100);
   const shieldPct = Math.min(100, (safeShield / safeShieldMax) * 100);
-  const aegisPct = comboShield ? 100 : Math.min(100, (shieldCharge / TIMING.SHIELD_CHARGE_HITS) * 100);
+  const aegisThreshold = TIMING.SHIELD_CHARGE_HITS;
+  const aegisPct = comboShield ? 100 : Math.min(100, (shieldCharge / aegisThreshold) * 100);
 
   const heatTier = combo >= 25 ? 'blazing' : combo >= 10 ? 'hot' : combo >= 5 ? 'warm' : 'cool';
 
@@ -30,8 +31,8 @@ export default function ComboBanner({
             {comboShield
               ? '🛡 AEGIS READY'
               : tier > 0
-                ? `TIER ${tier} · AEGIS ${shieldCharge}/100`
-                : `${combo % 5}/5 TIER · ${shieldCharge}/100`}
+                ? `TIER ${tier} · AEGIS ${shieldCharge}/${aegisThreshold}`
+                : `${combo % 5}/5 TIER · ${shieldCharge}/${aegisThreshold}`}
           </span>
           <div className="aegis-mini-track" aria-hidden="true">
             <div

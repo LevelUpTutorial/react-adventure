@@ -82,7 +82,7 @@ export const STORIES = {
     content: [
       '<span class="fw-bold text-warning">Shifting Sweet Spots</span>: Tap <span class="fw-bold text-danger">STRIKE</span> in the <span class="fw-bold text-success">Good</span> zone or nail the <span class="fw-bold text-warning">Gold Center</span> for a <strong>PERFECT (+35% Dmg &amp; +15% Crit)</strong> hit. The zone shifts left or right after every strike!',
       '<span class="fw-bold text-info">Active Parry</span>: Watch the enemy’s attack bar. When their portrait flashes red/gold, tap <span class="fw-bold text-info">COUNTER</span> to <strong>Parry</strong> — negating damage, keeping your Combo, and unleashing a riposte!',
-      '<span class="fw-bold text-primary">Combo Escalation</span>: Every <span class="fw-bold text-warning">5x Combo</span> boosts damage by <strong>+25%</strong> and speeds up the cursor. Every <span class="fw-bold text-info">100 hits</span> charges a <strong>Combo Shield</strong>!',
+      '<span class="fw-bold text-primary">Combo Escalation</span>: Every <span class="fw-bold text-warning">5x Combo</span> boosts damage by <strong>+25%</strong> and speeds up the cursor. Every <span class="fw-bold text-info">50 hits</span> charges a <strong>Combo Aegis</strong>!',
     ],
     onCloseKey: 'onClose_STORY_DIALOG_TUTORIAL1',
   },

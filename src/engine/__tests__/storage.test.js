@@ -20,7 +20,15 @@ import {
   stageRunSummary,
   syncActiveRun,
 } from '@/engine/progression.js';
-import { isSaveCompatible, loadGameState, saveGameState } from '@/engine/storage.js';
+import {
+  AUDIO_PREFS_STORAGE_KEY,
+  DEFAULT_AUDIO_PREFERENCES,
+  isSaveCompatible,
+  loadAudioPreferences,
+  loadGameState,
+  saveAudioPreferences,
+  saveGameState,
+} from '@/engine/storage.js';
 
 function createMemoryStorage() {
   const store = new Map();
@@ -197,5 +205,42 @@ describe('storage', () => {
       assertNoNonSerializableArtifacts(state);
       expect(JSON.parse(JSON.stringify(state))).toEqual(state);
     }
+  });
+
+  it('persists and loads split SFX/Music audio preferences without touching hero save slots', () => {
+    expect(loadAudioPreferences()).toEqual(DEFAULT_AUDIO_PREFERENCES);
+
+    saveAudioPreferences({ sfxMuted: true, musicMuted: false });
+    expect(mockStorage.setItem).toHaveBeenCalledWith(
+      AUDIO_PREFS_STORAGE_KEY,
+      JSON.stringify({ sfxMuted: true, musicMuted: false }),
+    );
+    expect(loadAudioPreferences()).toEqual({ sfxMuted: true, musicMuted: false });
+
+    saveAudioPreferences({ sfxMuted: false, musicMuted: true });
+    expect(loadAudioPreferences()).toEqual({ sfxMuted: false, musicMuted: true });
+
+    // Hero save slots remain untouched and compatible with SAVE_COMPATIBILITY = 3
+    expect(SAVE_COMPATIBILITY).toBe(3);
+    expect(loadGameState(GENDER_MALE)).toBeNull();
+    expect(loadGameState(GENDER_FEMALE)).toBeNull();
+  });
+
+  it('handles missing localStorage, corrupted audio prefs JSON, and storage errors safely', () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    mockStorage._store.set(AUDIO_PREFS_STORAGE_KEY, '{bad-json');
+    expect(loadAudioPreferences()).toEqual(DEFAULT_AUDIO_PREFERENCES);
+    expect(errSpy).toHaveBeenCalledTimes(1);
+
+    mockStorage.setItem.mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+    saveAudioPreferences({ sfxMuted: true, musicMuted: true });
+    expect(errSpy).toHaveBeenCalledTimes(2);
+
+    vi.stubGlobal('localStorage', undefined);
+    expect(loadAudioPreferences()).toEqual(DEFAULT_AUDIO_PREFERENCES);
+    expect(() => saveAudioPreferences({ sfxMuted: true, musicMuted: false })).not.toThrow();
   });
 });

@@ -96,6 +96,10 @@ export const HERO_ARCHETYPES = {
   },
 };
 
+export const COMBO_AEGIS_THRESHOLD = 50;
+export const COMBO_MILESTONES = Object.freeze([15, 25, 50]);
+export const LOW_HP_THRESHOLD_RATIO = 0.35;
+
 /* Active timing combat, dynamic sweet-spot, parry, combo escalation & hero mechanics */
 export const TIMING = {
   DEFAULT_CENTER_RATIO: 0.28,
@@ -134,7 +138,7 @@ export const TIMING = {
   MAX_PARRY_WINDOW_MS: 420,
   TIGHT_PARRY_WINDOW_MULT: 0.6, // Two-state Parry: landing a Parry narrows the next window to 60% (single step)
   PARRY_LOCKOUT_MS: 550,
-  SHIELD_CHARGE_HITS: 100, // 100 consecutive hits = 1 stored Combo Aegis (max 1)
+  SHIELD_CHARGE_HITS: COMBO_AEGIS_THRESHOLD, // 50 consecutive hits = 1 stored Combo Aegis (max 1)
 };
 
 /* Hitstop (brief combat freeze in ms for snappy tactile feel) */

@@ -560,7 +560,7 @@ describe('returnToCity & enterAct', () => {
       ...state,
       attack_combo: 12,
       combo_shield: true,
-      shield_charge: 64,
+      shield_charge: 34,
       parry_tight_active: true,
       followup_active: true,
       disruption: { type: 'shrink' },

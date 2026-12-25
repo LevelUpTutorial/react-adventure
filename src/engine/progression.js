@@ -637,7 +637,7 @@ export function runOnCloseStory(state, key) {
 }
 
 /* Returning to City restores 100% HP and allows free stat/gear management,
- * while resetting the current Act gauntlet, run tracking, and Run Summary state. */
+ * while resetting the current Act gauntlet, run tracking, 50-hit Combo Aegis, and Run Summary state. */
 export function returnToCity(state) {
   const stats = computeHeroStats(state.hero);
   const prevActId = state.locationId && state.locationId !== CITY_ID ? state.locationId : null;

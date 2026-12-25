@@ -39,7 +39,7 @@ export default function CityConfirmModal({
             )}
           </div>
           <p className="city-confirm-note">
-            Returning to City restores 100% HP and unlocks free stat respec, but resets your current Act gauntlet progress and Combo streak.
+            Returning to City restores 100% HP and unlocks free stat respec, but resets your current Act gauntlet progress, Combo streak, and 50-hit Combo Aegis.
           </p>
         </div>
 

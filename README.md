@@ -14,7 +14,7 @@ A mobile-first browser active-timing rhythm-RPG built with React and Vite, optim
    - **Stat Ceilings & Crit Overflow**: Parry Agility (`evade_chance`) caps at `50%`, Damage Reduction caps at `85%`, and Crit Chance above `100%` converts `1:1` into bonus **Crit Damage** so gear swaps and upgrades are never wasted.
 3. **Active Two-Way Rhythm Combat**:
    - **Center-Converging Clash Bar & Dynamic Sweet Spots**: Both Hero **STRIKE** (left → center) and Enemy **PARRY** (right → center) timing tracks converge on a single glowing central clash reticle right above the action buttons. The **Good** (cyan/green) and **Perfect** (gold) zones shift dynamically after every strike so you can never zone out on a static spot. Perfect strikes grant **+35% damage**, **+15% crit chance**, hitstop freeze-frame, slash bursts, and haptic feedback.
-   - **Combo Escalation & 100-Hit Combo Aegis**: Every **5x Combo** tier increases cursor tempo in exchange for **+25% bonus damage per tier**. Every `100` consecutive hits charges a **Combo Aegis** (max 1 stored) that saves your Combo once on a Normal miss or unparried Normal hit (reset on City retreat).
+   - **Combo Escalation & 50-Hit Combo Aegis**: Every **5x Combo** tier increases cursor tempo in exchange for **+25% bonus damage per tier** (with milestone audio stings at **15x**, **25x**, and **50x**). Every `50` consecutive hits charges a **Combo Aegis** (max 1 stored) that saves your Combo once on a Normal miss or unparried Normal hit (reset on City retreat).
    - **Two-State Active Parry (`NORMAL` vs `TIGHT`) & Riposte**: Watch the right **PARRY** lane of the Clash Bar—when the enemy pulse enters the warm amber/red zone against the center reticle, their portrait flashes red/gold and **COUNTER** lights up. Landing a Parry negates incoming damage, preserves/advances Combo, triggers a Riposte strike, and narrows the next Parry window into the **TIGHT** state (`60%` width, floored at `140ms`; single step with no further compounding). Missing a **TIGHT** parry deals hit damage, consumes an active Combo Aegis if charged, and resets the Parry window back to **NORMAL** while keeping your `attack_combo` intact; missing a **NORMAL** parry resets Combo (unless saved by Combo Aegis). Tight Parry also resets to Normal on enemy defeat, encounter transition, returning to City, or hero defeat.
 4. **Enemy Archetypes**:
    - **🛡 Armored**: Starts with an Armor Shield bar (`50%` HP damage reduction on strikes and Combo Lightning) until broken by Perfect (Gold) hits, Good shield-breaking hits, Heavy Strikes, or Breaker skills (breaking shield grants full unreduced HP damage).
@@ -34,13 +34,17 @@ A mobile-first browser active-timing rhythm-RPG built with React and Vite, optim
      - `PARRY_STAGGER`: capped at `1000ms` total
      - `COMBO_LIGHTNING`: capped at `250%` Attack (mitigated by active Armored shields)
      - `PARRY_BURN`: highest base duration + `1s` per extra piece, capped at `8s`
+6. **Procedural Web Audio SFX, Per-Act Grooves & Split Audio Controls**:
+   - **100% Procedural Web Audio API**: Synthesizes all combat cues (Hero slashes vs dull Enemy impacts, Normal vs higher-pitched Tight Parry chimes, Parry lockout clacks, Shield shatters, 50-hit Combo Aegis charged/saved/shattered, Duelist Double-Beat chimes, Vanguard Heavy Charge whoosh + slam, Caster & Counter-Stance telegraphs, Enchantment swaps, Skill stings, rarity-scaled Loot chimes, `15x/25x/50x` Combo milestones, Level-Up/Upgrade chimes, and Victory/Defeat/Retreat cadences) routed through separate **SFX** and **Music** gain buses into a soft compressor/limiter.
+   - **Adaptive Non-Synced Per-Act Grooves**: Calm sparse ambient bed in **City Hub** plus distinct key/scale/bass/percussion grooves across **Acts 1–8** (intentionally decoupled from `ClashTimingBar` cursor speed). Automatically layers faster tension hi-hats, sub-pulse, and an opened filter during **Mini-Boss (`5/10`)**, **Act Boss (`10/10`)**, and **Low HP (`< 35%` Max HP)** alongside a rate-limited heartbeat cue.
+   - **Split SFX & Music HUD Toggles**: Independent `>= 40px` **SFX** and **Music** toggle buttons in the top HUD persist preferences in `localStorage` (`react-adventure-audio-prefs`) without affecting save compatibility.
 
 ## Tech Stack
 
 - **UI**: React 18, custom mobile-first CSS (`100dvh` locked combat viewport, pointer-captured touch & hold controls)
 - **Build Tool**: Vite (`@` alias → `./src`, `import.meta.glob` centralized asset loader)
-- **Audio & Feedback**: Web Audio synth chimes + combat sound effects + `navigator.vibrate` haptics + `canvas-confetti`
-- **Persistence**: `localStorage` (`react-adventure-male`, `react-adventure-female`, save compatibility v3)
+- **Audio & Feedback**: 100% procedural Web Audio API SFX & adaptive per-Act grooves (split SFX/Music buses + soft limiter) + `navigator.vibrate` haptics + `canvas-confetti`
+- **Persistence**: `localStorage` (`react-adventure-male`, `react-adventure-female`, save compatibility v3; `react-adventure-audio-prefs` for SFX/Music mute preferences)
 - **Testing & Linting**: Vitest + `@vitest/coverage-v8`, ESLint 9 (flat config), GitHub Actions CI
 
 ## Getting Started
@@ -62,7 +66,7 @@ npm run dev
 
 ## Deployment & Branching
 
-- **Production deployments**: Vercel builds and deploys from the `main` branch (not `master`).
+- **Production deployments**: Vercel builds and deploys from `main` branch (not `master`).
 - **Pull requests**: Always branch from `main` and open/merge PRs into `main` unless specified otherwise.
 
 ## Project Structure
@@ -75,11 +79,11 @@ npm run dev
     ├── App.jsx                          # Title screen, Vanguard/Duelist picker, save slots
     ├── App.css / index.css              # Mobile-first dark-fantasy UI & combat VFX keyframes
     ├── assets/
-    │   ├── index.js                     # Centralized Vite glob loader for all images & sounds
+    │   ├── index.js                     # Centralized Vite glob loader for all images & legacy clips
     │   ├── images/                      # Hero sprites, 8 Acts of enemies/bosses, items, backgrounds
-    │   └── sounds/                      # sword-hit.ogg, sword-hit-armor.wav
+    │   └── sounds/                      # Legacy sword-hit.ogg, sword-hit-armor.wav
     ├── data/                            # Immutable static game data
-    │   ├── constants.js                 # Save v3, hero classes, timing/parry/escalation, run outcomes/causes
+    │   ├── constants.js                 # Save v3, hero classes, 50-hit Aegis, timing/parry/escalation, run outcomes/causes
     │   ├── locations.js                 # City + Acts 1–8 metadata & portrait/widescreen backgrounds
     │   ├── enchantments.js              # Declarative Fire / Ice / Lightning / None definitions
     │   ├── skills.js                    # Declarative Combo-Spending Skills (5x / 8x / 10x Combo)
@@ -91,17 +95,17 @@ npm run dev
     │   └── stories.js                   # Narrative & tutorial dialogs
     ├── engine/                          # Pure, DOM-free game logic
     │   ├── gameStateFactory.js          # Fresh state creation, activeRun init + derived `computeHeroStats`
-    │   ├── combat.js                    # Dynamic timing, Parry, Heavy/Double-Beat, Archetypes, Skills, death causes
+    │   ├── combat.js                    # Dynamic timing, Parry, Heavy/Double-Beat, Archetypes, Skills, milestones, death causes
     │   ├── loot.js                      # Pure loot & affix rolls, pity counters, equipment swaps
     │   ├── progression.js               # XP curve, Act Gauntlet scheduler, unified Run Summary & City reset
-    │   ├── storage.js                   # localStorage save/load + compatibility validation
-    │   └── audio.js                     # Sound clips, Web Audio synth chimes, haptics, confetti
+    │   ├── storage.js                   # localStorage save/load, compatibility v3 & split audio prefs persistence
+    │   └── audio.js                     # 100% procedural Web Audio SFX, City + Acts 1–8 grooves, tension, haptics, confetti
     ├── hooks/
-    │   └── useGameEngine.js             # rAF delta-time loop, sub-ms touch/hold timing, archetype AI
+    │   └── useGameEngine.js             # rAF delta-time loop, sub-ms touch/hold timing, archetype AI, adaptive music wiring
     └── components/                      # Focused, mobile-first React components
-        ├── GameShell.jsx                # Top HUD (with Encounter X/10 pill), layout & modal wiring
+        ├── GameShell.jsx                # Top HUD (Encounter X/10 pill, split SFX/Music toggles), layout & modal wiring
         ├── CityHub.jsx                  # Hero summary, inventory trigger, 10-fight Act Gauntlet grid
-        ├── ComboBanner.jsx              # 5x Escalation tier pill, 100-hit Aegis & active Shield bar
+        ├── ComboBanner.jsx              # 5x Escalation tier pill, 50-hit Aegis & active Shield bar
         ├── CombatArena.jsx              # Fighters, HP/Shield bars, Archetype/Status badges, bottom banner
         ├── ClashTimingBar.jsx           # 60/120fps rAF center-converging Strike & Parry clash bar
         ├── CombatControls.jsx           # Zero-latency tap/hold Strike, Counter, Enchant/City/Skills & XP dock

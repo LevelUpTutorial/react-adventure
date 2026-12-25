@@ -50,7 +50,7 @@ export default function CityHub({
       <div className="acts-section">
         <div className="acts-section-head">
           <h3 className="acts-heading">Choose Act Gauntlet</h3>
-          <span className="acts-subnote">❤ Full HP Restored · 10 Encounters per Act</span>
+          <span className="acts-subnote">❤ Full HP · 10 Fights/Act · 🛡 50-Hit Aegis</span>
         </div>
         <div className="acts-grid">
           {ACTS.map((act) => {

@@ -8,6 +8,7 @@ import {
   HERO_ARCHETYPES,
 } from './data/constants.js';
 import { getHeroNeutralImage, img } from './assets/index.js';
+import { unlockAudio } from './engine/audio.js';
 import { isSaveCompatible, loadGameState } from './engine/storage.js';
 import GameShell from './components/GameShell.jsx';
 
@@ -37,12 +38,14 @@ export default function App() {
   }, []);
 
   const handleStartNew = () => {
+    unlockAudio();
     setSelectedSave(null);
     setInGame(true);
   };
 
   const handleContinue = (save) => {
     if (!isSaveCompatible(save)) return;
+    unlockAudio();
     setSelectedSave(save);
     setGender(save.hero.gender);
     setHeroName(save.hero.name || DEFAULT_NAME);

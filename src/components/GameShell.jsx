@@ -27,8 +27,10 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
     parryWindowMs,
     location,
     isPaused,
-    isMuted,
-    toggleMute,
+    isSfxMuted,
+    isMusicMuted,
+    toggleSfxMute,
+    toggleMusicMute,
     heroCooldownRef,
     heroAttackSpeedRef,
     enemyCooldownRef,
@@ -86,15 +88,70 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
                 {isBossStep ? ' · BOSS' : (isMiniBossStep ? ' · ELITE' : '')}
               </span>
             )}
-            <button
-              type="button"
-              className="hud-icon-btn"
-              onClick={toggleMute}
-              aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
-              title={isMuted ? 'Unmute audio' : 'Mute audio'}
-            >
-              {isMuted ? '🔇' : '🔊'}
-            </button>
+            <div className="hud-audio-group" role="group" aria-label="Audio controls">
+              <button
+                type="button"
+                className={`hud-audio-toggle ${isSfxMuted ? 'is-muted' : 'is-active'}`}
+                onClick={toggleSfxMute}
+                aria-pressed={!isSfxMuted}
+                aria-label={isSfxMuted ? 'Unmute sound effects' : 'Mute sound effects'}
+                title={isSfxMuted ? 'SFX: Off (tap to enable)' : 'SFX: On (tap to mute)'}
+              >
+                <svg className="hud-audio-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor" />
+                  {isSfxMuted ? (
+                    <path
+                      d="M16 9l5 6M21 9l-5 6"
+                      stroke="currentColor"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                    />
+                  ) : (
+                    <>
+                      <path
+                        d="M16.5 8.5a4.5 4.5 0 010 7"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                      />
+                      <path
+                        d="M19.2 6a8 8 0 010 12"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                      />
+                    </>
+                  )}
+                </svg>
+                <span className="hud-audio-label">SFX</span>
+              </button>
+              <button
+                type="button"
+                className={`hud-audio-toggle ${isMusicMuted ? 'is-muted' : 'is-active'}`}
+                onClick={toggleMusicMute}
+                aria-pressed={!isMusicMuted}
+                aria-label={isMusicMuted ? 'Unmute music' : 'Mute music'}
+                title={isMusicMuted ? 'Music: Off (tap to enable)' : 'Music: On (tap to mute)'}
+              >
+                <svg className="hud-audio-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    d="M9 17.5a2.5 2.5 0 11-2-2.45V6.5l11-2v9.55a2.5 2.5 0 11-2-2.45V7.9l-7 1.27v8.33z"
+                    fill="currentColor"
+                  />
+                  {isMusicMuted && (
+                    <path
+                      d="M4 4l16 16"
+                      stroke="currentColor"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                    />
+                  )}
+                </svg>
+                <span className="hud-audio-label">Music</span>
+              </button>
+            </div>
             {isCity && onExitToTitle && (
               <button
                 type="button"

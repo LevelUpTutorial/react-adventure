@@ -2,9 +2,10 @@
  * Handles dynamic shifting Perfect / Good / Miss sweet spots, 5x Combo Escalation,
  * Active Parry & Riposte Counter-Attacks, Vanguard Heavy Charge & Parry Shield,
  * Duelist Double-Beat follow-ups, all 5 Enemy Archetypes, Combo-Spending Skills,
- * Trigger-Based Gear Affixes, Burn DoT ticks, and 100-hit Combo Aegis. */
+ * Trigger-Based Gear Affixes, Burn DoT ticks, and 50-hit Combo Aegis. */
 import {
   CAUSE_OF_DEATH,
+  COMBO_MILESTONES,
   MIN_ATTACK_SPEED,
   RUN_OUTCOMES,
   STUN_RULES,
@@ -145,12 +146,26 @@ export function getParryWindowMs(heroStats, enemyTotalSpeed, isTight = false) {
   return Math.max(TIMING.MIN_PARRY_WINDOW_MS, Math.min(targetWindow, maxForEnemy));
 }
 
+export function getCrossedComboMilestone(prevCombo, nextCombo) {
+  const prev = Math.max(0, prevCombo || 0);
+  const next = Math.max(0, nextCombo || 0);
+  for (let i = COMBO_MILESTONES.length - 1; i >= 0; i -= 1) {
+    const milestone = COMBO_MILESTONES[i];
+    if (prev < milestone && next >= milestone) {
+      return milestone;
+    }
+  }
+  return 0;
+}
+
 export function applyComboHit(state, extraCombo = 0) {
-  const prevTier = getComboEscalation(state.attack_combo).tier;
+  const prevCombo = state.attack_combo || 0;
+  const prevTier = getComboEscalation(prevCombo).tier;
   const gain = 1 + Math.max(0, extraCombo || 0);
-  const nextCombo = state.attack_combo + gain;
+  const nextCombo = prevCombo + gain;
   const nextTier = getComboEscalation(nextCombo).tier;
   const bestCombo = Math.max(state.best_combo || 0, nextCombo);
+  const comboMilestone = getCrossedComboMilestone(prevCombo, nextCombo);
 
   let comboShield = Boolean(state.combo_shield);
   let shieldCharge = state.shield_charge || 0;
@@ -172,6 +187,7 @@ export function applyComboHit(state, extraCombo = 0) {
     shieldCharge,
     shieldJustCharged,
     tierUp: nextTier > prevTier ? nextTier : 0,
+    comboMilestone,
   };
 }
 
@@ -771,6 +787,7 @@ export function resolveHeroStrike(state, { timingTier, isHeavy = false }) {
       isCrit,
       combo: comboResult.nextCombo,
       tierUp: comboResult.tierUp,
+      comboMilestone: comboResult.comboMilestone,
       appliedSlow,
       appliedStun,
       shieldJustCharged: comboResult.shieldJustCharged,
@@ -889,6 +906,7 @@ export function resolveHeroParry(state, { inWindow }) {
         : 0,
       combo: comboResult.nextCombo,
       tierUp: comboResult.tierUp,
+      comboMilestone: comboResult.comboMilestone,
       shieldGained,
       shieldBroken,
       castInterrupted,
@@ -1035,6 +1053,7 @@ export function resolveHeroSkill(state, skillId) {
   let nextComboShield = Boolean(state.combo_shield);
   let nextShieldCharge = state.shield_charge || 0;
   let shieldJustCharged = false;
+  let comboMilestone = 0;
 
   if (shieldBroken && affixes.shieldBreakCombo > 0) {
     shieldBreakComboBonus = affixes.shieldBreakCombo;
@@ -1051,6 +1070,7 @@ export function resolveHeroSkill(state, skillId) {
     nextComboShield = bonusComboResult.comboShield;
     nextShieldCharge = bonusComboResult.shieldCharge;
     shieldJustCharged = bonusComboResult.shieldJustCharged;
+    comboMilestone = bonusComboResult.comboMilestone;
   }
 
   const nextSpeed = getEffectiveAttackSpeed(stats.attack_speed, remainingCombo, false);
@@ -1091,6 +1111,7 @@ export function resolveHeroSkill(state, skillId) {
       castInterrupted: hexCleared && (Boolean(state.disruption) || Boolean(state.active_enemy.casting)),
       justEnraged,
       combo: remainingCombo,
+      comboMilestone,
       refunded,
       shieldJustCharged,
     },

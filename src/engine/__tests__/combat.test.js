@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   CAUSE_OF_DEATH,
+  COMBO_AEGIS_THRESHOLD,
   GENDER_FEMALE,
   GENDER_MALE,
   MIN_ATTACK_SPEED,
@@ -43,6 +44,7 @@ import {
   evaluateTiming,
   getComboEscalation,
   getComboMultiplierPercent,
+  getCrossedComboMilestone,
   getEffectiveAttackSpeed,
   getParryWindowMs,
   getTimingWindows,
@@ -189,7 +191,10 @@ describe('combo escalation & timing helpers', () => {
     expect(getParryWindowMs({ parry_window_ms: 180 }, 1500, true)).toBe(TIMING.MIN_PARRY_WINDOW_MS);
   });
 
-  it('tracks combo hits, tier ups, 100-hit Combo Aegis charge, and miss protection', () => {
+  it('tracks combo hits, tier ups, 50-hit Combo Aegis charge, 15x/25x/50x milestones, and miss protection', () => {
+    expect(COMBO_AEGIS_THRESHOLD).toBe(50);
+    expect(TIMING.SHIELD_CHARGE_HITS).toBe(50);
+
     const start = { attack_combo: 4, best_combo: 4, combo_shield: false, shield_charge: 4 };
     const hit5 = applyComboHit(start);
     expect(hit5).toEqual({
@@ -199,33 +204,63 @@ describe('combo escalation & timing helpers', () => {
       shieldCharge: 5,
       shieldJustCharged: false,
       tierUp: 1,
+      comboMilestone: 0,
     });
 
-    const charge = applyComboHit({
-      attack_combo: 99,
-      best_combo: 99,
+    // 49 hits does NOT charge Combo Aegis yet
+    const hit49 = applyComboHit({
+      attack_combo: 48,
+      best_combo: 48,
       combo_shield: false,
-      shield_charge: 99,
+      shield_charge: 48,
+    });
+    expect(hit49).toEqual({
+      nextCombo: 49,
+      bestCombo: 49,
+      comboShield: false,
+      shieldCharge: 49,
+      shieldJustCharged: false,
+      tierUp: 0,
+      comboMilestone: 0,
+    });
+
+    // 50th consecutive hit charges Combo Aegis and crosses 50x milestone
+    const charge = applyComboHit({
+      attack_combo: 49,
+      best_combo: 49,
+      combo_shield: false,
+      shield_charge: 49,
     });
     expect(charge).toEqual({
-      nextCombo: 100,
-      bestCombo: 100,
+      nextCombo: 50,
+      bestCombo: 50,
       comboShield: true,
       shieldCharge: 0,
       shieldJustCharged: true,
-      tierUp: 20,
+      tierUp: 10,
+      comboMilestone: 50,
     });
+
+    // 15x and 25x milestone crossing checks (including multi-combo jumps)
+    expect(getCrossedComboMilestone(14, 15)).toBe(15);
+    expect(getCrossedComboMilestone(23, 27)).toBe(25);
+    expect(getCrossedComboMilestone(10, 52)).toBe(50);
+    expect(getCrossedComboMilestone(15, 16)).toBe(0);
+    expect(getCrossedComboMilestone(undefined, 0)).toBe(0);
+    expect(applyComboHit({ attack_combo: 14, best_combo: 14, combo_shield: false, shield_charge: 14 }).comboMilestone).toBe(15);
+    expect(applyComboHit({ attack_combo: 24, best_combo: 24, combo_shield: false, shield_charge: 24 }).comboMilestone).toBe(25);
 
     // When shield already charged, shieldCharge stays at 0
     const shieldedHit = applyComboHit({
-      attack_combo: 100,
-      best_combo: 100,
+      attack_combo: 50,
+      best_combo: 50,
       combo_shield: true,
       shield_charge: 0,
     });
     expect(shieldedHit.comboShield).toBe(true);
     expect(shieldedHit.shieldCharge).toBe(0);
     expect(shieldedHit.shieldJustCharged).toBe(false);
+    expect(shieldedHit.comboMilestone).toBe(0);
 
     // Extra combo parameter
     expect(applyComboHit({ attack_combo: 1, best_combo: 1, combo_shield: false, shield_charge: 1 }, 3).nextCombo).toBe(5);
@@ -1046,11 +1081,11 @@ describe('audit fixes & balance mechanics regressions', () => {
     expect(res.nextState.active_enemy.enraged).toBe(true);
   });
 
-  it('routes Skill shield-break combo through applyComboHit to advance shield_charge and charge Combo Aegis', () => {
+  it('routes Skill shield-break combo through applyComboHit to advance shield_charge and charge 50-hit Combo Aegis', () => {
     Math.random.mockReturnValue(0.99);
     let state = makeCombatState(GENDER_MALE, 'WILD_BOAR', {
       attack_combo: 10,
-      shield_charge: 97,
+      shield_charge: 47,
       combo_shield: false,
     });
     state = withAffixes(state, [
@@ -1355,6 +1390,39 @@ describe('Run Summary combat tracking & causeOfDeath specificity', () => {
       enemyId: 'A8B2_THE_ECLIPSE_AVATAR',
       causeOfDeath: null,
     });
+  });
+
+  it('emits 15x, 25x, and 50x comboMilestone events and charges 50-hit Aegis on heroHit and heroParry', () => {
+    const base = makeCombatState(GENDER_MALE, 'WILD_BOAR', {
+      attack_combo: 14,
+      shield_charge: 14,
+      combo_shield: false,
+    });
+    base.active_enemy.health = 5000;
+    base.active_enemy.health_full = 5000;
+
+    const hit15 = resolveHeroStrike(base, { timingTier: 'good' });
+    expect(hit15.events[0].combo).toBe(15);
+    expect(hit15.events[0].comboMilestone).toBe(15);
+    expect(hit15.events[0].shieldJustCharged).toBe(false);
+
+    const parry25 = resolveHeroParry(
+      { ...base, attack_combo: 24, shield_charge: 24 },
+      { inWindow: true },
+    );
+    expect(parry25.events[0].combo).toBe(25);
+    expect(parry25.events[0].comboMilestone).toBe(25);
+    expect(parry25.events[0].shieldJustCharged).toBe(false);
+
+    const hit50 = resolveHeroStrike(
+      { ...base, attack_combo: 49, shield_charge: 49 },
+      { timingTier: 'perfect' },
+    );
+    expect(hit50.events[0].combo).toBe(50);
+    expect(hit50.events[0].comboMilestone).toBe(50);
+    expect(hit50.events[0].shieldJustCharged).toBe(true);
+    expect(hit50.nextState.combo_shield).toBe(true);
+    expect(hit50.nextState.shield_charge).toBe(0);
   });
 });
 
