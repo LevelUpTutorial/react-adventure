@@ -158,6 +158,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
   const [isInventoryOpen, setInventoryOpen] = useState(false);
   const [isSkillsOpen, setSkillsOpen] = useState(false);
   const [isCityConfirmOpen, setCityConfirmOpen] = useState(false);
+  const [isGuideOpen, setGuideOpen] = useState(false);
   const [sfxMutedState, setSfxMutedState] = useState(() => isSfxMuted());
   const [musicMutedState, setMusicMutedState] = useState(() => isMusicMuted());
 
@@ -220,6 +221,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     || isInventoryOpen
     || isSkillsOpen
     || isCityConfirmOpen
+    || isGuideOpen
     || Boolean(gameState.lastRunSummary),
   );
   const isPausedRef = useRef(isPaused);
@@ -1132,6 +1134,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
         playRunOutcomeFeedback(RUN_OUTCOMES.DEFEAT);
         setSkillsOpen(false);
         setCityConfirmOpen(false);
+        setGuideOpen(false);
         triggerHeroAnim('defeat', HERO_DEFEAT_TRANSITION_MS + 100);
         triggerHeroFlash('heavy-hit', 300);
         triggerEdgeJolt('heavy', 320);
@@ -1755,6 +1758,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     chillRemainingRef.current = 0;
     burnAccumulatorRef.current = 0;
     setCityConfirmOpen(false);
+    setGuideOpen(false);
     commitState(nextState);
   }, [clearTransientOverlays, commitState]);
 
@@ -1762,6 +1766,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     chargeStartRef.current = 0;
     chargeReadyChimedRef.current = false;
     setSkillsOpen(false);
+    setGuideOpen(false);
     setCityConfirmOpen(true);
   }, []);
 
@@ -1781,6 +1786,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     playRunOutcomeFeedback(RUN_OUTCOMES.RETREAT);
     setCityConfirmOpen(false);
     setSkillsOpen(false);
+    setGuideOpen(false);
     const nextState = retreatWithRunSummary(stateRef.current);
     commitState(nextState);
     saveGameState(nextState);
@@ -1798,6 +1804,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     clearTransientOverlays();
     setCityConfirmOpen(false);
     setSkillsOpen(false);
+    setGuideOpen(false);
     commitState(nextState);
     saveGameState(nextState);
   }, [clearTransientOverlays, commitState]);
@@ -1917,6 +1924,17 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     });
   }, []);
 
+  const handleToggleGuide = useCallback(() => {
+    setGuideOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        chargeStartRef.current = 0;
+        chargeReadyChimedRef.current = false;
+      }
+      return next;
+    });
+  }, []);
+
   // Optional desktop keyboard shortcuts (Space = Strike, C/Shift = Parry, Q/W/E = Fire/Ice/Lightning, 1-4 = Skills)
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -2004,6 +2022,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
       isInventoryOpen,
       isSkillsOpen,
       isCityConfirmOpen,
+      isGuideOpen,
       showRunSummary,
       runSummary: gameState.lastRunSummary,
     },
@@ -2029,6 +2048,8 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
       handleKeepLoot,
       setInventoryOpen,
       setSkillsOpen,
+      setGuideOpen,
+      handleToggleGuide,
     },
   };
 }

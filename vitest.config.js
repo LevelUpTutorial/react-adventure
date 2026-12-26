@@ -17,6 +17,7 @@ export default mergeConfig(
           'src/data/enemyArchetypes.js',
           'src/data/items.js',
           'src/data/locations.js',
+          'src/data/mechanicsGuide.js',
           'src/data/skills.js',
         ],
         exclude: ['src/**/__tests__/**'],

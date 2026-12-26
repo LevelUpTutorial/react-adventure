@@ -16,6 +16,7 @@ import LootPopup from './LootPopup.jsx';
 import CharacterInventoryDialog from './CharacterInventoryDialog.jsx';
 import CityConfirmModal from './CityConfirmModal.jsx';
 import RunSummaryModal from './RunSummaryModal.jsx';
+import MechanicsGuideModal from './MechanicsGuideModal.jsx';
 
 export default function GameShell({ heroName, gender, savedGameState, onExitToTitle }) {
   const {
@@ -88,12 +89,12 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
       </div>
 
       <main className={`game-shell ${isCity ? 'mode-city' : 'mode-combat'}`}>
-        {/* Compact Top Bar: Full Act Title + Encounter Pill + Icon-Only Audio Pills */}
+        {/* Compact Top Bar: Full Act Title + Encounter Pill + Icon-Only Audio & Guide Pills */}
         <header className="top-hud">
           <div className="top-hud-left">
             <div className="top-hud-location">
               <span className="location-dot" />
-              <span className="location-title">{location.name}</span>
+              <span className="location-title" title={location.name}>{location.name}</span>
             </div>
             {!isCity && (
               <span
@@ -168,6 +169,17 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
                 </svg>
               </button>
             </div>
+            <button
+              type="button"
+              className={`hud-guide-toggle ${modals.isGuideOpen ? 'is-open' : ''}`}
+              onClick={actions.handleToggleGuide}
+              aria-label="Mechanics guide"
+              aria-expanded={modals.isGuideOpen}
+              aria-haspopup="dialog"
+              title="Mechanics guide"
+            >
+              ?
+            </button>
             {isCity && onExitToTitle && (
               <button
                 type="button"
@@ -287,6 +299,12 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
         show={modals.showRunSummary}
         summary={modals.runSummary}
         onReturnToCity={actions.handleFinalizeReturnToCity}
+      />
+
+      <MechanicsGuideModal
+        show={modals.isGuideOpen}
+        isInCombat={!isCity}
+        onClose={() => actions.setGuideOpen(false)}
       />
     </div>
   );

@@ -1,0 +1,511 @@
+/* Constant-driven, ultra-brief Mechanics Guide builder.
+ * Derives every displayed balance value directly from src/data/* constants at call time
+ * so guide copy never drifts from live combat, affix, skill, or gauntlet rules. */
+
+import {
+  AFFIX_CAPS,
+  COMBO_AEGIS_THRESHOLD,
+  COMBO_MILESTONES,
+  CRIT_OVERFLOW_TO_DAMAGE_RATIO,
+  GENDER_FEMALE,
+  GENDER_MALE,
+  HERO_ARCHETYPES,
+  MAX_CRIT_CHANCE,
+  MAX_DAMAGE_REDUCTION,
+  MAX_EVADE_CHANCE,
+  MIN_ATTACK_SPEED,
+  RUN_OUTCOMES,
+  RUN_SUMMARY_INPUT_GUARD_MS,
+  STUN_RULES,
+  TIMING,
+} from '@/data/constants.js';
+import {
+  COMBAT_ENCHANTMENT_LIST,
+  DEFAULT_ENCHANTMENT,
+  ENCHANTMENTS,
+  ENCHANTMENT_RULES,
+  ID_FIRE,
+  ID_ICE,
+  ID_LIGHTNING,
+} from '@/data/enchantments.js';
+import { SKILL_LIST } from '@/data/skills.js';
+import { RARITY_AFFIX_COUNT } from '@/data/affixes.js';
+import {
+  ACT_GAUNTLET_META,
+  GAUNTLET_MINIBOSS_INDEX,
+  GAUNTLET_TOTAL_ENCOUNTERS,
+} from '@/data/encounters.js';
+import {
+  ARCHETYPE_ARMORED,
+  ARCHETYPE_COUNTER,
+  ARCHETYPE_DISRUPTOR,
+  ARCHETYPE_ENRAGER,
+  ARCHETYPE_FLURRY,
+  ENEMY_ARCHETYPE_META,
+  ENEMY_ARCHETYPE_TIMING,
+} from '@/data/enemyArchetypes.js';
+import { ITEM_SLOT_KEYS, RARITY_META } from '@/data/items.js';
+
+const INITIAL_TIMING_AEGIS = TIMING?.SHIELD_CHARGE_HITS;
+
+export const GUIDE_TAB_IDS = Object.freeze({
+  RHYTHM: 'rhythm',
+  ELEMENTS: 'elements',
+  ENEMIES: 'enemies',
+  LOOT: 'loot',
+});
+
+function numOr(value, fallback) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function formatMsToSec(ms) {
+  const sec = Number((ms / 1000).toFixed(2));
+  return `${sec}s`;
+}
+
+function formatMult(mult) {
+  return `${Number(mult.toFixed(2))}×`;
+}
+
+function formatRatio(ratio) {
+  const clean = Number(ratio.toFixed(2));
+  return clean === 1 ? '1:1' : `1:${clean}`;
+}
+
+function formatActRange(startNum, endNum) {
+  return startNum === endNum ? `Act ${startNum}` : `Acts ${startNum}–${endNum}`;
+}
+
+function summarizeGauntlets(actGauntletMeta, fallbackTotal, fallbackMiniBoss) {
+  const entries = Object.entries(actGauntletMeta || {})
+    .map(([actId, meta]) => {
+      const match = /^act(\d+)$/i.exec(actId);
+      const actNum = match ? Number(match[1]) : 0;
+      return {
+        actNum,
+        total: numOr(meta?.total, fallbackTotal),
+        miniBossIndex: numOr(meta?.miniBossIndex, fallbackMiniBoss),
+      };
+    })
+    .filter((item) => item.actNum > 0)
+    .sort((a, b) => a.actNum - b.actNum);
+
+  if (entries.length === 0) {
+    const total = numOr(fallbackTotal, 10);
+    const mini = numOr(fallbackMiniBoss, 5);
+    return {
+      lengthsLabel: `${total}`,
+      breakdownLabel: `Mini-Boss ${mini}/${total}, Boss ${total}/${total}`,
+    };
+  }
+
+  const distinctTotals = [...new Set(entries.map((entry) => entry.total))];
+  const groups = [];
+  for (const entry of entries) {
+    const prev = groups[groups.length - 1];
+    if (
+      prev
+      && prev.total === entry.total
+      && prev.miniBossIndex === entry.miniBossIndex
+      && prev.endNum + 1 === entry.actNum
+    ) {
+      prev.endNum = entry.actNum;
+    } else {
+      groups.push({
+        startNum: entry.actNum,
+        endNum: entry.actNum,
+        total: entry.total,
+        miniBossIndex: entry.miniBossIndex,
+      });
+    }
+  }
+
+  const breakdownLabel = groups
+    .map((group) => (
+      `${formatActRange(group.startNum, group.endNum)}: ${group.total}`
+      + ` (Mini-Boss ${group.miniBossIndex}/${group.total}, Boss ${group.total}/${group.total})`
+    ))
+    .join('; ');
+
+  return {
+    lengthsLabel: distinctTotals.join(' / '),
+    breakdownLabel,
+  };
+}
+
+function resolveAegisThreshold(constantsOverride) {
+  if (constantsOverride) {
+    if (constantsOverride.COMBO_AEGIS_THRESHOLD !== undefined) {
+      return numOr(constantsOverride.COMBO_AEGIS_THRESHOLD, 50);
+    }
+    if (constantsOverride.TIMING?.SHIELD_CHARGE_HITS !== undefined) {
+      return numOr(constantsOverride.TIMING.SHIELD_CHARGE_HITS, 50);
+    }
+    return 50;
+  }
+
+  // Reflect direct mutations to the live TIMING object as well as mocked COMBO_AEGIS_THRESHOLD
+  if (TIMING?.SHIELD_CHARGE_HITS !== undefined && TIMING.SHIELD_CHARGE_HITS !== INITIAL_TIMING_AEGIS) {
+    return numOr(TIMING.SHIELD_CHARGE_HITS, 50);
+  }
+  return numOr(COMBO_AEGIS_THRESHOLD ?? TIMING?.SHIELD_CHARGE_HITS, 50);
+}
+
+/**
+ * Builds the tabbed Mechanics Guide purely from live game constants.
+ * Optional `sources` overrides allow deterministic testing of custom or partial constant sets.
+ */
+export function buildMechanicsGuide(sources = {}) {
+  const c = sources.constants || null;
+  const timing = c?.TIMING ?? TIMING;
+  const archetypes = c?.HERO_ARCHETYPES ?? HERO_ARCHETYPES;
+  const affixCaps = c?.AFFIX_CAPS ?? AFFIX_CAPS;
+  const stunRules = c?.STUN_RULES ?? STUN_RULES;
+  const runOutcomes = c?.RUN_OUTCOMES ?? RUN_OUTCOMES;
+  const comboMilestones = Array.isArray(c?.COMBO_MILESTONES) ? c.COMBO_MILESTONES : COMBO_MILESTONES;
+
+  const enchRules = sources.enchantments?.ENCHANTMENT_RULES ?? ENCHANTMENT_RULES;
+  const enchMap = sources.enchantments?.ENCHANTMENTS ?? ENCHANTMENTS;
+  const enchList = sources.enchantments?.COMBAT_ENCHANTMENT_LIST ?? COMBAT_ENCHANTMENT_LIST;
+  const defaultEnchId = sources.enchantments?.DEFAULT_ENCHANTMENT ?? DEFAULT_ENCHANTMENT;
+
+  const skillList = sources.skills?.SKILL_LIST ?? SKILL_LIST;
+  const rarityAffixCount = sources.affixes?.RARITY_AFFIX_COUNT ?? RARITY_AFFIX_COUNT;
+  const actGauntletMeta = sources.encounters?.ACT_GAUNTLET_META ?? ACT_GAUNTLET_META;
+  const fallbackTotal = sources.encounters?.GAUNTLET_TOTAL_ENCOUNTERS ?? GAUNTLET_TOTAL_ENCOUNTERS;
+  const fallbackMiniBoss = sources.encounters?.GAUNTLET_MINIBOSS_INDEX ?? GAUNTLET_MINIBOSS_INDEX;
+
+  const enemyMeta = sources.enemyArchetypes?.ENEMY_ARCHETYPE_META ?? ENEMY_ARCHETYPE_META;
+  const enemyTiming = sources.enemyArchetypes?.ENEMY_ARCHETYPE_TIMING ?? ENEMY_ARCHETYPE_TIMING;
+  const itemSlotKeys = sources.items?.ITEM_SLOT_KEYS ?? ITEM_SLOT_KEYS;
+  const rarityMeta = sources.items?.RARITY_META ?? RARITY_META;
+
+  // --- Rhythm & Classes constants ---
+  const goodHalfMs = numOr(timing?.GOOD_HALF_MS, 135);
+  const perfectHalfMs = numOr(timing?.PERFECT_HALF_MS, 48);
+  const perfectDmgPct = Math.round((numOr(timing?.PERFECT_DAMAGE_MULT, 1.35) - 1) * 100);
+  const perfectCritBonus = numOr(timing?.PERFECT_CRIT_BONUS, 15);
+
+  const escalationStep = numOr(timing?.ESCALATION_STEP_COMBO, 5);
+  const escalationDmgPct = numOr(timing?.ESCALATION_DMG_PER_TIER, 25);
+  const escalationSpeedPct = Math.round(numOr(timing?.ESCALATION_SPEED_PER_TIER, 0.07) * 100);
+  const milestonesLabel = (comboMilestones && comboMilestones.length > 0 ? comboMilestones : [15, 25, 50])
+    .map((m) => `${m}x`)
+    .join('/');
+
+  const aegisHits = resolveAegisThreshold(c);
+
+  const counterMult = formatMult(numOr(timing?.COUNTER_DAMAGE_MULT, 1.3));
+  const tightPct = Math.round(numOr(timing?.TIGHT_PARRY_WINDOW_MULT, 0.6) * 100);
+  const minParryMs = numOr(timing?.MIN_PARRY_WINDOW_MS, 130);
+  const parryLockoutMs = numOr(timing?.PARRY_LOCKOUT_MS, 550);
+
+  const vanguard = archetypes?.[GENDER_MALE] || {};
+  const duelist = archetypes?.[GENDER_FEMALE] || {};
+  const vanguardTitle = vanguard.title || 'Vanguard';
+  const vanguardRole = vanguard.roleTag || 'Breaker';
+  const vanguardHp = numOr(vanguard.base_health, 416);
+  const vanguardCd = numOr(vanguard.attack_speed, 1540);
+  const vanguardParry = numOr(vanguard.parry_window_ms, 265);
+  const heavyChargeMs = numOr(timing?.HEAVY_CHARGE_MS, 240);
+  const heavyStaggerMs = numOr(timing?.HEAVY_STAGGER_MS, 480);
+
+  const duelistTitle = duelist.title || 'Duelist';
+  const duelistRole = duelist.roleTag || 'Striker';
+  const duelistHp = numOr(duelist.base_health, 264);
+  const duelistCd = numOr(duelist.attack_speed, 1260);
+  const duelistParry = numOr(duelist.parry_window_ms, 215);
+  const followupMs = numOr(timing?.FOLLOWUP_DURATION_MS, 680);
+
+  // --- Enchantments & Skills constants ---
+  const enchantStrip = (Array.isArray(enchList) && enchList.length > 0 ? enchList : [])
+    .map((entry) => entry.icon || entry.label)
+    .join(' | ') || '🔥 | ❄️ | ⚡';
+  const defaultEnchLabel = enchMap?.[defaultEnchId]?.label || defaultEnchId || 'Fire';
+
+  const firePiercePct = Math.round(numOr(enchRules?.FIRE_SHIELD_PIERCE_HP_RATIO, 0.3) * 100);
+  const fireShieldPct = Math.round(numOr(enchRules?.FIRE_SHIELD_DAMAGE_RATIO, 0.75) * 100);
+  const fireBurnMax = numOr(enchRules?.FIRE_BURN_MAX_STACKS, 5);
+  const fireBurnSec = numOr(enchRules?.FIRE_BURN_DURATION_SEC, 4);
+
+  const iceSlowPerStack = numOr(enchRules?.ICE_CHILL_SLOW_PCT_PER_STACK, 10);
+  const iceMaxStacks = numOr(enchRules?.ICE_CHILL_MAX_STACKS, 4);
+  const iceMaxSlowPct = iceSlowPerStack * iceMaxStacks;
+  const iceChillSec = formatMsToSec(numOr(enchRules?.ICE_CHILL_DURATION_MS, 4000));
+  const iceBrittlePct = Math.round((numOr(enchRules?.ICE_BRITTLE_DAMAGE_MULT, 1.2) - 1) * 100);
+
+  const lightningCdMs = numOr(enchRules?.LIGHTNING_ATTACK_SPEED_BONUS_MS, 150);
+  const lightningPerfectCombo = numOr(enchRules?.LIGHTNING_PERFECT_COMBO_BONUS, 1);
+  const interruptStunMs = numOr(stunRules?.INTERRUPT_STUN_BONUS_MS, 750);
+
+  const skillsSummary = (Array.isArray(skillList) && skillList.length > 0 ? skillList : [])
+    .map((skill) => `${skill.name} (${skill.comboCost}x)`)
+    .join(', ') || 'Combo Skills';
+
+  const maxStuns = numOr(stunRules?.MAX_STUNS_PER_ENCOUNTER, 3);
+  const stunImmunityTurns = numOr(stunRules?.IMMUNITY_TURNS_AFTER_STUN, 1);
+  const stunDrPct = Math.round(numOr(stunRules?.DR_DURATION_MULT_PER_STUN, 0.5) * 100);
+
+  // --- Enemies & Gauntlets constants ---
+  const armorRedPct = Math.round((1 - numOr(enemyTiming?.ARMOR_DAMAGE_MULT, 0.5)) * 100);
+  const flurryGapMs = numOr(enemyTiming?.FLURRY_GAP_MS, 540);
+  const disruptorCastSec = formatMsToSec(numOr(enemyTiming?.DISRUPTOR_CAST_MS, 1450));
+  const disruptorHexSec = formatMsToSec(numOr(enemyTiming?.DISRUPTOR_HEX_DURATION_MS, 4800));
+  const counterActiveSec = formatMsToSec(numOr(enemyTiming?.COUNTER_ACTIVE_MS, 2000));
+  const enragerFasterPct = Math.round((1 - numOr(enemyTiming?.ENRAGER_SPEED_MULT, 0.76)) * 100);
+  const enragerHeavyMinMs = numOr(enemyTiming?.ENRAGER_HEAVY_WINDUP_MIN_MS, 1450);
+  const enragerHeavyMaxMs = numOr(enemyTiming?.ENRAGER_HEAVY_WINDUP_MAX_MS, 1800);
+  const enragerHeavyMult = formatMult(numOr(enemyTiming?.ENRAGER_HEAVY_DMG_MULT, 1.6));
+
+  const gauntletSummary = summarizeGauntlets(actGauntletMeta, fallbackTotal, fallbackMiniBoss);
+
+  // --- Loot, Caps & Run Flow constants ---
+  const slotCount = Object.keys(itemSlotKeys || {}).length || 6;
+  const rarityCount = Object.keys(rarityMeta || {}).length || 6;
+  const uncommonAffixes = numOr(rarityAffixCount?.uncommon, 1);
+  const epicAffixes = numOr(rarityAffixCount?.epic, 2);
+
+  const skillRefundPct = Math.round(numOr(affixCaps?.SKILL_REFUND_COST_RATIO, 0.5) * 100);
+  const parryStaggerMs = numOr(affixCaps?.PARRY_STAGGER_MS, 1000);
+  const comboLightningPct = numOr(affixCaps?.COMBO_LIGHTNING_PCT, 250);
+  const parryBurnSec = numOr(affixCaps?.PARRY_BURN_SEC, 8);
+
+  const maxCritPct = numOr(c ? c.MAX_CRIT_CHANCE : MAX_CRIT_CHANCE, 100);
+  const critOverflowLabel = formatRatio(
+    numOr(c ? c.CRIT_OVERFLOW_TO_DAMAGE_RATIO : CRIT_OVERFLOW_TO_DAMAGE_RATIO, 1),
+  );
+  const maxEvadePct = numOr(c ? c.MAX_EVADE_CHANCE : MAX_EVADE_CHANCE, 50);
+  const maxDrPct = numOr(c ? c.MAX_DAMAGE_REDUCTION : MAX_DAMAGE_REDUCTION, 85);
+  const minAttackSpeedMs = numOr(c ? c.MIN_ATTACK_SPEED : MIN_ATTACK_SPEED, 350);
+
+  const outcomeList = [
+    runOutcomes?.VICTORY || 'victory',
+    runOutcomes?.DEFEAT || 'defeat',
+    runOutcomes?.RETREAT || 'retreat',
+  ].join(' / ');
+  const inputGuardMs = numOr(c ? c.RUN_SUMMARY_INPUT_GUARD_MS : RUN_SUMMARY_INPUT_GUARD_MS, 600);
+
+  const fireMeta = enchMap?.[ID_FIRE] || { icon: '🔥', label: 'Fire', accent: '#f97316' };
+  const iceMeta = enchMap?.[ID_ICE] || { icon: '❄️', label: 'Ice', accent: '#38bdf8' };
+  const lightningMeta = enchMap?.[ID_LIGHTNING] || { icon: '⚡', label: 'Lightning', accent: '#facc15' };
+
+  return [
+    {
+      id: GUIDE_TAB_IDS.RHYTHM,
+      label: 'Rhythm',
+      icon: '⚔',
+      items: [
+        {
+          id: 'strike-timing',
+          badge: 'STRIKE',
+          title: 'Sweet Spots',
+          accent: '#facc15',
+          summary: `Tap STRIKE in Good (±${goodHalfMs}ms) or Perfect (±${perfectHalfMs}ms) for +${perfectDmgPct}% damage and +${perfectCritBonus}% Crit as the zone shifts.`,
+        },
+        {
+          id: 'combo-escalation',
+          badge: `${escalationStep}x TIER`,
+          title: 'Combo Escalation',
+          accent: '#fb923c',
+          summary: `Every ${escalationStep}x Combo adds +${escalationDmgPct}% damage and +${escalationSpeedPct}% cursor tempo, with surge milestones at ${milestonesLabel}.`,
+        },
+        {
+          id: 'combo-aegis',
+          badge: `${aegisHits} HITS`,
+          title: 'Combo Aegis',
+          accent: '#38bdf8',
+          summary: `Landing ${aegisHits} hits stores a Combo Aegis that prevents a Normal Combo reset and clears on City return.`,
+        },
+        {
+          id: 'active-parry',
+          badge: 'PARRY',
+          title: 'Normal → Tight Parry',
+          accent: '#facc15',
+          summary: `Parrying deals a ${counterMult} Riposte and narrows the next window to Tight (${tightPct}%, min ${minParryMs}ms); missing Tight deals damage, spends charged Aegis, and resets to Normal keeping Combo, while missing Normal resets Combo.`,
+        },
+        {
+          id: 'parry-lockout',
+          badge: `${parryLockoutMs}ms`,
+          title: 'Parry Lockout',
+          accent: '#f87171',
+          summary: `Tapping COUNTER too early triggers a ${parryLockoutMs}ms lockout before you can parry again.`,
+        },
+        {
+          id: 'class-vanguard',
+          badge: vanguardRole.toUpperCase(),
+          title: vanguardTitle,
+          accent: '#60a5fa',
+          summary: `${vanguardTitle} (${vanguardHp} HP, ${vanguardCd}ms CD, ${vanguardParry}ms Parry): hold STRIKE ${heavyChargeMs}ms for a shield-breaking Heavy (+${heavyStaggerMs}ms stagger) and gain Parry Shield.`,
+        },
+        {
+          id: 'class-duelist',
+          badge: duelistRole.toUpperCase(),
+          title: duelistTitle,
+          accent: '#e879f9',
+          summary: `${duelistTitle} (${duelistHp} HP, ${duelistCd}ms CD, ${duelistParry}ms Parry): Perfect hits open a ${followupMs}ms Double-Beat bonus strike that never breaks Combo if skipped.`,
+        },
+      ],
+    },
+    {
+      id: GUIDE_TAB_IDS.ELEMENTS,
+      label: 'Elements',
+      icon: '🔥',
+      items: [
+        {
+          id: 'enchant-swap',
+          badge: '1-TAP',
+          title: 'Live Element Swap',
+          accent: '#94a3b8',
+          summary: `Tap ${enchantStrip} (or Q/W/E) mid-fight to switch elements without pausing or resetting your Strike bar (starts on ${defaultEnchLabel}).`,
+        },
+        {
+          id: 'enchant-fire',
+          badge: `${fireMeta.icon} ${fireMeta.label.toUpperCase()}`,
+          title: 'Fire (Anti-Shield)',
+          accent: fireMeta.accent || '#f97316',
+          summary: `Pierces ${firePiercePct}% HP and deals ${fireShieldPct}% shield damage on armored foes, stacking Burn up to ${fireBurnMax}× (${fireBurnSec}s) that ignores shields.`,
+        },
+        {
+          id: 'enchant-ice',
+          badge: `${iceMeta.icon} ${iceMeta.label.toUpperCase()}`,
+          title: 'Ice (Anti-Flurry)',
+          accent: iceMeta.accent || '#38bdf8',
+          summary: `Stacks Chill (-${iceSlowPerStack}% speed/hit, max -${iceMaxSlowPct}% for ${iceChillSec}) and triggers Brittle (+${iceBrittlePct}% all damage) at ${iceMaxStacks}×.`,
+        },
+        {
+          id: 'enchant-lightning',
+          badge: `${lightningMeta.icon} ${lightningMeta.label.toUpperCase()}`,
+          title: 'Lightning (Interrupt)',
+          accent: lightningMeta.accent || '#facc15',
+          summary: `Interrupts and stuns channeling Heavy Slams or Hexes (+${interruptStunMs}ms), trims cooldown by -${lightningCdMs}ms, and adds +${lightningPerfectCombo} Combo on Perfect hits.`,
+        },
+        {
+          id: 'combo-skills',
+          badge: 'SKILLS',
+          title: 'Combo Skills',
+          accent: '#22c55e',
+          summary: `Spend Combo on ${skillsSummary} for elemental bursts, sustain, armor-piercing crits, or guaranteed shield-shatter stuns.`,
+        },
+        {
+          id: 'anti-stunlock',
+          badge: `MAX ${maxStuns}`,
+          title: 'Anti-Stunlock',
+          accent: '#c084fc',
+          summary: `Enemies cap at ${maxStuns} stuns per fight, gain ${stunImmunityTurns}-cycle immunity after each stun, and scale extra stun delay by ${stunDrPct}% DR.`,
+        },
+      ],
+    },
+    {
+      id: GUIDE_TAB_IDS.ENEMIES,
+      label: 'Enemies',
+      icon: '🛡',
+      items: [
+        {
+          id: 'archetype-armored',
+          badge: enemyMeta?.[ARCHETYPE_ARMORED]?.badge || '🛡 ARMORED',
+          title: 'Armored',
+          accent: enemyMeta?.[ARCHETYPE_ARMORED]?.color || '#fbbf24',
+          summary: `Cuts non-Fire HP damage by ${armorRedPct}% until its Armor Shield breaks via Fire, Heavy/Perfect hits, or Breaker skills.`,
+        },
+        {
+          id: 'archetype-flurry',
+          badge: enemyMeta?.[ARCHETYPE_FLURRY]?.badge || '⚔ FLURRY',
+          title: 'Flurry',
+          accent: enemyMeta?.[ARCHETYPE_FLURRY]?.color || '#38bdf8',
+          summary: `Unleashes rapid multi-beat bursts (${flurryGapMs}ms gap) needing chained Parries, slowed up to -${iceMaxSlowPct}% by Ice Chill.`,
+        },
+        {
+          id: 'archetype-disruptor',
+          badge: enemyMeta?.[ARCHETYPE_DISRUPTOR]?.badge || '🔮 CASTER',
+          title: 'Disruptor / Caster',
+          accent: enemyMeta?.[ARCHETYPE_DISRUPTOR]?.color || '#c084fc',
+          summary: `Channels a ${disruptorCastSec} Hex that shrinks your Perfect zone for ${disruptorHexSec} unless interrupted by Lightning or Breaker skills.`,
+        },
+        {
+          id: 'archetype-counter',
+          badge: enemyMeta?.[ARCHETYPE_COUNTER]?.badge || '👁 COUNTER',
+          title: 'Counter-Stance',
+          accent: enemyMeta?.[ARCHETYPE_COUNTER]?.color || '#fb7185',
+          summary: `Enters a ${counterActiveSec} reflective stance that punishes STRIKE taps; hold fire while Burn ticks or pierce with Skills.`,
+        },
+        {
+          id: 'archetype-enrager',
+          badge: enemyMeta?.[ARCHETYPE_ENRAGER]?.badge || '🔥 ENRAGER',
+          title: 'Enrager',
+          accent: enemyMeta?.[ARCHETYPE_ENRAGER]?.color || '#fb923c',
+          summary: `Accelerates ${enragerFasterPct}% when enraged and channels ${enragerHeavyMinMs}–${enragerHeavyMaxMs}ms Heavy Slams (${enragerHeavyMult} dmg) interruptible with Lightning.`,
+        },
+        {
+          id: 'act-gauntlets',
+          badge: gauntletSummary.lengthsLabel,
+          title: 'Act Gauntlets',
+          accent: '#facc15',
+          summary: `Gauntlets span ${gauntletSummary.lengthsLabel} fights with persistent HP (${gauntletSummary.breakdownLabel}).`,
+        },
+      ],
+    },
+    {
+      id: GUIDE_TAB_IDS.LOOT,
+      label: 'Loot & Runs',
+      icon: '💎',
+      items: [
+        {
+          id: 'gear-rarities',
+          badge: `${slotCount} SLOTS`,
+          title: 'Rarities & Affixes',
+          accent: '#c084fc',
+          summary: `${slotCount} gear slots roll across ${rarityCount} rarities, with Uncommon/Rare carrying ${uncommonAffixes} trigger affix and Epic+ carrying ${epicAffixes}.`,
+        },
+        {
+          id: 'affix-caps',
+          badge: 'CAPS',
+          title: 'Affix Stacking Caps',
+          accent: '#fb923c',
+          summary: `Affix totals cap at ${skillRefundPct}% Skill Refund, ${parryStaggerMs}ms Parry Stagger, ${comboLightningPct}% Combo Lightning, and ${parryBurnSec}s Parry Burn.`,
+        },
+        {
+          id: 'crit-overflow',
+          badge: `${maxCritPct}%+`,
+          title: 'Crit Overflow',
+          accent: '#facc15',
+          summary: `Crit Chance caps at ${maxCritPct}% and converts every excess point ${critOverflowLabel} into bonus Crit Damage.`,
+        },
+        {
+          id: 'stat-caps',
+          badge: 'LIMITS',
+          title: 'Evade & Stat Caps',
+          accent: '#38bdf8',
+          summary: `Evade (Parry Agility) caps at ${maxEvadePct}%, Damage Reduction caps at ${maxDrPct}%, and Hero Cooldown floors at ${minAttackSpeedMs}ms.`,
+        },
+        {
+          id: 'run-flow',
+          badge: 'RUNS',
+          title: 'Run Summary & City Retreat',
+          accent: '#22c55e',
+          summary: `Every ${outcomeList} opens Run Summary (${inputGuardMs}ms guard), and tapping City pauses for retreat confirmation before restoring full HP and resetting gauntlet progress.`,
+        },
+      ],
+    },
+  ];
+}
+
+/**
+ * Lightweight case-insensitive search across all guide tabs.
+ * Returns null when query is blank so callers render standard tabbed view.
+ */
+export function filterMechanicsGuide(tabs, query) {
+  const needle = String(query || '').trim().toLowerCase();
+  if (!needle) return null;
+
+  const matches = [];
+  for (const tab of tabs || []) {
+    for (const item of tab.items || []) {
+      const haystack = `${tab.label} ${item.badge} ${item.title} ${item.summary}`.toLowerCase();
+      if (haystack.includes(needle)) {
+        matches.push({ ...item, tabLabel: tab.label });
+      }
+    }
+  }
+  return matches;
+}

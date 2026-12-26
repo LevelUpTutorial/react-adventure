@@ -187,8 +187,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
+  gap: 6px;
+  padding: 5px 8px;
   border-radius: 12px;
   background: var(--bg-obsidian);
   border: 1px solid var(--border-subtle);
@@ -208,7 +208,7 @@
 .top-hud-location {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
   max-width: 100%;
 }
@@ -223,7 +223,7 @@
 }
 
 .location-title {
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   font-weight: 800;
   line-height: 1.15;
   white-space: nowrap;
@@ -234,7 +234,7 @@
 .top-hud-actions {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex-shrink: 0;
 }
 
@@ -270,7 +270,8 @@
   gap: 4px;
 }
 
-.hud-audio-toggle {
+.hud-audio-toggle,
+.hud-guide-toggle {
   width: 40px;
   height: 40px;
   min-width: 40px;
@@ -301,7 +302,23 @@
   color: rgba(148, 163, 184, 0.75);
 }
 
-.hud-audio-toggle:active {
+.hud-guide-toggle {
+  font-size: 0.98rem;
+  font-weight: 900;
+  border-color: rgba(56, 189, 248, 0.42);
+  color: #e0f2fe;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.hud-guide-toggle.is-open {
+  border-color: var(--gold);
+  background: rgba(180, 83, 9, 0.42);
+  color: var(--gold-bright);
+  box-shadow: 0 0 10px rgba(250, 204, 21, 0.3);
+}
+
+.hud-audio-toggle:active,
+.hud-guide-toggle:active {
   transform: scale(0.94);
 }
 
@@ -313,6 +330,8 @@
 }
 
 .hud-icon-btn {
+  width: 40px;
+  height: 40px;
   min-width: 40px;
   min-height: 40px;
   border-radius: 10px;
@@ -3168,6 +3187,210 @@
   font-size: 0.72rem;
   font-weight: 700;
   color: var(--gold-bright);
+}
+
+/* Mechanics Guide Modal */
+.guide-modal-backdrop {
+  z-index: 112;
+}
+
+.mechanics-guide-modal {
+  max-height: 86dvh;
+}
+
+.mechanics-guide-header {
+  padding: 12px 14px;
+}
+
+.mechanics-guide-heading {
+  min-width: 0;
+}
+
+.mechanics-guide-sub {
+  margin: 2px 0 0;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.mechanics-guide-close {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.35rem;
+  line-height: 1;
+}
+
+.mechanics-guide-controls {
+  padding: 10px 12px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: rgba(15, 23, 42, 0.94);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.mechanics-guide-tabs {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.guide-tab-pill {
+  flex: 1 1 auto;
+  min-height: 36px;
+  padding: 6px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(30, 41, 59, 0.72);
+  color: var(--text-muted);
+  font-size: 0.7rem;
+  font-weight: 800;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
+}
+
+.guide-tab-pill.is-active {
+  border-color: rgba(250, 204, 21, 0.65);
+  background: rgba(180, 83, 9, 0.34);
+  color: var(--gold-bright);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.guide-tab-pill:active {
+  transform: scale(0.96);
+}
+
+.guide-tab-icon {
+  font-size: 0.76rem;
+  line-height: 1;
+}
+
+.mechanics-guide-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.guide-search-input {
+  width: 100%;
+  height: 34px;
+  padding: 0 32px 0 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(11, 15, 25, 0.85);
+  color: var(--text-main);
+  font-size: 0.76rem;
+  outline: none;
+}
+
+.guide-search-input::placeholder {
+  color: rgba(148, 163, 184, 0.7);
+}
+
+.guide-search-input:focus {
+  border-color: rgba(56, 189, 248, 0.65);
+}
+
+.guide-search-clear {
+  position: absolute;
+  right: 4px;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 1.05rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.mechanics-guide-body {
+  padding: 10px 12px 14px;
+  gap: 8px;
+}
+
+.guide-item-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.guide-item-card {
+  padding: 9px 11px;
+  border-radius: 11px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--guide-accent, var(--gold));
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.guide-item-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.guide-item-badge {
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  color: var(--guide-accent, var(--gold-bright));
+  font-size: 0.62rem;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.guide-item-title {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: var(--text-main);
+  line-height: 1.2;
+}
+
+.guide-item-tab-tag {
+  margin-left: auto;
+  font-size: 0.64rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.guide-item-summary {
+  margin: 0;
+  font-size: 0.76rem;
+  line-height: 1.38;
+  color: #cbd5e1;
+}
+
+.guide-empty-state {
+  margin: 18px 0;
+  text-align: center;
+  font-size: 0.82rem;
+  color: var(--text-muted);
 }
 
 /* Upgrade Modal */

@@ -54,7 +54,7 @@ A mobile-first browser active-timing rhythm-RPG built with React and Vite, optim
      - **Acts 1–5 (`136–144 BPM` — Driving Fantasy Combat)**: **Act 1** Hearthfield Plains (*G Mixolydian*, `138 BPM`, heroic gallop & horn swells) · **Act 2** The Crimson Dunes (*D Phrygian Dominant / Hijaz*, `142 BPM`, syncopated desert percussion, dry oud riffs & smoldering brass) · **Act 3** Frostspire Peaks (*E Dorian*, `136 BPM`, crystalline bell plucks & tight icy stereo delay taps) · **Act 4** The Whispering Forest (*C Harmonic Minor*, `140 BPM`, bowed cello bass, eerie woodwinds & skittering timber percussion) · **Act 5** Forgotten Underground (*D Dorian / Aeolian*, `144 BPM`, cavern toms, metallic anvil clangs, marching brass fifths & stone reflections).
      - **Acts 6–8 (`150–160 BPM` — Unreal Space Distortion)**: **Act 6** The Radiant Spire (*F# Locrian / Whole-Tone*, `150 BPM`, shimmering tritones, synth-bell cascades & rising filter sweeps) · **Act 7** The Shattered Steppe (*A Diminished / Octatonic*, `155 BPM`, asymmetrical `7/8` pulse & pitch-bent stabs) · **Act 8** The Eclipse Gate (*B Phrygian + Bitonal Fifths*, `160 BPM`, double-time percussion barrage & dissonant swells).
    - **Dynamic Tension & Run-Ending Resolution**: Seamlessly layers a high-register counter-motif, wider filter cutoff, and stronger percussion accents during **Mini-Boss (`5/10`, `8/15`, `10/20`)** and **Act Boss (`10/10`, `15/15`, `20/20`)** encounters; weaves a subtle low-pass heartbeat pulse and tighter tension bed at **Low HP (`< 35%` Max HP)** alongside the rate-limited heartbeat cue; smoothly ducks and resolves on **Victory**, and slows/filters down on **Defeat** or **Retreat**.
-   - **Compact Icon-Only SFX & Music Pills**: Independent `40px × 40px` icon-only **SFX** and **Music** toggles in the top HUD keep full Act titles untruncated on phones and persist preferences in `localStorage` (`react-adventure-audio-prefs`) without affecting save compatibility.
+   - **Compact Icon-Only SFX, Music & `?` Guide Pills**: Independent `40px × 40px` icon-only **SFX**, **Music**, and **`?` Mechanics Guide** toggles in the top HUD stay compact on phones, persist audio preferences in `localStorage` (`react-adventure-audio-prefs`) without affecting save compatibility, and open a tabbed, constant-driven quick reference modal (*Rhythm*, *Elements*, *Enemies*, *Loot & Runs*) that automatically pauses combat while open.
 7. **Snappy GPU Combat Animations & Interactive Rarity Loot Chests**:
    - **Conflict-Free Mobile VFX**: Directional lunges, impact flashes, knockbacks, Double-Beat echo slashes, Normal vs Tight Parry spark rings, Parry Lockout recoil flashes, Armored shield-plate shatters, normal & dramatic Act Boss death shatters and entrances, archetype telegraph auras, elemental enchantment swap bursts, distinct Combo Skill pulses, escalating `15x/25x/50x` milestone pops & screen-edge auras, Combo Aegis lock/crack flares, a Low-HP (`< 35%`) pulsing screen-edge vignette (easing calmly on defeat/retreat and lifting on victory), and calm Run Summary entrances (celebratory victory shimmer vs subdued defeat/retreat fade) all animate strictly GPU-friendly `transform`/`opacity` on non-blocking overlays while respecting `prefers-reduced-motion`.
    - **Interactive Tap-to-Open Rarity Chests**: Loot drops wait cleanly for enemy death shatter, stories, and Level-Up picks before opening a rarity-matched chest with a `220ms` input guard so finishing-blow taps never skip it. Low-rarity downgrades (`Common`/`Uncommon`) open briskly in `1` tap (or auto-open cleanly), while upgrades and `Rare+` chests require `2–4` escalating taps (`2` for Common/Uncommon upgrades & Rare, `3` for Epic, `4` for Legendary & Perfect Legendary) with intensifying shake, scale anticipation, sparks, rising audio ticks, a `Skip` button, and rarity-scaled open burst + confetti before revealing stats in `LootPopup`.
@@ -112,6 +112,7 @@ npm run dev
     │   ├── enemyArchetypes.js           # 5 enemy behavior archetypes, Heavy Slam channel timings & 71 enemy assignments
     │   ├── enemies.js                   # 71 frozen enemy/elite/boss templates (~1.7× scaled HP) across Acts 1–8
     │   ├── encounters.js                # Dynamic 10/15/20 Act Gauntlet metadata & Phase 1/2 tables
+    │   ├── mechanicsGuide.js            # Constant-driven 4-tab Mechanics Guide builder & lightweight filter (zero hardcoded numbers)
     │   └── stories.js                   # Narrative & tutorial dialogs
     ├── engine/                          # Pure, DOM-free game logic
     │   ├── gameStateFactory.js          # Fresh state creation, dynamic activeRun init + derived `computeHeroStats`
@@ -124,7 +125,7 @@ npm run dev
     ├── hooks/
     │   └── useGameEngine.js             # rAF delta-time loop, zero-pause 1-tap swaps, Chill/Burn/AI timers, VFX/chest/music wiring
     └── components/                      # Focused, mobile-first React components
-        ├── GameShell.jsx                # Responsive Top HUD (full Act titles + icon-only audio pills), screen-edge FX & modals
+        ├── GameShell.jsx                # Responsive Top HUD (Act titles + icon-only SFX/Music/? pills), screen-edge FX & modals
         ├── CityHub.jsx                  # Hero summary, inventory trigger, dynamic 10/15/20-fight Act Gauntlet grid
         ├── ComboBanner.jsx              # 5x Escalation tier pill, 15x/25x/50x milestone pops, 50-hit Aegis & Shield bar
         ├── CombatArena.jsx              # Fighters, GPU motion/flash/telegraph layers, Chill/Brittle/Burn/Interrupt badges & FX
@@ -139,6 +140,7 @@ npm run dev
         ├── StoryDialog.jsx              # Narrative & tutorial modal
         ├── CityConfirmModal.jsx         # Combat-pausing City retreat safety confirmation prompt
         ├── RunSummaryModal.jsx          # Unified Victory/Defeat/Retreat run summary with calm entrance & 600ms input guard
+        ├── MechanicsGuideModal.jsx      # Compact tabbed constant-driven Mechanics Guide modal (auto-pauses combat)
         └── PlaytimeDisplay.jsx          # Formatted HH:MM:SS runtime badge
 ```
 
