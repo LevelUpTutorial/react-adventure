@@ -271,7 +271,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     }
   }
 
-  // Sync adaptive non-synced City / per-Act music grooves & boss/low-HP tension bed
+  // Sync adaptive non-synced City / per-Act music grooves, boss/low-HP tension & run-ending resolution
   useEffect(() => {
     updateMusicContext({
       locationId: gameState.locationId,
@@ -279,8 +279,9 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
       isActBoss,
       isLowHp,
       isPaused: isPaused && gameState.locationId !== CITY_ID,
+      runOutcome,
     });
-  }, [gameState.locationId, isMiniBoss, isActBoss, isLowHp, isPaused]);
+  }, [gameState.locationId, isMiniBoss, isActBoss, isLowHp, isPaused, runOutcome]);
 
   // Resume suspended Web Audio context cleanly on first user gesture and stop grooves on unmount
   useEffect(() => {

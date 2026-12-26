@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { LOW_HP_THRESHOLD_RATIO, RUN_OUTCOMES } from '@/data/constants.js';
+import { LOW_HP_THRESHOLD_RATIO, RUN_OUTCOMES, SAVE_COMPATIBILITY } from '@/data/constants.js';
 import { ID_FIRE, ID_ICE, ID_LIGHTNING, ID_NONE } from '@/data/enchantments.js';
 import { CITY_ID } from '@/data/locations.js';
 import {
@@ -46,6 +46,8 @@ function createMockAudioContext({
   withCompressor = true,
   withFilter = true,
   withNoise = true,
+  withDelay = true,
+  withPanner = true,
   omitRamps = false,
 } = {}) {
   const oscillators = [];
@@ -54,6 +56,8 @@ function createMockAudioContext({
   const compressors = [];
   const bufferSources = [];
   const buffers = [];
+  const delays = [];
+  const panners = [];
 
   const ctx = {
     state,
@@ -70,8 +74,10 @@ function createMockAudioContext({
         frequency: createAudioParam(440, { omitRamps }),
         detune: createAudioParam(0, { omitRamps }),
         connect: vi.fn(),
+        disconnect: vi.fn(),
         start: vi.fn(),
         stop: vi.fn(),
+        onended: null,
       };
       oscillators.push(osc);
       return osc;
@@ -80,6 +86,7 @@ function createMockAudioContext({
       const node = {
         gain: createAudioParam(1, { omitRamps }),
         connect: vi.fn(),
+        disconnect: vi.fn(),
       };
       gains.push(node);
       return node;
@@ -90,6 +97,8 @@ function createMockAudioContext({
     _compressors: compressors,
     _bufferSources: bufferSources,
     _buffers: buffers,
+    _delays: delays,
+    _panners: panners,
   };
 
   if (withFilter) {
@@ -99,6 +108,7 @@ function createMockAudioContext({
         frequency: createAudioParam(1000, { omitRamps }),
         Q: createAudioParam(1, { omitRamps }),
         connect: vi.fn(),
+        disconnect: vi.fn(),
       };
       filters.push(filter);
       return filter;
@@ -136,11 +146,37 @@ function createMockAudioContext({
       const src = {
         buffer: null,
         connect: vi.fn(),
+        disconnect: vi.fn(),
         start: vi.fn(),
         stop: vi.fn(),
+        onended: null,
       };
       bufferSources.push(src);
       return src;
+    });
+  }
+
+  if (withDelay) {
+    ctx.createDelay = vi.fn(() => {
+      const delay = {
+        delayTime: createAudioParam(0.15, { omitRamps }),
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+      };
+      delays.push(delay);
+      return delay;
+    });
+  }
+
+  if (withPanner) {
+    ctx.createStereoPanner = vi.fn(() => {
+      const panner = {
+        pan: createAudioParam(0, { omitRamps }),
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+      };
+      panners.push(panner);
+      return panner;
     });
   }
 
@@ -153,7 +189,12 @@ function createConstructible(factory) {
   });
 }
 
-describe('procedural Web Audio engine (src/engine/audio.js)', () => {
+function advanceAudioClockAndTimers(ctx, ms) {
+  ctx.currentTime += ms / 1000;
+  vi.advanceTimersByTime(ms);
+}
+
+describe('procedural Web Audio engine & multi-voice fantasy sequencer (src/engine/audio.js)', () => {
   let mockStorage;
 
   beforeEach(() => {
@@ -169,28 +210,32 @@ describe('procedural Web Audio engine (src/engine/audio.js)', () => {
     vi.restoreAllMocks();
   });
 
-  it('builds split SFX/Music bus graph with soft limiter and supports independent SFX & Music mute toggles', async () => {
+  it('builds split SFX/Music bus graph with soft limiter, LFO pad filter, stereo delay send, and independent mute toggles', async () => {
     const ctx = createMockAudioContext();
     vi.stubGlobal('window', { AudioContext: createConstructible(() => ctx) });
 
     const audio = await import('@/engine/audio.js');
+    expect(SAVE_COMPATIBILITY).toBe(3);
     expect(audio.getAudioPreferences()).toEqual({ sfxMuted: false, musicMuted: false });
     expect(audio.isSfxMuted()).toBe(false);
     expect(audio.isMusicMuted()).toBe(false);
     expect(audio.isAudioMuted()).toBe(false);
 
-    // Start Act 1 groove so graph & buses initialize
-    audio.updateMusicContext({ locationId: 'act1' });
+    // Start Act 3 groove so graph, LFO pad bus, and stereo ping-pong DelayNodes initialize
+    audio.updateMusicContext({ locationId: 'act3' });
     expect(ctx.createDynamicsCompressor).toHaveBeenCalledOnce();
     expect(ctx._compressors[0].connect).toHaveBeenCalledWith(ctx.destination);
-    // Gains created: masterGain (0), sfxGain (1), musicGain (2), then voice gains
+    expect(ctx._delays).toHaveLength(2); // Stereo L/R ping-pong delay taps
+    expect(ctx._panners.length).toBeGreaterThanOrEqual(2);
+
+    // First 3 gains are always masterGain, sfxGain, musicGain
     const [masterGain, sfxGain, musicGain] = ctx._gains;
     expect(masterGain.connect).toHaveBeenCalledWith(ctx._compressors[0]);
     expect(sfxGain.connect).toHaveBeenCalledWith(masterGain);
     expect(musicGain.connect).toHaveBeenCalledWith(masterGain);
     expect(audio.getMusicState().isPlaying).toBe(true);
 
-    // Muting Music stops groove scheduling & zeroes musicGain while SFX still play
+    // Muting Music stops lookahead scheduling & zeroes musicGain while SFX still play
     audio.setMusicMuted(true);
     expect(audio.isMusicMuted()).toBe(true);
     expect(audio.isSfxMuted()).toBe(false);
@@ -203,7 +248,7 @@ describe('procedural Web Audio engine (src/engine/audio.js)', () => {
     });
 
     const oscBeforeSfx = ctx._oscillators.length;
-    vi.advanceTimersByTime(1000);
+    advanceAudioClockAndTimers(ctx, 1000);
     expect(ctx._oscillators.length).toBe(oscBeforeSfx); // music stopped
 
     audio.playHitFeedback('perfect', false);
@@ -224,8 +269,8 @@ describe('procedural Web Audio engine (src/engine/audio.js)', () => {
     audio.playLootDropFeedback('legendary');
     expect(ctx._oscillators.length).toBe(oscBeforeMutedSfx);
 
-    // Advancing timers still schedules Music steps while SFX is muted
-    vi.advanceTimersByTime(600);
+    // Advancing lookahead clock still schedules Music steps while SFX is muted
+    advanceAudioClockAndTimers(ctx, 400);
     expect(ctx._oscillators.length).toBeGreaterThan(oscBeforeMutedSfx);
 
     // Legacy setAudioMuted toggles both buses together
@@ -265,27 +310,143 @@ describe('procedural Web Audio engine (src/engine/audio.js)', () => {
     audio.stopMusic();
   });
 
-  it('defines distinct musical profiles for City + Acts 1-8 and modulates tension without restarting tracks', async () => {
+  it('calibrates BPM ranges, musical modes, and biome-matched multi-voice profiles across City + Acts 1-8', async () => {
     const ctx = createMockAudioContext();
     vi.stubGlobal('window', { AudioContext: createConstructible(() => ctx) });
 
     const audio = await import('@/engine/audio.js');
-    const actIds = ['act1', 'act2', 'act3', 'act4', 'act5', 'act6', 'act7', 'act8'];
+    const profiles = audio.MUSIC_PROFILES;
 
-    expect(audio.MUSIC_PROFILES[CITY_ID]).toBeDefined();
-    expect(audio.MUSIC_PROFILES[CITY_ID].isAmbient).toBe(true);
+    // 1. City: 92 BPM, D Major / Lydian, pastoral harp/lute + warm pad + gentle brushed/hand-drum pulse
+    expect(profiles[CITY_ID].bpm).toBe(92);
+    expect(profiles[CITY_ID].rootMidi).toBe(50); // D3
+    expect(profiles[CITY_ID].mode).toContain('D');
+    expect(profiles[CITY_ID].isAmbient).toBe(true);
+    expect(profiles[CITY_ID].fxLayer).toBeNull();
 
-    const rootNotes = new Set();
-    for (const actId of actIds) {
-      const profile = audio.MUSIC_PROFILES[actId];
-      expect(profile).toBeDefined();
-      expect(profile.isAmbient).toBe(false);
-      expect(profile.bassPattern).toHaveLength(16);
-      expect(profile.arpPattern).toHaveLength(16);
-      expect(profile.tensionHatSteps).toHaveLength(16);
-      rootNotes.add(profile.rootMidi);
+    // 2. Acts 1-5: 136-144 BPM combat cadence with distinct biome identities
+    const expectedStandardActs = [
+      { id: 'act1', rootMidi: 43, modePart: 'G Mixolydian', leadStyle: 'heroicLute', percStyle: 'gallop' },
+      { id: 'act2', rootMidi: 38, modePart: 'Phrygian Dominant', leadStyle: 'oud', percStyle: 'desert' },
+      { id: 'act3', rootMidi: 40, modePart: 'E Dorian', leadStyle: 'crystalBell', percStyle: 'ice' },
+      { id: 'act4', rootMidi: 36, modePart: 'C Harmonic Minor', leadStyle: 'eerieWind', percStyle: 'timber' },
+      { id: 'act5', rootMidi: 38, modePart: 'D Dorian', leadStyle: 'cavernBrass', percStyle: 'anvil' },
+    ];
+    for (const spec of expectedStandardActs) {
+      const p = profiles[spec.id];
+      expect(p).toBeDefined();
+      expect(p.isAmbient).toBe(false);
+      expect(p.bpm).toBeGreaterThanOrEqual(136);
+      expect(p.bpm).toBeLessThanOrEqual(144);
+      expect(p.rootMidi).toBe(spec.rootMidi);
+      expect(p.mode).toContain(spec.modePart);
+      expect(p.leadStyle).toBe(spec.leadStyle);
+      expect(p.percStyle).toBe(spec.percStyle);
+      expect(p.cycleSteps).toBe(16);
+      expect(p.bassPattern).toHaveLength(16);
+      expect(p.arpPattern).toHaveLength(16);
+      expect(p.fxLayer).toBeNull();
     }
-    expect(rootNotes.size).toBe(8); // Distinct musical root/key for every Act
+    // Act 3 uses strong stereo delay send for icy reflections; Act 2 stays dry for desert punch
+    expect(profiles.act3.delaySend).toBeGreaterThan(profiles.act2.delaySend);
+
+    // 3. Acts 6-8: 150-160 BPM space-distortion escalation with FX layer & asymmetrical 7/8 on Act 7
+    const expectedUnrealActs = [
+      { id: 'act6', rootMidi: 42, modePart: 'F# Locrian', steps: 16 },
+      { id: 'act7', rootMidi: 45, modePart: 'Octatonic', steps: 14 }, // 7/8 asymmetrical meter
+      { id: 'act8', rootMidi: 35, modePart: 'B Phrygian', steps: 16 },
+    ];
+    let prevUnrealBpm = 149;
+    for (const spec of expectedUnrealActs) {
+      const p = profiles[spec.id];
+      expect(p.bpm).toBeGreaterThanOrEqual(150);
+      expect(p.bpm).toBeLessThanOrEqual(160);
+      expect(p.bpm).toBeGreaterThan(prevUnrealBpm);
+      prevUnrealBpm = p.bpm;
+      expect(p.rootMidi).toBe(spec.rootMidi);
+      expect(p.mode).toContain(spec.modePart);
+      expect(p.cycleSteps).toBe(spec.steps);
+      expect(p.bassPattern).toHaveLength(spec.steps);
+      expect(p.arpPattern).toHaveLength(spec.steps);
+      expect(p.fxLayer).not.toBeNull();
+    }
+
+    // Exercise every biome preset across multi-bar progression to verify all voices & FX synthesize cleanly
+    for (const trackId of [CITY_ID, 'act1', 'act2', 'act3', 'act4', 'act5', 'act6', 'act7', 'act8']) {
+      const oscBefore = ctx._oscillators.length;
+      const noiseBefore = ctx._bufferSources.length;
+      audio.updateMusicContext({ locationId: trackId });
+      expect(audio.getMusicState().trackId).toBe(trackId);
+      expect(audio.getMusicState().baseBpm).toBe(profiles[trackId].bpm);
+
+      // Advance ~3.6 seconds (~2 full bars) so Bar A, Bar B, swells, percussion, and FX sweeps all run
+      for (let i = 0; i < 36; i += 1) {
+        advanceAudioClockAndTimers(ctx, 100);
+      }
+      expect(ctx._oscillators.length).toBeGreaterThan(oscBefore + 12);
+      expect(ctx._bufferSources.length).toBeGreaterThan(noiseBefore + 4);
+      expect(audio.getMusicState().barIndex).toBeGreaterThanOrEqual(1);
+      expect(audio.getMusicState().activeVoices).toBeLessThanOrEqual(audio.MAX_ACTIVE_MUSIC_VOICES + 4);
+    }
+
+    audio.stopMusic();
+  });
+
+  it('schedules notes with sample-accurate lookahead, cleans up ended voice nodes, snaps after tab gaps, and enforces polyphony caps', async () => {
+    const ctx = createMockAudioContext();
+    vi.stubGlobal('window', { AudioContext: createConstructible(() => ctx) });
+
+    const audio = await import('@/engine/audio.js');
+    expect(audio.SEQUENCER_TICK_MS).toBeGreaterThanOrEqual(80);
+    expect(audio.SEQUENCER_TICK_MS).toBeLessThanOrEqual(120);
+    expect(audio.SEQUENCER_LOOKAHEAD_SEC).toBeGreaterThanOrEqual(0.12);
+    expect(audio.SEQUENCER_LOOKAHEAD_SEC).toBeLessThanOrEqual(0.2);
+
+    ctx.currentTime = 10.0;
+    audio.updateMusicContext({ locationId: 'act8', isActBoss: true, isLowHp: true });
+
+    // Exclude the continuous padLfo oscillator (index 0) and inspect scheduled music oscillators
+    const scheduledOscs = ctx._oscillators.slice(1);
+    expect(scheduledOscs.length).toBeGreaterThan(4);
+    for (const osc of scheduledOscs) {
+      const startTime = osc.start.mock.calls[0][0];
+      expect(startTime).toBeGreaterThanOrEqual(10.0);
+      expect(startTime).toBeLessThanOrEqual(10.0 + audio.SEQUENCER_LOOKAHEAD_SEC + 0.05);
+    }
+
+    // Firing onended on a finished voice disconnects its node chain and frees its voice slot
+    const sampleVoiceOsc = scheduledOscs[0];
+    expect(typeof sampleVoiceOsc.onended).toBe('function');
+    sampleVoiceOsc.onended();
+    expect(sampleVoiceOsc.disconnect).toHaveBeenCalled();
+
+    // Simulate a large background-tab jump (+12 seconds): lookahead snaps forward without flooding hundreds of stale steps
+    const oscBeforeJump = ctx._oscillators.length;
+    ctx.currentTime += 12.0;
+    vi.advanceTimersByTime(audio.SEQUENCER_TICK_MS);
+    const spawnedOnWake = ctx._oscillators.length - oscBeforeJump;
+    expect(spawnedOnWake).toBeGreaterThan(0);
+    expect(spawnedOnWake).toBeLessThanOrEqual(audio.MAX_ACTIVE_MUSIC_VOICES + 4);
+
+    // Saturate overlapping voices across rapid dense Act 8 Boss + FX ticks and verify polyphony cap holds strictly
+    for (let i = 0; i < 8; i += 1) {
+      advanceAudioClockAndTimers(ctx, 45);
+      expect(audio.getMusicState().activeVoices).toBeLessThanOrEqual(audio.MAX_ACTIVE_MUSIC_VOICES + 4);
+    }
+
+    // Also works when a mock AudioContext keeps static currentTime while fake timers advance
+    const oscBeforeStaticTick = ctx._oscillators.length;
+    vi.advanceTimersByTime(500);
+    expect(ctx._oscillators.length).toBeGreaterThan(oscBeforeStaticTick);
+
+    audio.stopMusic();
+  });
+
+  it('modulates Mini-Boss, Act Boss, Low-HP heartbeat tension, and Victory/Defeat/Retreat run endings without restarting tracks', async () => {
+    const ctx = createMockAudioContext();
+    vi.stubGlobal('window', { AudioContext: createConstructible(() => ctx) });
+
+    const audio = await import('@/engine/audio.js');
 
     // Pure tension rules
     expect(audio.computeMusicTension({ locationId: CITY_ID, isActBoss: true, isLowHp: true })).toBe(0);
@@ -296,50 +457,80 @@ describe('procedural Web Audio engine (src/engine/audio.js)', () => {
     expect(audio.computeMusicTension({ locationId: 'act1', isActBoss: true })).toBe(2);
     expect(audio.computeMusicTension()).toBe(0);
 
-    // City ambient groove runs calmly with no percussion noise bursts
-    audio.updateMusicContext({ locationId: CITY_ID });
-    expect(audio.getMusicState()).toMatchObject({
-      trackId: CITY_ID,
-      tensionLevel: 0,
-      isPlaying: true,
-    });
-    vi.advanceTimersByTime(4000);
-    expect(ctx._bufferSources).toHaveLength(0);
-
-    // Switch to Act 2 combat groove
+    // Start Act 2 normal combat groove
     audio.updateMusicContext({ locationId: 'act2' });
     const musicBusFilter = ctx._filters[0];
+    const [, , musicGain] = ctx._gains;
     const normalFilterHz = musicBusFilter.frequency.value;
-    vi.advanceTimersByTime(600);
+    const normalQ = musicBusFilter.Q.value;
+    const normalBpm = audio.getMusicState().bpm;
+
+    advanceAudioClockAndTimers(ctx, 400);
     const stepBeforeTension = audio.getMusicState().stepIndex;
     expect(stepBeforeTension).toBeGreaterThan(0);
 
-    // Mini-Boss tension (level 1): opens filter & preserves stepIndex without restarting track
+    // 1. Mini-Boss tension (level 1): widens filter cutoff & layers counter-motif without resetting stepIndex
     audio.updateMusicContext({ locationId: 'act2', isMiniBoss: true });
     expect(audio.getMusicState().stepIndex).toBe(stepBeforeTension);
     expect(audio.getMusicState().tensionLevel).toBe(1);
     expect(musicBusFilter.frequency.value).toBeGreaterThan(normalFilterHz);
 
-    // Act Boss tension (level 2): opens filter further & layers driving sub-pulse + tension hats
-    const oscBeforeBoss = ctx._oscillators.length;
-    const noiseBeforeBoss = ctx._bufferSources.length;
+    // 2. Low-HP (< 35%) + Act Boss (level 2): tightens filter Q, opens filter further, and layers low-pass heartbeat pulse
+    const oscBeforeBossLowHp = ctx._oscillators.length;
     audio.updateMusicContext({ locationId: 'act2', isActBoss: true, isLowHp: true });
     expect(audio.getMusicState().tensionLevel).toBe(2);
     expect(musicBusFilter.frequency.value).toBeGreaterThan(audio.MUSIC_PROFILES.act2.tensionFilterHz);
-    vi.advanceTimersByTime(2600); // full 16-step bar
-    expect(ctx._oscillators.length).toBeGreaterThan(oscBeforeBoss);
-    expect(ctx._bufferSources.length).toBeGreaterThan(noiseBeforeBoss);
+    expect(musicBusFilter.Q.value).toBeGreaterThan(normalQ);
 
-    // Paused combat softly muffles filter and ducks music bus gain
-    const [, , musicGain] = ctx._gains;
+    for (let i = 0; i < 20; i += 1) {
+      advanceAudioClockAndTimers(ctx, 100);
+    }
+    const bossLowHpFreqs = ctx._oscillators
+      .slice(oscBeforeBossLowHp)
+      .map((o) => o.frequency.setValueAtTime.mock.calls[0]?.[0] || 0);
+    // Verifies both low-pass heartbeat pulse (~54-62 Hz) and high-register counter-motif (> 500 Hz)
+    expect(bossLowHpFreqs.some((f) => f >= 50 && f <= 65)).toBe(true);
+    expect(bossLowHpFreqs.some((f) => f >= 500)).toBe(true);
+
+    // 3. Paused combat softly muffles filter and ducks music bus gain
     const activeMusicGain = musicGain.gain.value;
     audio.updateMusicContext({ locationId: 'act2', isActBoss: true, isPaused: true });
     expect(musicGain.gain.value).toBeLessThan(activeMusicGain);
     expect(musicBusFilter.frequency.value).toBeLessThan(normalFilterHz);
 
-    // Unknown locationId safely falls back to City
-    audio.updateMusicContext({ locationId: 'unknown-realm' });
+    // 4. Run Endings: Victory ducks & resolves with tonic chord swell; Defeat & Retreat slow BPM & filter down
+    const oscBeforeVictory = ctx._oscillators.length;
+    audio.updateMusicContext({
+      locationId: 'act2',
+      isActBoss: true,
+      isPaused: true,
+      runOutcome: RUN_OUTCOMES.VICTORY,
+    });
+    expect(audio.getMusicState().runOutcome).toBe(RUN_OUTCOMES.VICTORY);
+    expect(musicGain.gain.value).toBeLessThan(activeMusicGain);
+    expect(ctx._oscillators.length - oscBeforeVictory).toBeGreaterThanOrEqual(4); // 4-note resolution swell
+
+    audio.updateMusicContext({
+      locationId: 'act2',
+      isPaused: true,
+      runOutcome: RUN_OUTCOMES.DEFEAT,
+    });
+    expect(audio.getMusicState().bpm).toBeLessThan(normalBpm);
+    expect(musicBusFilter.frequency.value).toBeLessThan(600);
+
+    audio.updateMusicContext({
+      locationId: 'act2',
+      isPaused: true,
+      runOutcome: RUN_OUTCOMES.RETREAT,
+    });
+    expect(audio.getMusicState().bpm).toBeLessThan(normalBpm);
+    expect(musicBusFilter.frequency.value).toBeLessThan(650);
+
+    // Unknown locationId safely falls back to City at 92 BPM and clears runOutcome
+    audio.updateMusicContext({ locationId: 'unknown-realm', runOutcome: RUN_OUTCOMES.DEFEAT });
     expect(audio.getMusicState().trackId).toBe(CITY_ID);
+    expect(audio.getMusicState().bpm).toBe(92);
+    expect(audio.getMusicState().runOutcome).toBeNull();
 
     audio.stopMusic();
   });
@@ -355,7 +546,7 @@ describe('procedural Web Audio engine (src/engine/audio.js)', () => {
 
     // While suspended, music ticks do not stack oscillator nodes
     const oscWhileSuspended = ctx._oscillators.length;
-    vi.advanceTimersByTime(1000);
+    advanceAudioClockAndTimers(ctx, 1000);
     expect(ctx._oscillators.length).toBe(oscWhileSuspended);
 
     // Unlock on user gesture transitions context to running
@@ -369,15 +560,15 @@ describe('procedural Web Audio engine (src/engine/audio.js)', () => {
     // Hidden document pauses music step scheduling
     vi.stubGlobal('document', { hidden: true });
     const oscWhileHidden = ctx._oscillators.length;
-    vi.advanceTimersByTime(800);
+    advanceAudioClockAndTimers(ctx, 800);
     expect(ctx._oscillators.length).toBe(oscWhileHidden);
 
     // Visible document resumes music steps
     vi.stubGlobal('document', { hidden: false });
-    vi.advanceTimersByTime(800);
+    advanceAudioClockAndTimers(ctx, 800);
     expect(ctx._oscillators.length).toBeGreaterThan(oscWhileHidden);
 
-    // unlockAudio restarts scheduler when music was pending without active timer
+    // Unmuting restarts scheduler when music was updated while muted
     audio.stopMusic();
     audio.setMusicMuted(true);
     audio.updateMusicContext({ locationId: 'act5' });
@@ -580,11 +771,16 @@ describe('procedural Web Audio engine (src/engine/audio.js)', () => {
     expect(count25).toBe(3);
     expect(count50).toBe(4);
 
-    // Run outcomes: victory, defeat, retreat + unknown no-op
+    // Run outcomes: victory, defeat, retreat + unknown no-op (also modulates active combat music)
+    audio.updateMusicContext({ locationId: 'act1' });
     audio.playRunOutcomeFeedback(RUN_OUTCOMES.VICTORY);
+    expect(audio.getMusicState().runOutcome).toBe(RUN_OUTCOMES.VICTORY);
     audio.playRunOutcomeFeedback(RUN_OUTCOMES.DEFEAT);
+    expect(audio.getMusicState().runOutcome).toBe(RUN_OUTCOMES.DEFEAT);
     audio.playRunOutcomeFeedback(RUN_OUTCOMES.RETREAT);
+    expect(audio.getMusicState().runOutcome).toBe(RUN_OUTCOMES.RETREAT);
     audio.playRunOutcomeFeedback('unknown');
+    audio.stopMusic();
 
     // Level-up & stat upgrade confirmation
     audio.playLevelUpFeedback();
@@ -655,35 +851,42 @@ describe('procedural Web Audio engine (src/engine/audio.js)', () => {
     audio.playChargeReadyFeedback();
     expect(throwingVibrate).toHaveBeenCalledOnce();
 
-    // 4. Minimal AudioContext without compressor, filter, noise, or ramp methods
+    // 4. Minimal AudioContext without compressor, filter, noise, delay, panner, or ramp methods
     vi.resetModules();
     const minimalCtx = createMockAudioContext({
       withCompressor: false,
       withFilter: false,
       withNoise: false,
+      withDelay: false,
+      withPanner: false,
       omitRamps: true,
     });
     vi.stubGlobal('window', { AudioContext: createConstructible(() => minimalCtx) });
     audio = await import('@/engine/audio.js');
-    audio.updateMusicContext({ locationId: 'act1', isActBoss: true });
+    audio.updateMusicContext({ locationId: 'act6', isActBoss: true });
+    advanceAudioClockAndTimers(minimalCtx, 300);
     audio.playHitFeedback('perfect', true);
     audio.playParryFeedback(true, { isTight: true });
     audio.playEnchantmentSwapFeedback(ID_FIRE);
     expect(minimalCtx._oscillators.length).toBeGreaterThan(0);
     audio.stopMusic();
 
-    // 4b. AudioContext with noise support but without createBiquadFilter routes noise directly to amp
+    // 4b. AudioContext with noise & delay support but without createBiquadFilter or createStereoPanner
     vi.resetModules();
-    const noFilterCtx = createMockAudioContext({
+    const noFilterPannerCtx = createMockAudioContext({
       withCompressor: false,
       withFilter: false,
       withNoise: true,
+      withDelay: true,
+      withPanner: false,
     });
-    vi.stubGlobal('window', { AudioContext: createConstructible(() => noFilterCtx) });
+    vi.stubGlobal('window', { AudioContext: createConstructible(() => noFilterPannerCtx) });
     audio = await import('@/engine/audio.js');
+    audio.updateMusicContext({ locationId: 'act3' });
     audio.playChargeStartFeedback();
-    expect(noFilterCtx._bufferSources.length).toBe(1);
-    expect(noFilterCtx._bufferSources[0].connect).toHaveBeenCalled();
+    expect(noFilterPannerCtx._bufferSources.length).toBeGreaterThanOrEqual(1);
+    expect(noFilterPannerCtx._delays).toHaveLength(2);
+    audio.stopMusic();
 
     // 4c. AudioContext initially throws before user gesture, then succeeds when unlockAudio() runs
     vi.resetModules();
@@ -704,7 +907,7 @@ describe('procedural Web Audio engine (src/engine/audio.js)', () => {
     expect(audio.getMusicState().isPlaying).toBe(true);
     audio.stopMusic();
 
-    // 5. Nodes throwing on createOscillator, createBuffer, createBufferSource, and AudioParam updates
+    // 5. Nodes throwing on createOscillator, createBuffer, createBufferSource, createDelay, disconnect, and AudioParam updates
     vi.resetModules();
     const brokenCtx = createMockAudioContext();
     brokenCtx.createOscillator.mockImplementation(() => {
@@ -713,11 +916,16 @@ describe('procedural Web Audio engine (src/engine/audio.js)', () => {
     brokenCtx.createBuffer.mockImplementation(() => {
       throw new Error('BufferError');
     });
+    brokenCtx.createDelay.mockImplementation(() => {
+      throw new Error('DelayError');
+    });
     vi.stubGlobal('window', { AudioContext: createConstructible(() => brokenCtx) });
     audio = await import('@/engine/audio.js');
     expect(() => {
+      audio.updateMusicContext({ locationId: 'act5' });
       audio.playHitFeedback('perfect', true);
       audio.playParryWhiffFeedback();
+      audio.stopMusic();
     }).not.toThrow();
 
     vi.resetModules();
@@ -857,4 +1065,3 @@ describe('procedural Web Audio engine (src/engine/audio.js)', () => {
     expect(confetti).toHaveBeenCalledTimes(10); // +4 bursts
   });
 });
-

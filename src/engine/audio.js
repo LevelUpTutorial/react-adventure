@@ -1,5 +1,6 @@
-/* 100% procedural Web Audio API SFX, adaptive non-synced per-Act music grooves,
- * split SFX/Music bus routing with soft limiter, and mobile haptic feedback.
+/* 100% procedural Web Audio API SFX, multi-voice lookahead fantasy music sequencer,
+ * biome-matched City + Acts 1-8 soundtracks, split SFX/Music bus routing with soft limiter,
+ * and mobile haptic feedback. Zero external audio downloads.
  * Safe in headless browsers, gracefully handles suspended AudioContext / missing globals. */
 import { LOW_HP_THRESHOLD_RATIO, RUN_OUTCOMES } from '../data/constants.js';
 import { ID_FIRE, ID_ICE, ID_LIGHTNING } from '../data/enchantments.js';
@@ -15,219 +16,460 @@ import { loadAudioPreferences, saveAudioPreferences } from './storage.js';
 export { LOW_HP_THRESHOLD_RATIO };
 export const LOW_HP_PULSE_COOLDOWN_MS = 3000;
 
-const MASTER_GAIN = 0.85;
-const SFX_BUS_GAIN = 0.9;
-const MUSIC_GAIN_CITY = 0.24;
-const MUSIC_GAIN_NORMAL = 0.30;
-const MUSIC_GAIN_TENSION = 0.35;
-const MUSIC_GAIN_PAUSED = 0.16;
+/* Lookahead sequencer & mobile CPU/polyphony safety constants */
+export const SEQUENCER_TICK_MS = 95;
+export const SEQUENCER_LOOKAHEAD_SEC = 0.155;
+export const MAX_ACTIVE_MUSIC_VOICES = 28;
+const MAX_STEPS_PER_TICK = 6;
+
+const MASTER_GAIN = 0.86;
+const SFX_BUS_GAIN = 0.92;
+const MUSIC_GAIN_CITY = 0.25;
+const MUSIC_GAIN_NORMAL = 0.28;
+const MUSIC_GAIN_TENSION = 0.32;
+const MUSIC_GAIN_PAUSED = 0.15;
+const MUSIC_GAIN_VICTORY = 0.11;
+const MUSIC_GAIN_DEFEAT = 0.12;
 const MUSIC_FILTER_PAUSED_HZ = 760;
+const MUSIC_FILTER_VICTORY_HZ = 1420;
+const MUSIC_FILTER_DEFEAT_HZ = 430;
+const MUSIC_FILTER_RETREAT_HZ = 560;
 const MIN_RAMP_VALUE = 0.0001;
 
 function midiToFreq(midi) {
   return 440 * (2 ** ((midi - 69) / 12));
 }
 
-function scaleFreq(profile, degree, octaveOffset = 0) {
+function scaleFreq(profile, degree, octaveOffset = 0, semitoneOffset = 0) {
   const len = profile.scale.length;
   const normalized = ((degree % len) + len) % len;
   const extraOctaves = Math.floor(degree / len);
-  const semitones = profile.scale[normalized] + (octaveOffset + extraOctaves) * 12;
+  const semitones = profile.scale[normalized] + (octaveOffset + extraOctaves) * 12 + semitoneOffset;
   return midiToFreq(profile.rootMidi + semitones);
 }
 
-/* Declarative non-synced ambient & per-Act musical profiles (City + Acts 1-8).
- * Distinct keys, scales, bass characters, and percussion tunings per Act.
- * Intentionally decoupled from ClashTimingBar cooldowns so timing accuracy stays sharp. */
+/* Declarative multi-voice non-synced musical profiles for City + Acts 1-8.
+ * Calibrated to combat cadence (City 92 BPM, Acts 1-5 136-144 BPM, Acts 6-8 150-160 BPM)
+ * while intentionally decoupled from ClashTimingBar cursor cooldowns so slows/stuns/shifts never drift. */
 export const MUSIC_PROFILES = Object.freeze({
   [CITY_ID]: Object.freeze({
     id: CITY_ID,
-    name: 'Sanctuary Hearth',
-    bpm: 68,
-    rootMidi: 50, // D3
-    scale: Object.freeze([0, 2, 4, 7, 9, 11]), // D Lydian pentatonic-feel
-    bassWave: 'sine',
-    bassFilterHz: 520,
-    padWave: 'sine',
-    arpWave: 'triangle',
-    baseFilterHz: 1150,
-    tensionFilterHz: 1150,
+    name: 'Hearthvale Village Pastorale',
+    biome: 'Small Fantasy Village',
+    mode: 'D Major / Lydian',
+    bpm: 92,
+    cycleSteps: 16,
+    swingSec: 0.009,
+    rootMidi: 50, // D3 (bass drops -1 oct to D2, harp/lute sparkles in D4-A5)
+    scale: Object.freeze([0, 2, 4, 6, 7, 9, 11]), // D Lydian (#4 G#)
+    barRoots: Object.freeze([0, 0, 4, 1]), // I - I - V - II(Lydian) pastoral progression
     isAmbient: true,
-    bassPattern: Object.freeze([0, null, null, null, null, null, null, null, 3, null, null, null, 2, null, null, null]),
-    arpPattern: Object.freeze([null, null, 2, null, null, 4, null, null, null, null, 5, null, null, 3, null, null]),
-    kickSteps: Object.freeze([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
-    snareSteps: Object.freeze([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
-    hatSteps: Object.freeze([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
-    tensionHatSteps: Object.freeze([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
-    percTone: Object.freeze({ kickFreq: 95, kickEnd: 40, snareFreq: 1400, hatFreq: 5500 }),
+    padWave: 'triangle',
+    padFifthSemis: 7,
+    padDetuneCents: 7,
+    padFilterHz: 920,
+    lfoRateHz: 0.18,
+    lfoDepthHz: 210,
+    bassStyle: 'luteBass',
+    bassWave: 'triangle',
+    bassOctave: -1,
+    bassFilterHz: 620,
+    leadStyle: 'harp',
+    arpWave: 'triangle',
+    leadOctave: 1,
+    swellStyle: 'pastoralFlute',
+    percStyle: 'village',
+    delaySend: 0.22,
+    baseFilterHz: 1850,
+    tensionFilterHz: 1850,
+    bassPattern: Object.freeze([0, null, null, null, 4, null, 7, null, 0, null, null, 4, 2, null, 4, null]),
+    arpPattern: Object.freeze([0, 2, 4, 6, 7, 4, 2, null, 4, 5, 7, 9, 7, 4, 2, 1]),
+    arpPatternB: Object.freeze([0, 4, 7, 9, 8, 7, 4, 2, 3, 4, 7, 4, 2, 1, 0, null]),
+    swellPattern: Object.freeze([null, null, null, null, 2, null, null, null, null, null, null, null, 4, null, null, null]),
+    counterMotifPattern: Object.freeze(new Array(16).fill(null)),
+    kickSteps: Object.freeze([0.62, 0, 0, 0, 0, 0, 0.42, 0, 0.55, 0, 0, 0.36, 0, 0, 0.38, 0]),
+    snareSteps: Object.freeze([0, 0, 0, 0, 0.44, 0, 0, 0.24, 0, 0, 0, 0, 0.48, 0, 0, 0.28]),
+    hatSteps: Object.freeze([0.28, 0, 0.36, 0.22, 0.28, 0, 0.38, 0.22, 0.28, 0, 0.36, 0.22, 0.3, 0, 0.4, 0.25]),
+    tensionHatSteps: Object.freeze([0.28, 0, 0.36, 0.22, 0.28, 0, 0.38, 0.22, 0.28, 0, 0.36, 0.22, 0.3, 0, 0.4, 0.25]),
+    tomSteps: Object.freeze([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.35, 0]),
+    percTone: Object.freeze({ kickFreq: 112, kickEnd: 52, snareFreq: 1150, hatFreq: 5200, tomFreq: 165 }),
+    fxLayer: null,
   }),
+
   act1: Object.freeze({
     id: 'act1',
-    name: 'Hearthfield Stride',
-    bpm: 96,
-    rootMidi: 38, // D2
-    scale: Object.freeze([0, 2, 3, 5, 7, 9, 10]), // D Dorian
-    bassWave: 'triangle',
-    bassFilterHz: 460,
-    padWave: 'sine',
-    arpWave: 'triangle',
-    baseFilterHz: 1450,
-    tensionFilterHz: 2250,
+    name: 'Hearthfield Vanguard Gallop',
+    biome: 'Fields & Small Hills',
+    mode: 'G Mixolydian',
+    bpm: 138,
+    cycleSteps: 16,
+    swingSec: 0.006,
+    rootMidi: 43, // G2
+    scale: Object.freeze([0, 2, 4, 5, 7, 9, 10]), // G Mixolydian (F natural b7)
+    barRoots: Object.freeze([0, 0, 6, 3]), // G - G - F - C heroic Mixolydian cadence
     isAmbient: false,
-    bassPattern: Object.freeze([0, null, null, 0, null, null, 3, null, 4, null, null, 2, null, null, 5, null]),
-    arpPattern: Object.freeze([0, null, 2, null, 4, null, 3, null, 5, null, 4, null, 2, null, 1, null]),
-    kickSteps: Object.freeze([1, 0, 0, 0, 0, 0, 0.7, 0, 1, 0, 0, 0, 0, 0, 0.5, 0]),
-    snareSteps: Object.freeze([0, 0, 0, 0, 0.65, 0, 0, 0, 0, 0, 0, 0, 0.7, 0, 0, 0]),
-    hatSteps: Object.freeze([0, 0, 0.45, 0, 0, 0, 0.45, 0, 0, 0, 0.45, 0, 0, 0, 0.5, 0]),
-    tensionHatSteps: Object.freeze([0.5, 0.35, 0.6, 0.4, 0.5, 0.35, 0.6, 0.45, 0.5, 0.35, 0.6, 0.4, 0.5, 0.4, 0.65, 0.5]),
-    percTone: Object.freeze({ kickFreq: 108, kickEnd: 44, snareFreq: 1650, hatFreq: 6200 }),
+    padWave: 'triangle',
+    padFifthSemis: 7,
+    padDetuneCents: 8,
+    padFilterHz: 1100,
+    lfoRateHz: 0.24,
+    lfoDepthHz: 280,
+    bassStyle: 'gallop',
+    bassWave: 'sawtooth',
+    bassOctave: 0,
+    bassFilterHz: 680,
+    leadStyle: 'heroicLute',
+    arpWave: 'sawtooth',
+    leadOctave: 2,
+    swellStyle: 'hornFifths',
+    percStyle: 'gallop',
+    delaySend: 0.16,
+    baseFilterHz: 2050,
+    tensionFilterHz: 2950,
+    bassPattern: Object.freeze([0, 0, 4, 0, 7, null, 4, 0, 0, 0, 4, 6, 7, 4, 3, 4]),
+    arpPattern: Object.freeze([0, 2, 4, 7, 6, 4, 2, 4, 0, 2, 4, 8, 7, 6, 4, 2]),
+    arpPatternB: Object.freeze([4, 6, 7, 9, 7, 6, 4, 2, 3, 4, 6, 7, 6, 4, 2, 0]),
+    swellPattern: Object.freeze([0, null, null, null, null, null, null, null, 4, null, null, null, 6, null, null, null]),
+    counterMotifPattern: Object.freeze([7, null, 4, 6, 7, null, 9, null, 8, null, 7, 6, 4, null, 6, 7]),
+    kickSteps: Object.freeze([1, 0, 0, 0.68, 0.82, 0, 0, 0.65, 1, 0, 0.58, 0, 0.85, 0, 0.62, 0.72]),
+    snareSteps: Object.freeze([0, 0, 0, 0, 0.82, 0, 0, 0.32, 0, 0, 0, 0, 0.88, 0, 0.35, 0.42]),
+    hatSteps: Object.freeze([0.52, 0.34, 0.64, 0.38, 0.52, 0.34, 0.66, 0.4, 0.52, 0.34, 0.64, 0.38, 0.56, 0.38, 0.7, 0.46]),
+    tensionHatSteps: Object.freeze([0.72, 0.5, 0.8, 0.56, 0.72, 0.5, 0.82, 0.58, 0.72, 0.5, 0.8, 0.56, 0.76, 0.58, 0.88, 0.68]),
+    tomSteps: Object.freeze([0, 0, 0, 0, 0, 0, 0.45, 0, 0, 0, 0, 0, 0, 0.5, 0.62, 0]),
+    percTone: Object.freeze({ kickFreq: 122, kickEnd: 45, snareFreq: 1850, hatFreq: 6400, tomFreq: 148 }),
+    fxLayer: null,
   }),
+
   act2: Object.freeze({
     id: 'act2',
-    name: 'Crimson Dunes Caravan',
-    bpm: 102,
-    rootMidi: 40, // E2
-    scale: Object.freeze([0, 1, 4, 5, 7, 8, 10]), // E Phrygian Dominant
-    bassWave: 'sawtooth',
-    bassFilterHz: 540,
-    padWave: 'triangle',
-    arpWave: 'triangle',
-    baseFilterHz: 1550,
-    tensionFilterHz: 2400,
+    name: 'Crimson Dunes Hijaz Mirage',
+    biome: 'Desert & Volcanic Fire',
+    mode: 'D Phrygian Dominant (Hijaz)',
+    bpm: 142,
+    cycleSteps: 16,
+    swingSec: 0.007,
+    rootMidi: 38, // D2
+    scale: Object.freeze([0, 1, 4, 5, 7, 8, 10]), // D Phrygian Dominant: D Eb F# G A Bb C
+    barRoots: Object.freeze([0, 0, 1, 6]), // D - D - Eb - C volcanic Hijaz tension
     isAmbient: false,
-    bassPattern: Object.freeze([0, null, 0, 1, null, null, 0, null, 4, null, 1, null, 3, null, 1, null]),
-    arpPattern: Object.freeze([0, 1, null, 2, null, 4, 5, null, 4, null, 2, 1, null, 2, 1, 0]),
-    kickSteps: Object.freeze([1, 0, 0, 0.75, 0, 0, 0.8, 0, 1, 0, 0, 0.7, 0, 0, 0, 0.5]),
-    snareSteps: Object.freeze([0, 0, 0.5, 0, 0.75, 0, 0, 0.4, 0, 0, 0.5, 0, 0.8, 0, 0.45, 0]),
-    hatSteps: Object.freeze([0.4, 0, 0.55, 0, 0.4, 0, 0.55, 0, 0.4, 0, 0.55, 0, 0.4, 0, 0.55, 0]),
-    tensionHatSteps: Object.freeze([0.55, 0.4, 0.65, 0.45, 0.55, 0.4, 0.65, 0.5, 0.55, 0.4, 0.65, 0.45, 0.6, 0.45, 0.7, 0.55]),
-    percTone: Object.freeze({ kickFreq: 122, kickEnd: 48, snareFreq: 1300, hatFreq: 5400 }),
+    padWave: 'triangle',
+    padFifthSemis: 7,
+    padDetuneCents: 10,
+    padFilterHz: 1020,
+    lfoRateHz: 0.22,
+    lfoDepthHz: 310,
+    bassStyle: 'hijazSaw',
+    bassWave: 'sawtooth',
+    bassOctave: 0,
+    bassFilterHz: 740,
+    leadStyle: 'oud',
+    arpWave: 'sawtooth',
+    leadOctave: 2,
+    swellStyle: 'volcanicBrass',
+    percStyle: 'desert',
+    delaySend: 0.08, // dry desert acoustic character
+    baseFilterHz: 2150,
+    tensionFilterHz: 3050,
+    // 3+3+2 syncopated desert bass & percussion feel
+    bassPattern: Object.freeze([0, null, 7, 0, 1, null, 4, 0, 0, null, 7, 1, 4, 3, 1, 0]),
+    arpPattern: Object.freeze([0, 1, 2, 4, 2, 1, 0, null, 2, 3, 4, 5, 4, 2, 1, 2]),
+    arpPatternB: Object.freeze([4, 5, 4, 2, 3, 2, 1, 0, 1, 2, 4, 7, 5, 4, 2, 1]),
+    swellPattern: Object.freeze([0, null, null, null, null, null, 1, null, null, null, null, null, 2, null, null, null]),
+    counterMotifPattern: Object.freeze([4, 5, 4, null, 2, 4, 2, 1, 4, 5, 7, null, 5, 4, 2, 1]),
+    kickSteps: Object.freeze([1, 0, 0, 0.86, 0, 0, 0.9, 0, 0.95, 0, 0, 0.84, 0, 0, 0.78, 0.55]),
+    snareSteps: Object.freeze([0, 0, 0.52, 0, 0.85, 0, 0, 0.56, 0, 0, 0.54, 0, 0.88, 0, 0.5, 0.44]),
+    hatSteps: Object.freeze([0.5, 0.32, 0.62, 0.35, 0.5, 0.32, 0.65, 0.38, 0.5, 0.32, 0.62, 0.35, 0.54, 0.4, 0.68, 0.45]),
+    tensionHatSteps: Object.freeze([0.7, 0.52, 0.8, 0.58, 0.7, 0.52, 0.82, 0.6, 0.7, 0.52, 0.8, 0.58, 0.75, 0.6, 0.86, 0.68]),
+    tomSteps: Object.freeze([0, 0, 0.48, 0, 0, 0.52, 0, 0, 0, 0, 0.48, 0, 0, 0.58, 0, 0.64]),
+    percTone: Object.freeze({ kickFreq: 132, kickEnd: 48, snareFreq: 1520, hatFreq: 5600, tomFreq: 196 }),
+    fxLayer: null,
   }),
+
   act3: Object.freeze({
     id: 'act3',
-    name: 'Frostspire Glacial Pulse',
-    bpm: 92,
-    rootMidi: 42, // F#2
-    scale: Object.freeze([0, 2, 3, 5, 7, 8, 10]), // F# Aeolian
-    bassWave: 'sine',
-    bassFilterHz: 380,
-    padWave: 'sine',
-    arpWave: 'sine',
-    baseFilterHz: 1650,
-    tensionFilterHz: 2550,
+    name: 'Frostspire Crystalline Drive',
+    biome: 'Ice Land',
+    mode: 'E Dorian',
+    bpm: 136,
+    cycleSteps: 16,
+    swingSec: 0.004,
+    rootMidi: 40, // E2
+    scale: Object.freeze([0, 2, 3, 5, 7, 9, 10]), // E Dorian: E F# G A B C# D
+    barRoots: Object.freeze([0, 2, 5, 4]), // Em - G - C#dim/A - Bm Dorian shimmer
     isAmbient: false,
-    bassPattern: Object.freeze([0, null, null, null, 5, null, null, null, 3, null, null, null, 4, null, 2, null]),
-    arpPattern: Object.freeze([4, null, 2, 4, null, 6, null, 4, 3, null, 2, null, 5, null, 4, 2]),
-    kickSteps: Object.freeze([0.9, 0, 0, 0, 0, 0, 0, 0, 0.85, 0, 0.55, 0, 0, 0, 0, 0]),
-    snareSteps: Object.freeze([0, 0, 0, 0, 0.55, 0, 0, 0, 0, 0, 0, 0, 0.6, 0, 0, 0.35]),
-    hatSteps: Object.freeze([0, 0.4, 0, 0.5, 0, 0.4, 0, 0.5, 0, 0.4, 0, 0.5, 0, 0.4, 0, 0.55]),
-    tensionHatSteps: Object.freeze([0.5, 0.5, 0.45, 0.6, 0.5, 0.5, 0.45, 0.6, 0.5, 0.5, 0.45, 0.6, 0.55, 0.55, 0.6, 0.7]),
-    percTone: Object.freeze({ kickFreq: 92, kickEnd: 36, snareFreq: 2400, hatFreq: 7800 }),
+    padWave: 'sine',
+    padFifthSemis: 7,
+    padDetuneCents: 9,
+    padFilterHz: 1350,
+    lfoRateHz: 0.28,
+    lfoDepthHz: 380,
+    bassStyle: 'glacialPulse',
+    bassWave: 'triangle',
+    bassOctave: 0,
+    bassFilterHz: 620,
+    leadStyle: 'crystalBell',
+    arpWave: 'sine',
+    leadOctave: 2,
+    swellStyle: 'glacialShimmer',
+    percStyle: 'ice',
+    delaySend: 0.42, // tight icy stereo/ping-pong delay taps
+    baseFilterHz: 2400,
+    tensionFilterHz: 3350,
+    bassPattern: Object.freeze([0, 7, 0, 4, 0, 7, 5, 4, 0, 7, 0, 4, 3, 7, 5, 6]),
+    arpPattern: Object.freeze([4, 7, 5, 2, 9, 7, 5, 4, 2, 5, 7, 9, 11, 9, 7, 5]),
+    arpPatternB: Object.freeze([7, 9, 11, 7, 5, 7, 4, 2, 5, 7, 9, 5, 4, 2, 1, 4]),
+    swellPattern: Object.freeze([2, null, null, null, null, null, null, null, 5, null, null, null, null, null, null, null]),
+    counterMotifPattern: Object.freeze([9, null, 7, 9, 11, null, 9, 7, 9, null, 11, 12, 9, null, 7, 5]),
+    kickSteps: Object.freeze([1, 0, 0, 0.55, 0.85, 0, 0, 0, 1, 0, 0.62, 0, 0.86, 0, 0, 0.6]),
+    snareSteps: Object.freeze([0, 0, 0, 0, 0.78, 0, 0, 0.34, 0, 0, 0, 0, 0.82, 0, 0.38, 0.32]),
+    hatSteps: Object.freeze([0.48, 0.38, 0.62, 0.42, 0.48, 0.38, 0.64, 0.42, 0.48, 0.38, 0.62, 0.42, 0.52, 0.44, 0.68, 0.5]),
+    tensionHatSteps: Object.freeze([0.68, 0.56, 0.8, 0.62, 0.68, 0.56, 0.82, 0.64, 0.68, 0.56, 0.8, 0.62, 0.74, 0.64, 0.88, 0.72]),
+    tomSteps: Object.freeze([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.48, 0.54]),
+    percTone: Object.freeze({ kickFreq: 114, kickEnd: 42, snareFreq: 2650, hatFreq: 7900, tomFreq: 175 }),
+    fxLayer: null,
   }),
+
   act4: Object.freeze({
     id: 'act4',
-    name: 'Whispering Shadow Canopy',
-    bpm: 98,
+    name: 'Whispering Thicket Nocturne',
+    biome: 'Deep Dark Forest & Grim Creatures',
+    mode: 'C Harmonic Minor',
+    bpm: 140,
+    cycleSteps: 16,
+    swingSec: 0.008,
     rootMidi: 36, // C2
-    scale: Object.freeze([0, 3, 5, 6, 7, 10]), // C Dark Blues / Shadow
-    bassWave: 'triangle',
-    bassFilterHz: 420,
-    padWave: 'triangle',
-    arpWave: 'sine',
-    baseFilterHz: 1350,
-    tensionFilterHz: 2150,
+    scale: Object.freeze([0, 2, 3, 5, 7, 8, 11]), // C Harmonic Minor: C D Eb F G Ab B
+    barRoots: Object.freeze([0, 5, 3, 4]), // Cm - Ab - Fm - G(maj3 B natural) grim harmonic minor
     isAmbient: false,
-    bassPattern: Object.freeze([0, null, null, 3, null, 2, null, null, 0, null, 4, null, 3, null, 1, null]),
-    arpPattern: Object.freeze([5, null, 3, null, 2, null, 1, 0, null, 3, null, 4, 3, null, 1, null]),
-    kickSteps: Object.freeze([0.95, 0, 0, 0, 0, 0.6, 0, 0, 0.9, 0, 0, 0.5, 0, 0, 0.6, 0]),
-    snareSteps: Object.freeze([0, 0, 0, 0.45, 0.65, 0, 0, 0, 0, 0, 0.45, 0, 0.7, 0, 0, 0]),
-    hatSteps: Object.freeze([0.35, 0, 0, 0.5, 0, 0, 0.45, 0, 0.35, 0, 0, 0.5, 0, 0, 0.45, 0]),
-    tensionHatSteps: Object.freeze([0.5, 0.35, 0.55, 0.55, 0.45, 0.35, 0.6, 0.45, 0.5, 0.35, 0.55, 0.55, 0.5, 0.45, 0.65, 0.55]),
-    percTone: Object.freeze({ kickFreq: 100, kickEnd: 38, snareFreq: 1100, hatFreq: 4800 }),
+    padWave: 'triangle',
+    padFifthSemis: 7,
+    padDetuneCents: 11,
+    padFilterHz: 860,
+    lfoRateHz: 0.19,
+    lfoDepthHz: 260,
+    bassStyle: 'cello',
+    bassWave: 'sawtooth',
+    bassOctave: 0,
+    bassFilterHz: 560,
+    leadStyle: 'eerieWind',
+    arpWave: 'triangle',
+    leadOctave: 2,
+    swellStyle: 'darkWoodwind',
+    percStyle: 'timber',
+    delaySend: 0.24,
+    baseFilterHz: 1850,
+    tensionFilterHz: 2750,
+    bassPattern: Object.freeze([0, null, 0, 4, 5, null, 4, 2, 0, null, 6, 7, 5, 4, 2, 6]),
+    arpPattern: Object.freeze([4, null, 5, 4, 2, null, 6, 7, 8, null, 7, 5, 4, 2, 6, null]),
+    arpPatternB: Object.freeze([7, null, 6, 7, 9, 8, 7, 5, 4, null, 5, 4, 2, 1, 6, 7]),
+    swellPattern: Object.freeze([2, null, null, null, null, null, 5, null, null, null, null, null, 6, null, null, null]),
+    counterMotifPattern: Object.freeze([7, 6, 7, null, 9, 8, 7, null, 5, 4, 6, 7, 9, null, 6, 7]),
+    kickSteps: Object.freeze([0.96, 0, 0, 0.56, 0, 0.72, 0, 0.48, 0.94, 0, 0.55, 0, 0.76, 0, 0.58, 0]),
+    snareSteps: Object.freeze([0, 0, 0.36, 0, 0.76, 0, 0.38, 0, 0, 0.34, 0, 0.4, 0.8, 0, 0.38, 0.45]),
+    hatSteps: Object.freeze([0.42, 0.28, 0.52, 0.46, 0.38, 0.3, 0.56, 0.34, 0.42, 0.28, 0.52, 0.48, 0.44, 0.36, 0.58, 0.44]),
+    tensionHatSteps: Object.freeze([0.64, 0.46, 0.74, 0.62, 0.62, 0.48, 0.76, 0.56, 0.64, 0.46, 0.74, 0.64, 0.68, 0.56, 0.82, 0.66]),
+    tomSteps: Object.freeze([0, 0.44, 0, 0.52, 0, 0, 0.48, 0, 0, 0.42, 0, 0.54, 0, 0.46, 0, 0.6]),
+    percTone: Object.freeze({ kickFreq: 106, kickEnd: 38, snareFreq: 1180, hatFreq: 4900, tomFreq: 245 }),
+    fxLayer: null,
   }),
+
   act5: Object.freeze({
     id: 'act5',
-    name: 'Forgotten Vault Engine',
-    bpm: 104,
-    rootMidi: 43, // G2
-    scale: Object.freeze([0, 1, 3, 5, 7, 8, 10]), // G Phrygian
-    bassWave: 'square',
-    bassFilterHz: 410,
-    padWave: 'triangle',
-    arpWave: 'triangle',
-    baseFilterHz: 1500,
-    tensionFilterHz: 2350,
+    name: 'Forgotten Citadel Anvil March',
+    biome: 'Underground Mountain City',
+    mode: 'D Dorian / Aeolian',
+    bpm: 144,
+    cycleSteps: 16,
+    swingSec: 0.004,
+    rootMidi: 38, // D2
+    scale: Object.freeze([0, 2, 3, 5, 7, 9, 10]), // D Dorian (+ Aeolian b6 inflection on bar 4)
+    barRoots: Object.freeze([0, 0, 3, 6]), // Dm - Dm - G - C marching cavern progression
     isAmbient: false,
-    bassPattern: Object.freeze([0, 0, null, 1, null, 0, null, 4, 0, 0, null, 1, null, 3, null, 1]),
-    arpPattern: Object.freeze([0, null, 4, null, 1, null, 4, 5, 0, null, 3, null, 1, 2, null, 0]),
-    kickSteps: Object.freeze([1, 0, 0, 0, 0.75, 0, 0.6, 0, 1, 0, 0.6, 0, 0.75, 0, 0, 0.5]),
-    snareSteps: Object.freeze([0, 0, 0, 0, 0.85, 0, 0, 0, 0, 0, 0, 0, 0.85, 0, 0.4, 0]),
-    hatSteps: Object.freeze([0.45, 0, 0.5, 0, 0.45, 0, 0.5, 0, 0.45, 0, 0.5, 0, 0.45, 0, 0.55, 0]),
-    tensionHatSteps: Object.freeze([0.55, 0.45, 0.6, 0.5, 0.55, 0.45, 0.65, 0.5, 0.55, 0.45, 0.6, 0.5, 0.6, 0.5, 0.7, 0.6]),
-    percTone: Object.freeze({ kickFreq: 115, kickEnd: 42, snareFreq: 2100, hatFreq: 6800 }),
+    padWave: 'sawtooth',
+    padFifthSemis: 7,
+    padDetuneCents: 9,
+    padFilterHz: 940,
+    lfoRateHz: 0.21,
+    lfoDepthHz: 240,
+    bassStyle: 'marchBrass',
+    bassWave: 'sawtooth',
+    bassOctave: 0,
+    bassFilterHz: 650,
+    leadStyle: 'cavernBrass',
+    arpWave: 'sawtooth',
+    leadOctave: 2,
+    swellStyle: 'brassFifths',
+    percStyle: 'anvil',
+    delaySend: 0.34, // echoey stone reflections
+    baseFilterHz: 2050,
+    tensionFilterHz: 2950,
+    bassPattern: Object.freeze([0, 0, 4, 0, 7, 4, 0, 4, 0, 0, 4, 5, 6, 4, 3, 4]),
+    arpPattern: Object.freeze([0, null, 4, 2, 4, null, 7, 5, 4, null, 6, 4, 2, 3, 4, 0]),
+    arpPatternB: Object.freeze([4, null, 7, 6, 5, 4, 2, 0, 3, null, 6, 5, 4, 2, 1, 0]),
+    swellPattern: Object.freeze([0, null, null, null, 4, null, null, null, 0, null, null, null, 6, null, null, null]),
+    counterMotifPattern: Object.freeze([7, 7, 4, 7, 9, null, 7, 6, 7, 7, 4, 7, 10, 9, 7, 4]),
+    kickSteps: Object.freeze([1, 0, 0.56, 0, 0.88, 0, 0.62, 0, 1, 0, 0.58, 0, 0.9, 0, 0.68, 0.58]),
+    snareSteps: Object.freeze([0, 0, 0, 0, 0.92, 0, 0, 0, 0, 0, 0, 0, 0.95, 0, 0.48, 0]),
+    hatSteps: Object.freeze([0.5, 0.35, 0.58, 0.35, 0.5, 0.35, 0.6, 0.38, 0.5, 0.35, 0.58, 0.35, 0.54, 0.4, 0.65, 0.45]),
+    tensionHatSteps: Object.freeze([0.7, 0.54, 0.78, 0.58, 0.7, 0.54, 0.8, 0.6, 0.7, 0.54, 0.78, 0.58, 0.76, 0.62, 0.86, 0.68]),
+    tomSteps: Object.freeze([0, 0, 0.6, 0, 0, 0, 0.64, 0.5, 0, 0, 0.6, 0, 0, 0.66, 0.74, 0.62]),
+    percTone: Object.freeze({ kickFreq: 118, kickEnd: 40, snareFreq: 2150, hatFreq: 6700, tomFreq: 124 }),
+    fxLayer: null,
   }),
+
   act6: Object.freeze({
     id: 'act6',
-    name: 'Radiant Spire March',
-    bpm: 108,
-    rootMidi: 45, // A2
-    scale: Object.freeze([0, 2, 4, 6, 7, 9, 11]), // A Lydian
-    bassWave: 'sawtooth',
-    bassFilterHz: 600,
-    padWave: 'triangle',
-    arpWave: 'triangle',
-    baseFilterHz: 1750,
-    tensionFilterHz: 2650,
+    name: 'Radiant Spire Prism Fracture',
+    biome: 'Weird Fantasy / Space Distortion 1',
+    mode: 'F# Locrian / Whole-Tone',
+    bpm: 150,
+    cycleSteps: 16,
+    swingSec: 0.003,
+    rootMidi: 42, // F#2
+    scale: Object.freeze([0, 1, 3, 5, 6, 8, 10]), // F# Locrian (dim5 C tritone at degree 4)
+    barRoots: Object.freeze([0, 4, 1, 5]), // F# - C(tritone!) - G - D prism shift
     isAmbient: false,
-    bassPattern: Object.freeze([0, null, 4, null, 0, null, 3, 4, 5, null, 4, null, 2, null, 4, null]),
-    arpPattern: Object.freeze([0, 2, 4, null, 6, 4, 2, null, 3, 4, 6, null, 4, 2, 1, 2]),
-    kickSteps: Object.freeze([1, 0, 0, 0.5, 0, 0, 0.8, 0, 1, 0, 0.5, 0, 0, 0, 0.8, 0]),
-    snareSteps: Object.freeze([0, 0, 0, 0, 0.8, 0, 0, 0.35, 0, 0, 0, 0, 0.85, 0, 0.4, 0.4]),
-    hatSteps: Object.freeze([0.45, 0, 0.55, 0, 0.45, 0, 0.55, 0, 0.45, 0, 0.55, 0, 0.45, 0, 0.6, 0]),
-    tensionHatSteps: Object.freeze([0.6, 0.45, 0.65, 0.5, 0.6, 0.45, 0.65, 0.55, 0.6, 0.45, 0.65, 0.5, 0.65, 0.55, 0.72, 0.6]),
-    percTone: Object.freeze({ kickFreq: 118, kickEnd: 45, snareFreq: 1900, hatFreq: 7200 }),
+    padWave: 'triangle',
+    padFifthSemis: 6, // shimmering tritone pad
+    padDetuneCents: 14,
+    padFilterHz: 1400,
+    lfoRateHz: 0.34,
+    lfoDepthHz: 460,
+    bassStyle: 'warpBass',
+    bassWave: 'sawtooth',
+    bassOctave: 0,
+    bassFilterHz: 780,
+    leadStyle: 'spireBell',
+    arpWave: 'triangle',
+    leadOctave: 2,
+    swellStyle: 'prismTritone',
+    percStyle: 'distortion',
+    delaySend: 0.38,
+    baseFilterHz: 2450,
+    tensionFilterHz: 3450,
+    bassPattern: Object.freeze([0, 0, 4, 0, 6, 4, 1, 0, 0, 4, 7, 4, 5, 4, 1, 4]),
+    arpPattern: Object.freeze([0, 2, 4, 6, 8, 6, 4, 2, 1, 3, 4, 7, 9, 7, 4, 1]),
+    arpPatternB: Object.freeze([4, 6, 8, 11, 8, 6, 4, 1, 0, 4, 8, 10, 8, 4, 2, 1]),
+    swellPattern: Object.freeze([0, null, null, null, null, null, 4, null, null, null, null, null, 1, null, null, null]),
+    counterMotifPattern: Object.freeze([7, 8, 11, 8, 7, 4, 8, 4, 7, 8, 11, 12, 11, 8, 7, 4]),
+    kickSteps: Object.freeze([1, 0, 0.55, 0.65, 0, 0.78, 0.85, 0, 1, 0, 0.65, 0, 0.88, 0, 0.75, 0.6]),
+    snareSteps: Object.freeze([0, 0, 0, 0, 0.86, 0, 0, 0.44, 0, 0, 0.42, 0, 0.9, 0, 0.46, 0.48]),
+    hatSteps: Object.freeze([0.55, 0.4, 0.68, 0.44, 0.55, 0.4, 0.7, 0.46, 0.55, 0.4, 0.68, 0.44, 0.6, 0.48, 0.74, 0.56]),
+    tensionHatSteps: Object.freeze([0.74, 0.58, 0.84, 0.64, 0.74, 0.58, 0.86, 0.66, 0.74, 0.58, 0.84, 0.64, 0.8, 0.68, 0.9, 0.74]),
+    tomSteps: Object.freeze([0, 0, 0, 0.48, 0, 0, 0, 0, 0, 0, 0.5, 0, 0, 0.56, 0.62, 0]),
+    percTone: Object.freeze({ kickFreq: 124, kickEnd: 43, snareFreq: 2050, hatFreq: 7400, tomFreq: 188 }),
+    fxLayer: Object.freeze({
+      style: 'risingSweep',
+      shimmerSemis: Object.freeze([6, 8]), // tritone + whole-tone augmented fifth
+      sweepStartHz: 520,
+      sweepEndHz: 3100,
+      stabSteps: Object.freeze([3, 11]),
+      warpRatio: 1.07,
+    }),
   }),
+
   act7: Object.freeze({
     id: 'act7',
-    name: 'Shattered Steppe Storm',
-    bpm: 114,
-    rootMidi: 46, // Bb2
-    scale: Object.freeze([0, 2, 3, 5, 7, 8, 11]), // Bb Harmonic Minor
-    bassWave: 'sawtooth',
-    bassFilterHz: 560,
-    padWave: 'sawtooth',
-    arpWave: 'triangle',
-    baseFilterHz: 1650,
-    tensionFilterHz: 2600,
+    name: 'Shattered Steppe Octatonic Rift',
+    biome: 'Deeper Space Distortion 2',
+    mode: 'A Diminished / Octatonic (7/8)',
+    bpm: 155,
+    cycleSteps: 14, // Asymmetrical 7/8 time (14 sixteenth-note pulses: 3+3+4+4 / 2+2+3 eighth feel)
+    swingSec: 0.003,
+    rootMidi: 45, // A2
+    scale: Object.freeze([0, 1, 3, 4, 6, 7, 9, 10]), // 8-note A half-whole Octatonic / Diminished
+    barRoots: Object.freeze([0, 4, 2, 6]), // Symmetrical minor-third/tritone octatonic axis (A - Eb - C - F#)
     isAmbient: false,
-    bassPattern: Object.freeze([0, 0, null, 0, 3, null, 2, 0, 4, 4, null, 3, 2, null, 6, 0]),
-    arpPattern: Object.freeze([0, 3, 4, 6, 4, 3, null, 2, 0, 4, 5, 6, 4, 2, 1, null]),
-    kickSteps: Object.freeze([1, 0, 0.6, 0, 0.85, 0, 0.7, 0, 1, 0, 0.65, 0, 0.9, 0, 0.75, 0.5]),
-    snareSteps: Object.freeze([0, 0, 0, 0, 0.9, 0, 0, 0.5, 0, 0, 0, 0.45, 0.9, 0, 0.5, 0]),
-    hatSteps: Object.freeze([0.5, 0.35, 0.55, 0.35, 0.5, 0.35, 0.55, 0.35, 0.5, 0.35, 0.55, 0.35, 0.5, 0.4, 0.6, 0.45]),
-    tensionHatSteps: Object.freeze([0.65, 0.5, 0.7, 0.55, 0.65, 0.5, 0.7, 0.6, 0.65, 0.5, 0.7, 0.55, 0.7, 0.6, 0.75, 0.65]),
-    percTone: Object.freeze({ kickFreq: 102, kickEnd: 34, snareFreq: 1550, hatFreq: 6000 }),
+    padWave: 'sawtooth',
+    padFifthSemis: 6,
+    padDetuneCents: 17,
+    padFilterHz: 1320,
+    lfoRateHz: 0.42,
+    lfoDepthHz: 500,
+    bassStyle: 'warpBass',
+    bassWave: 'sawtooth',
+    bassOctave: 0,
+    bassFilterHz: 810,
+    leadStyle: 'octatonicStab',
+    arpWave: 'sawtooth',
+    leadOctave: 2,
+    swellStyle: 'riftBend',
+    percStyle: 'distortion',
+    delaySend: 0.36,
+    baseFilterHz: 2350,
+    tensionFilterHz: 3400,
+    // 14-step (7/8: 3+3+4+4) driving asymmetrical patterns
+    bassPattern: Object.freeze([0, 0, 5, 4, 0, 2, 6, 5, 4, 0, 7, 6, 4, 1]),
+    arpPattern: Object.freeze([0, 2, 4, 6, 4, 2, 8, 7, 6, 4, 9, 7, 4, 1]),
+    arpPatternB: Object.freeze([4, 6, 8, 10, 8, 6, 4, 5, 7, 9, 8, 6, 4, 2]),
+    swellPattern: Object.freeze([0, null, null, null, null, null, 4, null, null, null, 6, null, null, null]),
+    counterMotifPattern: Object.freeze([8, 6, 4, 8, 9, 6, 10, 8, 6, 4, 11, 9, 6, 4]),
+    kickSteps: Object.freeze([1, 0, 0.55, 0.88, 0, 0.6, 0.94, 0, 0.65, 0, 0.9, 0, 0.72, 0.62]),
+    snareSteps: Object.freeze([0, 0, 0.44, 0, 0.88, 0, 0, 0, 0.9, 0, 0, 0.54, 0.86, 0]),
+    hatSteps: Object.freeze([0.58, 0.4, 0.66, 0.58, 0.4, 0.66, 0.64, 0.42, 0.68, 0.44, 0.66, 0.44, 0.74, 0.52]),
+    tensionHatSteps: Object.freeze([0.76, 0.58, 0.84, 0.76, 0.58, 0.84, 0.82, 0.62, 0.86, 0.64, 0.84, 0.66, 0.9, 0.74]),
+    tomSteps: Object.freeze([0, 0, 0, 0, 0, 0.56, 0, 0.52, 0, 0.6, 0, 0, 0.66, 0.7]),
+    percTone: Object.freeze({ kickFreq: 116, kickEnd: 37, snareFreq: 1760, hatFreq: 6800, tomFreq: 162 }),
+    fxLayer: Object.freeze({
+      style: 'octatonicWarp',
+      shimmerSemis: Object.freeze([3, 6, 9]), // diminished chord cluster
+      sweepStartHz: 2800,
+      sweepEndHz: 560,
+      stabSteps: Object.freeze([0, 6, 10]),
+      warpRatio: 0.89, // downward pitch-bent stabs
+    }),
   }),
+
   act8: Object.freeze({
     id: 'act8',
-    name: 'Eclipse Gate Requiem',
-    bpm: 118,
+    name: 'Eclipse Gate Singularity',
+    biome: 'Peak Unreal Eclipse',
+    mode: 'B Phrygian + Bitonal Fifths',
+    bpm: 160,
+    cycleSteps: 16,
+    swingSec: 0.002,
     rootMidi: 35, // B1
-    scale: Object.freeze([0, 1, 3, 5, 6, 8, 10]), // B Locrian
-    bassWave: 'sawtooth',
-    bassFilterHz: 520,
-    padWave: 'sawtooth',
-    arpWave: 'sawtooth',
-    baseFilterHz: 1700,
-    tensionFilterHz: 2800,
+    scale: Object.freeze([0, 1, 3, 5, 7, 8, 10]), // B Phrygian: B C D E F# G A
+    barRoots: Object.freeze([0, 1, 0, 4]), // B - C(b2!) - B - F# relentless eclipse Phrygian
     isAmbient: false,
-    bassPattern: Object.freeze([0, null, 0, 1, 0, null, 4, 3, 0, null, 1, 4, 5, null, 4, 1]),
-    arpPattern: Object.freeze([0, 4, 3, 6, 4, 1, 3, 0, 4, 5, 6, 4, 3, 1, 4, 6]),
-    kickSteps: Object.freeze([1, 0, 0.65, 0, 0.9, 0, 0.65, 0.5, 1, 0, 0.7, 0, 0.95, 0, 0.7, 0.6]),
-    snareSteps: Object.freeze([0, 0, 0, 0.45, 0.9, 0, 0, 0.5, 0, 0, 0.45, 0, 0.95, 0, 0.55, 0.45]),
-    hatSteps: Object.freeze([0.5, 0.4, 0.6, 0.4, 0.5, 0.4, 0.6, 0.45, 0.5, 0.4, 0.6, 0.4, 0.55, 0.45, 0.65, 0.5]),
-    tensionHatSteps: Object.freeze([0.7, 0.55, 0.75, 0.6, 0.7, 0.55, 0.75, 0.65, 0.7, 0.55, 0.75, 0.6, 0.75, 0.65, 0.8, 0.7]),
-    percTone: Object.freeze({ kickFreq: 96, kickEnd: 32, snareFreq: 1800, hatFreq: 7600 }),
+    padWave: 'sawtooth',
+    padFifthSemis: 7,
+    padDetuneCents: 24, // wide bitonal/detuned fifths
+    padFilterHz: 1480,
+    lfoRateHz: 0.48,
+    lfoDepthHz: 560,
+    bassStyle: 'warpBass',
+    bassWave: 'sawtooth',
+    bassOctave: 0,
+    bassFilterHz: 860,
+    leadStyle: 'eclipseLead',
+    arpWave: 'sawtooth',
+    leadOctave: 2,
+    swellStyle: 'eclipseDissonance',
+    percStyle: 'doubleTime',
+    delaySend: 0.35,
+    baseFilterHz: 2550,
+    tensionFilterHz: 3650,
+    bassPattern: Object.freeze([0, 0, 7, 1, 0, 0, 4, 1, 0, 7, 1, 4, 5, 4, 1, 0]),
+    arpPattern: Object.freeze([0, 4, 7, 8, 7, 4, 1, 4, 0, 4, 8, 11, 8, 7, 4, 1]),
+    arpPatternB: Object.freeze([7, 8, 7, 4, 5, 4, 1, 0, 4, 7, 8, 12, 11, 8, 7, 1]),
+    swellPattern: Object.freeze([0, null, null, null, 1, null, null, null, 4, null, null, null, 5, null, null, null]),
+    counterMotifPattern: Object.freeze([7, 8, 7, 4, 8, 11, 8, 7, 7, 8, 12, 11, 8, 7, 4, 1]),
+    // Relentless double-time percussion accents
+    kickSteps: Object.freeze([1, 0.62, 0.75, 0, 0.94, 0, 0.78, 0.68, 1, 0.64, 0.8, 0, 0.96, 0.62, 0.84, 0.74]),
+    snareSteps: Object.freeze([0, 0, 0.56, 0, 0.94, 0, 0.54, 0.44, 0, 0, 0.58, 0.42, 0.98, 0, 0.62, 0.54]),
+    hatSteps: Object.freeze([0.62, 0.48, 0.74, 0.52, 0.62, 0.48, 0.76, 0.54, 0.62, 0.48, 0.74, 0.52, 0.68, 0.56, 0.82, 0.64]),
+    tensionHatSteps: Object.freeze([0.8, 0.64, 0.9, 0.7, 0.8, 0.64, 0.92, 0.72, 0.8, 0.64, 0.9, 0.7, 0.86, 0.74, 0.96, 0.82]),
+    tomSteps: Object.freeze([0, 0, 0.52, 0, 0, 0.56, 0, 0.58, 0, 0, 0.54, 0, 0, 0.66, 0.76, 0.82]),
+    percTone: Object.freeze({ kickFreq: 112, kickEnd: 34, snareFreq: 1920, hatFreq: 7700, tomFreq: 138 }),
+    fxLayer: Object.freeze({
+      style: 'eclipseBitonal',
+      shimmerSemis: Object.freeze([1, 6, 7]), // minor 2nd + tritone + detuned fifth
+      sweepStartHz: 620,
+      sweepEndHz: 3600,
+      stabSteps: Object.freeze([0, 4, 8, 12, 14]),
+      warpRatio: 1.11,
+    }),
   }),
 });
 
@@ -309,11 +551,21 @@ let musicContext = {
   isActBoss: false,
   isLowHp: false,
   isPaused: false,
+  runOutcome: null,
 };
 let activeTrackId = null;
 let musicTensionLevel = 0;
 let musicTimerId = null;
 let musicStepIndex = 0;
+let musicBarIndex = 0;
+
+/* Lookahead clock & active voice polyphony tracker */
+let nextStepTimeSec = 0;
+let virtualAudioTimeSec = 0;
+let lastObservedCtxTimeSec = 0;
+let lastTickWallMs = 0;
+let activeMusicVoices = [];
+let resolvedOutcomeChordFor = null;
 
 let lastLowHpPulseAt = -Infinity;
 
@@ -329,41 +581,102 @@ function safeRampParam(param, value, time, mode = 'exponential') {
   if (!param) return;
   if (mode === 'linear' && typeof param.linearRampToValueAtTime === 'function') {
     param.linearRampToValueAtTime(value, time);
-  } else if (typeof param.exponentialRampToValueAtTime === 'function') {
+  } else if (mode === 'exponential' && typeof param.exponentialRampToValueAtTime === 'function') {
     param.exponentialRampToValueAtTime(Math.max(MIN_RAMP_VALUE, value), time);
   } else if (typeof param.setValueAtTime === 'function') {
     param.setValueAtTime(value, time);
   }
 }
 
-function getMusicTargetGain(trackId, tensionLevel, isPaused) {
+function getEffectiveBpm(profile, runOutcome) {
+  if (!profile) return 0;
+  if (profile.isAmbient) return profile.bpm;
+  if (runOutcome === RUN_OUTCOMES.DEFEAT) {
+    return Math.round(profile.bpm * 0.68);
+  }
+  if (runOutcome === RUN_OUTCOMES.RETREAT) {
+    return Math.round(profile.bpm * 0.76);
+  }
+  if (runOutcome === RUN_OUTCOMES.VICTORY) {
+    return Math.round(profile.bpm * 0.88);
+  }
+  return profile.bpm;
+}
+
+function getMusicTargetGain(trackId, tensionLevel, isPaused, runOutcome) {
   if (musicMuted) return 0;
+  if (trackId !== CITY_ID && runOutcome === RUN_OUTCOMES.VICTORY) {
+    return MUSIC_GAIN_VICTORY;
+  }
+  if (trackId !== CITY_ID && (runOutcome === RUN_OUTCOMES.DEFEAT || runOutcome === RUN_OUTCOMES.RETREAT)) {
+    return MUSIC_GAIN_DEFEAT;
+  }
   if (isPaused) return MUSIC_GAIN_PAUSED;
   if (trackId === CITY_ID) return MUSIC_GAIN_CITY;
   return tensionLevel > 0 ? MUSIC_GAIN_TENSION : MUSIC_GAIN_NORMAL;
 }
 
-function getMusicTargetFilterHz(profile, tensionLevel, isPaused) {
+function getMusicTargetFilterHz(profile, tensionLevel, isPaused, runOutcome) {
+  if (!profile.isAmbient) {
+    if (runOutcome === RUN_OUTCOMES.DEFEAT) return MUSIC_FILTER_DEFEAT_HZ;
+    if (runOutcome === RUN_OUTCOMES.RETREAT) return MUSIC_FILTER_RETREAT_HZ;
+    if (runOutcome === RUN_OUTCOMES.VICTORY) return MUSIC_FILTER_VICTORY_HZ;
+  }
   if (isPaused) return MUSIC_FILTER_PAUSED_HZ;
   if (profile.isAmbient || tensionLevel <= 0) return profile.baseFilterHz;
-  if (tensionLevel >= 2) return profile.tensionFilterHz + 300;
+  if (tensionLevel >= 2) return profile.tensionFilterHz + 360;
   return profile.tensionFilterHz;
 }
 
-function applyBusGainsAndFilter() {
+function getMusicTargetFilterQ(profile, tensionLevel, isLowHp, isPaused, runOutcome) {
+  if (isPaused || runOutcome) return 0.9;
+  if (profile.isAmbient) return 0.85;
+  let q = tensionLevel >= 2 ? 2.0 : (tensionLevel === 1 ? 1.45 : 1.0);
+  if (isLowHp) q += 0.45;
+  return q;
+}
+
+function applyBusGainsAndFilter({ smooth = false } = {}) {
   if (!audioGraph) return;
-  const { ctx, sfxGain, musicGain, musicFilter } = audioGraph;
+  const { ctx, sfxGain, musicGain, musicFilter, padFilter, padLfo, padLfoGain } = audioGraph;
   const now = ctx.currentTime || 0;
   const profile = MUSIC_PROFILES[activeTrackId] || MUSIC_PROFILES[CITY_ID];
-  const targetMusicGain = getMusicTargetGain(profile.id, musicTensionLevel, musicContext.isPaused);
-  const targetFilterHz = getMusicTargetFilterHz(profile, musicTensionLevel, musicContext.isPaused);
+  const outcome = profile.isAmbient ? null : musicContext.runOutcome;
+  const targetMusicGain = getMusicTargetGain(profile.id, musicTensionLevel, musicContext.isPaused, outcome);
+  const targetFilterHz = getMusicTargetFilterHz(profile, musicTensionLevel, musicContext.isPaused, outcome);
+  const targetQ = getMusicTargetFilterQ(
+    profile,
+    musicTensionLevel,
+    musicContext.isLowHp,
+    musicContext.isPaused,
+    outcome,
+  );
 
   try {
     safeSetParam(sfxGain.gain, sfxMuted ? 0 : SFX_BUS_GAIN, now);
-    safeSetParam(musicGain.gain, targetMusicGain, now);
+    if (musicMuted || !smooth) {
+      safeSetParam(musicGain.gain, targetMusicGain, now);
+    } else {
+      safeRampParam(musicGain.gain, targetMusicGain, now + 0.18, 'linear');
+    }
+
     if (musicFilter) {
-      safeSetParam(musicFilter.frequency, targetFilterHz, now);
-      safeSetParam(musicFilter.Q, musicTensionLevel >= 2 && !musicContext.isPaused ? 2.1 : 1.0, now);
+      if (smooth) {
+        safeRampParam(musicFilter.frequency, targetFilterHz, now + 0.22, 'exponential');
+      } else {
+        safeSetParam(musicFilter.frequency, targetFilterHz, now);
+      }
+      safeSetParam(musicFilter.Q, targetQ, now);
+    }
+
+    if (padFilter) {
+      safeSetParam(padFilter.frequency, profile.padFilterHz, now);
+    }
+    if (padLfo) {
+      safeSetParam(padLfo.frequency, profile.lfoRateHz || 0.2, now);
+    }
+    if (padLfoGain) {
+      safeSetParam(padLfoGain.gain, profile.lfoDepthHz || 240, now);
     }
   } catch {
     // Ignore AudioParam update failures
@@ -379,6 +692,7 @@ function ensureAudioGraph({ resume = true } = {}) {
     try {
       const ctx = new Ctx();
       const now = ctx.currentTime || 0;
+      // Keep masterGain [0], sfxGain [1], musicGain [2] first for deterministic bus inspection
       const masterGain = ctx.createGain();
       const sfxGain = ctx.createGain();
       const musicGain = ctx.createGain();
@@ -423,6 +737,13 @@ function ensureAudioGraph({ resume = true } = {}) {
         musicFilter,
         musicInput,
         limiter,
+        musicSubgraphReady: false,
+        trackBus: null,
+        padInput: musicInput,
+        padFilter: null,
+        padLfo: null,
+        padLfoGain: null,
+        delayInput: null,
       };
       noiseBufferCache = null;
     } catch {
@@ -437,6 +758,127 @@ function ensureAudioGraph({ resume = true } = {}) {
   return audioGraph;
 }
 
+/* Lazily builds the shared Pad LFO filter bus and stereo Ping-Pong Delay send network
+ * only when music playback initializes, keeping SFX-only sessions ultra-lean. */
+function ensureMusicSubgraph(graph) {
+  if (!graph || graph.musicSubgraphReady) return;
+  graph.musicSubgraphReady = true;
+
+  const { ctx, musicInput } = graph;
+  const now = ctx.currentTime || 0;
+
+  // 1. Slow LFO-modulated lowpass bus for Warm Pad / Drone fifths
+  if (typeof ctx.createBiquadFilter === 'function') {
+    try {
+      const padFilter = ctx.createBiquadFilter();
+      padFilter.type = 'lowpass';
+      safeSetParam(padFilter.frequency, 1050, now);
+      safeSetParam(padFilter.Q, 1.25, now);
+      padFilter.connect(musicInput);
+      graph.padFilter = padFilter;
+      graph.padInput = padFilter;
+
+      if (typeof ctx.createOscillator === 'function' && padFilter.frequency) {
+        const padLfo = ctx.createOscillator();
+        const padLfoGain = ctx.createGain();
+        padLfo.type = 'sine';
+        safeSetParam(padLfo.frequency, 0.22, now);
+        safeSetParam(padLfoGain.gain, 260, now);
+        padLfo.connect(padLfoGain);
+        padLfoGain.connect(padFilter.frequency);
+        padLfo.start(now);
+        graph.padLfo = padLfo;
+        graph.padLfoGain = padLfoGain;
+      }
+    } catch {
+      graph.padInput = musicInput;
+    }
+  }
+
+  // 2. Short stereo / ping-pong DelayNode send network (Act 3 icy taps, Act 5 stone echo, Acts 6-8 shimmer)
+  if (typeof ctx.createDelay === 'function') {
+    try {
+      const delayInput = ctx.createGain();
+      safeSetParam(delayInput.gain, 0.85, now);
+
+      const delayL = ctx.createDelay(1.0);
+      const delayR = ctx.createDelay(1.0);
+      safeSetParam(delayL.delayTime, 0.145, now);
+      safeSetParam(delayR.delayTime, 0.215, now);
+
+      const fbL = ctx.createGain();
+      const fbR = ctx.createGain();
+      safeSetParam(fbL.gain, 0.3, now);
+      safeSetParam(fbR.gain, 0.28, now);
+
+      let dampNode = musicInput;
+      if (typeof ctx.createBiquadFilter === 'function') {
+        const damp = ctx.createBiquadFilter();
+        damp.type = 'lowpass';
+        safeSetParam(damp.frequency, 2600, now);
+        safeSetParam(damp.Q, 0.7, now);
+        damp.connect(musicInput);
+        dampNode = damp;
+      }
+
+      delayInput.connect(delayL);
+      delayL.connect(delayR);
+      delayR.connect(fbL);
+      fbL.connect(delayL);
+      delayL.connect(fbR);
+      fbR.connect(delayR);
+
+      if (typeof ctx.createStereoPanner === 'function') {
+        const panL = ctx.createStereoPanner();
+        const panR = ctx.createStereoPanner();
+        safeSetParam(panL.pan, -0.58, now);
+        safeSetParam(panR.pan, 0.58, now);
+        delayL.connect(panL);
+        delayR.connect(panR);
+        panL.connect(dampNode);
+        panR.connect(dampNode);
+      } else {
+        delayL.connect(dampNode);
+        delayR.connect(dampNode);
+      }
+
+      graph.delayInput = delayInput;
+    } catch {
+      graph.delayInput = null;
+    }
+  }
+}
+
+function rotateTrackBus(graph) {
+  if (!graph) return null;
+  ensureMusicSubgraph(graph);
+  const { ctx, musicInput, padInput } = graph;
+  const now = ctx.currentTime || 0;
+
+  if (graph.trackBus) {
+    try {
+      safeRampParam(graph.trackBus.dry.gain, 0, now + 0.04, 'linear');
+      safeRampParam(graph.trackBus.pad.gain, 0, now + 0.05, 'linear');
+    } catch {
+      // Ignore fadeout errors
+    }
+  }
+
+  try {
+    const dry = ctx.createGain();
+    const pad = ctx.createGain();
+    safeSetParam(dry.gain, 1, now);
+    safeSetParam(pad.gain, 1, now);
+    dry.connect(musicInput);
+    pad.connect(padInput || musicInput);
+    graph.trackBus = { dry, pad };
+    return graph.trackBus;
+  } catch {
+    graph.trackBus = null;
+    return null;
+  }
+}
+
 function getNoiseBuffer(ctx) {
   if (noiseBufferCache) return noiseBufferCache;
   if (typeof ctx.createBuffer !== 'function') return null;
@@ -445,7 +887,7 @@ function getNoiseBuffer(ctx) {
     const length = Math.max(256, Math.min(sampleRate, 44100));
     const buffer = ctx.createBuffer(1, length, sampleRate);
     const data = buffer.getChannelData(0);
-    // Deterministic-friendly fast LCG noise so it never depends on crypto and stays lightweight
+    // Deterministic fast LCG noise so it never depends on crypto and stays lightweight
     let seed = 0x51a7c3;
     for (let i = 0; i < length; i += 1) {
       seed = (seed * 1664525 + 1013904223) >>> 0;
@@ -458,30 +900,74 @@ function getNoiseBuffer(ctx) {
   }
 }
 
+function pruneFinishedVoices(nowAudioSec) {
+  if (activeMusicVoices.length === 0) return;
+  activeMusicVoices = activeMusicVoices.filter((v) => v.endTime > nowAudioSec);
+}
+
+function canSpawnMusicVoice(nowAudioSec, { essential = false } = {}) {
+  pruneFinishedVoices(nowAudioSec);
+  if (essential) {
+    return activeMusicVoices.length < MAX_ACTIVE_MUSIC_VOICES + 4;
+  }
+  return activeMusicVoices.length < MAX_ACTIVE_MUSIC_VOICES;
+}
+
+function registerMusicVoice(sourceNode, chainNodes, endTime) {
+  const entry = { endTime };
+  activeMusicVoices.push(entry);
+  if (sourceNode && 'onended' in sourceNode) {
+    sourceNode.onended = () => {
+      entry.endTime = -1;
+      for (const node of chainNodes) {
+        if (node && typeof node.disconnect === 'function') {
+          try {
+            node.disconnect();
+          } catch {
+            // Ignore disconnect errors
+          }
+        }
+      }
+    };
+  }
+}
+
 /* --- Core Synthesis Primitives ------------------------------------------- */
 function scheduleTone(graph, dest, {
   freq,
   endFreq,
+  when = null,
   startOffset = 0,
   duration = 0.12,
   type = 'triangle',
   gain = 0.14,
   attack = 0.004,
   detune = 0,
+  pan = 0,
   filterType = null,
   filterFreq = 1800,
   filterEndFreq = null,
   filterQ = 1,
+  delaySend = 0,
+  trackMusicVoice = false,
+  essentialVoice = false,
 }) {
   const { ctx } = graph;
   try {
-    const t0 = (ctx.currentTime || 0) + Math.max(0, startOffset);
+    const baseTime = when !== null ? Math.max(ctx.currentTime || 0, when) : (ctx.currentTime || 0);
+    const t0 = baseTime + Math.max(0, startOffset);
+    if (trackMusicVoice && !canSpawnMusicVoice(t0, { essential: essentialVoice })) {
+      return false;
+    }
+
     const dur = Math.max(0.015, duration);
     const t1 = t0 + dur;
     const atk = Math.min(dur * 0.45, Math.max(0.002, attack));
 
     const osc = ctx.createOscillator();
     const amp = ctx.createGain();
+    const chain = [osc, amp];
+
     osc.type = type;
     safeSetParam(osc.frequency, Math.max(20, freq), t0);
     if (endFreq && endFreq > 0) {
@@ -495,6 +981,7 @@ function scheduleTone(graph, dest, {
     safeRampParam(amp.gain, Math.max(MIN_RAMP_VALUE, gain), t0 + atk, 'linear');
     safeRampParam(amp.gain, MIN_RAMP_VALUE, t1, 'exponential');
 
+    let lastNode = osc;
     if (filterType && typeof ctx.createBiquadFilter === 'function') {
       const filter = ctx.createBiquadFilter();
       filter.type = filterType;
@@ -503,37 +990,68 @@ function scheduleTone(graph, dest, {
         safeRampParam(filter.frequency, Math.max(40, filterEndFreq), t1, 'exponential');
       }
       safeSetParam(filter.Q, filterQ, t0);
-      osc.connect(filter);
-      filter.connect(amp);
-    } else {
-      osc.connect(amp);
+      lastNode.connect(filter);
+      lastNode = filter;
+      chain.push(filter);
     }
 
+    if (pan !== 0 && typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      safeSetParam(panner.pan, Math.max(-1, Math.min(1, pan)), t0);
+      lastNode.connect(panner);
+      lastNode = panner;
+      chain.push(panner);
+    }
+
+    lastNode.connect(amp);
     amp.connect(dest);
+
+    if (delaySend > 0 && graph.delayInput) {
+      const send = ctx.createGain();
+      safeSetParam(send.gain, delaySend, t0);
+      amp.connect(send);
+      send.connect(graph.delayInput);
+      chain.push(send);
+    }
+
     osc.start(t0);
     osc.stop(t1 + 0.01);
+    if (trackMusicVoice) {
+      registerMusicVoice(osc, chain, t1 + 0.015);
+    }
+    return true;
   } catch {
-    // Ignore Web Audio errors
+    return false;
   }
 }
 
 function scheduleNoise(graph, dest, {
+  when = null,
   startOffset = 0,
   duration = 0.07,
   gain = 0.1,
   attack = 0.003,
+  pan = 0,
   filterType = 'bandpass',
   filterFreq = 2400,
   filterEndFreq = null,
   filterQ = 1.2,
+  delaySend = 0,
+  trackMusicVoice = false,
+  essentialVoice = false,
 }) {
   const { ctx } = graph;
-  if (typeof ctx.createBufferSource !== 'function') return;
+  if (typeof ctx.createBufferSource !== 'function') return false;
   const buffer = getNoiseBuffer(ctx);
-  if (!buffer) return;
+  if (!buffer) return false;
 
   try {
-    const t0 = (ctx.currentTime || 0) + Math.max(0, startOffset);
+    const baseTime = when !== null ? Math.max(ctx.currentTime || 0, when) : (ctx.currentTime || 0);
+    const t0 = baseTime + Math.max(0, startOffset);
+    if (trackMusicVoice && !canSpawnMusicVoice(t0, { essential: essentialVoice })) {
+      return false;
+    }
+
     const dur = Math.max(0.015, duration);
     const t1 = t0 + dur;
     const atk = Math.min(dur * 0.4, Math.max(0.002, attack));
@@ -542,10 +1060,12 @@ function scheduleNoise(graph, dest, {
     src.buffer = buffer;
 
     const amp = ctx.createGain();
+    const chain = [src, amp];
     safeSetParam(amp.gain, MIN_RAMP_VALUE, t0);
     safeRampParam(amp.gain, Math.max(MIN_RAMP_VALUE, gain), t0 + atk, 'linear');
     safeRampParam(amp.gain, MIN_RAMP_VALUE, t1, 'exponential');
 
+    let lastNode = src;
     if (typeof ctx.createBiquadFilter === 'function') {
       const filter = ctx.createBiquadFilter();
       filter.type = filterType;
@@ -554,17 +1074,38 @@ function scheduleNoise(graph, dest, {
         safeRampParam(filter.frequency, Math.max(40, filterEndFreq), t1, 'exponential');
       }
       safeSetParam(filter.Q, filterQ, t0);
-      src.connect(filter);
-      filter.connect(amp);
-    } else {
-      src.connect(amp);
+      lastNode.connect(filter);
+      lastNode = filter;
+      chain.push(filter);
     }
 
+    if (pan !== 0 && typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      safeSetParam(panner.pan, Math.max(-1, Math.min(1, pan)), t0);
+      lastNode.connect(panner);
+      lastNode = panner;
+      chain.push(panner);
+    }
+
+    lastNode.connect(amp);
     amp.connect(dest);
+
+    if (delaySend > 0 && graph.delayInput) {
+      const send = ctx.createGain();
+      safeSetParam(send.gain, delaySend, t0);
+      amp.connect(send);
+      send.connect(graph.delayInput);
+      chain.push(send);
+    }
+
     src.start(t0);
     src.stop(t1 + 0.01);
+    if (trackMusicVoice) {
+      registerMusicVoice(src, chain, t1 + 0.015);
+    }
+    return true;
   } catch {
-    // Ignore noise playback errors
+    return false;
   }
 }
 
@@ -638,7 +1179,7 @@ export function unlockAudio() {
   return true;
 }
 
-/* --- Procedural Non-Synced Per-Act Groove Engine ------------------------- */
+/* --- Multi-Voice Procedural Fantasy Sequencer ---------------------------- */
 function resolveTrackId(locationId) {
   if (locationId && MUSIC_PROFILES[locationId]) {
     return locationId;
@@ -663,9 +1204,648 @@ function stopMusicScheduler() {
     clearInterval(musicTimerId);
     musicTimerId = null;
   }
+  activeMusicVoices = [];
 }
 
-function scheduleMusicStep() {
+function advanceSequencerClock(graph) {
+  const rawCtxTime = graph.ctx.currentTime || 0;
+  const nowWallMs = Date.now();
+  if (rawCtxTime > lastObservedCtxTimeSec + 0.0001) {
+    virtualAudioTimeSec = rawCtxTime;
+    lastObservedCtxTimeSec = rawCtxTime;
+    lastTickWallMs = nowWallMs;
+  } else if (nowWallMs > lastTickWallMs) {
+    const deltaSec = Math.min(0.45, Math.max(0, (nowWallMs - lastTickWallMs) / 1000));
+    virtualAudioTimeSec += deltaSec;
+    lastTickWallMs = nowWallMs;
+  }
+  return Math.max(rawCtxTime, virtualAudioTimeSec);
+}
+
+/* Voice 1: Detuned triangle/sine fifths Warm Pad / Drone routed through LFO filter bus */
+function schedulePadDroneVoice(graph, padDest, profile, barRootDeg, step, stepSec, when, outcome) {
+  const halfCycle = Math.floor(profile.cycleSteps / 2);
+  if (step !== 0 && !(profile.isAmbient && step === halfCycle)) return;
+
+  const chordDeg = step === 0 ? barRootDeg : barRootDeg + 2;
+  const padOctave = profile.isAmbient ? 0 : 1;
+  const rootFreq = scaleFreq(profile, chordDeg, padOctave);
+  const fifthFreq = rootFreq * (2 ** (profile.padFifthSemis / 12));
+  const dur = stepSec * (profile.isAmbient ? (halfCycle + 1.4) : (profile.cycleSteps * 0.92));
+  const baseGain = outcome
+    ? 0.05
+    : (profile.isAmbient ? 0.072 : 0.054);
+
+  scheduleTone(graph, padDest, {
+    freq: rootFreq,
+    when,
+    duration: dur,
+    type: profile.padWave,
+    gain: baseGain,
+    attack: Math.min(0.28, dur * 0.25),
+    detune: -profile.padDetuneCents,
+    pan: -0.26,
+    filterType: 'lowpass',
+    filterFreq: profile.padFilterHz,
+    filterEndFreq: profile.padFilterHz * 1.22,
+    filterQ: 1.1,
+    delaySend: profile.delaySend * 0.35,
+    trackMusicVoice: true,
+    essentialVoice: true,
+  });
+
+  scheduleTone(graph, padDest, {
+    freq: fifthFreq,
+    when,
+    duration: dur,
+    type: profile.isAmbient ? 'sine' : profile.padWave,
+    gain: baseGain * 0.84,
+    attack: Math.min(0.32, dur * 0.28),
+    detune: profile.padDetuneCents,
+    pan: 0.26,
+    filterType: 'lowpass',
+    filterFreq: profile.padFilterHz * 1.1,
+    delaySend: profile.delaySend * 0.35,
+    trackMusicVoice: true,
+  });
+
+  // Act 8 bitonal minor-second shadow drone
+  if (profile.id === 'act8' && !outcome) {
+    scheduleTone(graph, padDest, {
+      freq: rootFreq * (2 ** (1 / 12)),
+      when,
+      duration: dur * 0.72,
+      type: 'triangle',
+      gain: 0.028,
+      attack: 0.18,
+      detune: 19,
+      pan: 0.35,
+      filterType: 'bandpass',
+      filterFreq: 960,
+      filterQ: 2.0,
+      trackMusicVoice: true,
+    });
+  }
+}
+
+/* Voice 2: Rhythmic Ostinato Bass (octave/fifth/modal pulses tailored per biome) */
+function scheduleOstinatoBassVoice(graph, dryDest, profile, barRootDeg, step, stepSec, when, tension, outcome) {
+  const relDeg = profile.bassPattern[step];
+  if (relDeg === null || relDeg === undefined) return;
+  if (outcome === RUN_OUTCOMES.VICTORY && step % 4 !== 0) return;
+
+  const deg = relDeg + barRootDeg;
+  const freq = scaleFreq(profile, deg, profile.bassOctave);
+  const isCello = profile.bassStyle === 'cello';
+  const isLute = profile.bassStyle === 'luteBass';
+  const isWarp = profile.bassStyle === 'warpBass';
+  const accent = step % 4 === 0 ? 1.0 : 0.84;
+
+  scheduleTone(graph, dryDest, {
+    freq: isWarp ? freq * 1.035 : freq,
+    endFreq: isWarp ? freq : null,
+    when,
+    duration: stepSec * (isLute ? 2.4 : (isCello ? 1.95 : 1.35)),
+    type: profile.bassWave,
+    gain: (isLute ? 0.115 : 0.145) * accent,
+    attack: isCello ? 0.024 : (isLute ? 0.01 : 0.005),
+    detune: isCello ? -5 : 0,
+    filterType: 'lowpass',
+    filterFreq: (profile.bassFilterHz + tension * 130) * (step % 4 === 0 ? 1.25 : 0.95),
+    filterEndFreq: Math.max(160, profile.bassFilterHz * 0.55),
+    filterQ: isWarp ? 2.3 : (isCello ? 1.9 : 1.45),
+    trackMusicVoice: true,
+    essentialVoice: true,
+  });
+
+  // Reinforce low sub-fundamental on downbeats so small phone speakers + headphones both feel weight
+  if (!profile.isAmbient && step % 4 === 0 && !outcome) {
+    scheduleTone(graph, dryDest, {
+      freq: Math.max(36, freq),
+      when,
+      duration: stepSec * 1.15,
+      type: 'sine',
+      gain: 0.075,
+      attack: 0.006,
+      trackMusicVoice: true,
+    });
+  }
+}
+
+/* Voice 3: Plucked Lead / Arpeggio + Biome Brass/Horn/Woodwind Swells */
+function scheduleLeadAndSwellVoices(
+  graph,
+  dryDest,
+  profile,
+  barRootDeg,
+  barIdx,
+  step,
+  stepSec,
+  when,
+  tension,
+  outcome,
+) {
+  if (outcome === RUN_OUTCOMES.DEFEAT || outcome === RUN_OUTCOMES.RETREAT) return;
+  if (outcome === RUN_OUTCOMES.VICTORY && step % 4 !== 0) return;
+
+  const pattern = barIdx % 2 === 1 && profile.arpPatternB ? profile.arpPatternB : profile.arpPattern;
+  const arpDeg = pattern[step];
+  if (arpDeg !== null && arpDeg !== undefined) {
+    const freq = scaleFreq(profile, arpDeg + barRootDeg, profile.leadOctave);
+    const pan = ((step % 4) - 1.5) * 0.16;
+
+    if (profile.leadStyle === 'crystalBell' || profile.leadStyle === 'spireBell') {
+      // Crystalline FM-like bell pluck + glassy upper partial routed to ping-pong delay
+      scheduleTone(graph, dryDest, {
+        freq,
+        when,
+        duration: stepSec * 1.65,
+        type: 'triangle',
+        gain: 0.076,
+        attack: 0.003,
+        pan,
+        filterType: 'lowpass',
+        filterFreq: 3600,
+        filterEndFreq: 1100,
+        filterQ: 1.8,
+        delaySend: profile.delaySend,
+        trackMusicVoice: true,
+      });
+      scheduleTone(graph, dryDest, {
+        freq: freq * (profile.leadStyle === 'crystalBell' ? 2.996 : 2.414),
+        when,
+        duration: stepSec * 0.85,
+        type: 'sine',
+        gain: 0.032,
+        attack: 0.002,
+        pan: -pan,
+        delaySend: profile.delaySend * 0.8,
+        trackMusicVoice: true,
+      });
+    } else if (profile.leadStyle === 'eerieWind') {
+      // Haunting dark-forest woodwind/sine glide
+      scheduleTone(graph, dryDest, {
+        freq: freq * 0.986,
+        endFreq: freq,
+        when,
+        duration: stepSec * 2.1,
+        type: step % 2 === 0 ? 'sine' : 'triangle',
+        gain: 0.074,
+        attack: 0.028,
+        detune: 6,
+        pan,
+        filterType: 'lowpass',
+        filterFreq: 1950,
+        filterQ: 2.1,
+        delaySend: profile.delaySend,
+        trackMusicVoice: true,
+      });
+    } else if (profile.leadStyle === 'octatonicStab') {
+      // Angular pitch-bent stab for Act 7 space distortion
+      const bendStart = step % 3 === 0 ? freq * 1.08 : freq;
+      scheduleTone(graph, dryDest, {
+        freq: bendStart,
+        endFreq: freq,
+        when,
+        duration: stepSec * 1.15,
+        type: 'sawtooth',
+        gain: 0.072,
+        attack: 0.004,
+        pan,
+        filterType: 'lowpass',
+        filterFreq: 2900 + tension * 280,
+        filterEndFreq: 720,
+        filterQ: 2.8,
+        delaySend: profile.delaySend,
+        trackMusicVoice: true,
+      });
+    } else {
+      // Harp / Lute / Oud / Cavern Brass / Eclipse Lead resonant lowpass pluck
+      const isHarp = profile.leadStyle === 'harp';
+      const isOud = profile.leadStyle === 'oud';
+      scheduleTone(graph, dryDest, {
+        freq,
+        when,
+        duration: stepSec * (isHarp ? 2.6 : (isOud ? 1.15 : 1.35)),
+        type: profile.arpWave,
+        gain: isHarp ? 0.082 : 0.074,
+        attack: isHarp ? 0.006 : 0.004,
+        detune: profile.id === 'act8' ? 11 : 0,
+        pan,
+        filterType: 'lowpass',
+        filterFreq: isHarp ? 2500 : (2700 + tension * 320),
+        filterEndFreq: isHarp ? 780 : (isOud ? 620 : 840),
+        filterQ: isOud ? 2.7 : 2.1,
+        delaySend: profile.delaySend,
+        trackMusicVoice: true,
+      });
+      if (isHarp && step % 2 === 0) {
+        scheduleTone(graph, dryDest, {
+          freq: freq * 2,
+          when,
+          duration: stepSec * 1.5,
+          type: 'sine',
+          gain: 0.026,
+          attack: 0.005,
+          pan: -pan,
+          delaySend: profile.delaySend,
+          trackMusicVoice: true,
+        });
+      }
+    }
+  }
+
+  // Signature biome swells (Act 1 horn fifths, Act 2 smoldering brass, Act 5 cavern brass, Act 8 dissonant swells, City flute)
+  const swellDeg = profile.swellPattern?.[step];
+  if (swellDeg !== null && swellDeg !== undefined && !outcome) {
+    // Act 5 bar 4 injects Aeolian minor-6th (Bb = +8 semitones) for brooding underground weight
+    const aeolianInflect = profile.id === 'act5' && barIdx === 3 && swellDeg === 6 ? -1 : 0;
+    const swellFreq = scaleFreq(profile, swellDeg + barRootDeg, 1, aeolianInflect);
+    const isPastoral = profile.isAmbient;
+    const swellDur = stepSec * (isPastoral ? 4.2 : 3.4);
+
+    scheduleTone(graph, dryDest, {
+      freq: swellFreq,
+      when,
+      duration: swellDur,
+      type: isPastoral ? 'sine' : 'sawtooth',
+      gain: isPastoral ? 0.052 : 0.058,
+      attack: Math.min(0.16, swellDur * 0.36),
+      detune: -6,
+      pan: -0.18,
+      filterType: 'lowpass',
+      filterFreq: isPastoral ? 1350 : 620,
+      filterEndFreq: isPastoral ? 1650 : 1850,
+      filterQ: 1.6,
+      delaySend: profile.delaySend * 0.7,
+      trackMusicVoice: true,
+    });
+
+    // Layer horn/brass fifth (or tritone/minor-2nd dissonance in Acts 6-8)
+    if (!isPastoral) {
+      const intervalSemis = profile.id === 'act6' || profile.id === 'act7'
+        ? 6
+        : (profile.id === 'act8' ? 8 : 7);
+      scheduleTone(graph, dryDest, {
+        freq: swellFreq * (2 ** (intervalSemis / 12)),
+        when,
+        duration: swellDur,
+        type: 'triangle',
+        gain: 0.045,
+        attack: Math.min(0.18, swellDur * 0.38),
+        detune: profile.id === 'act8' ? 18 : 6,
+        pan: 0.18,
+        filterType: 'lowpass',
+        filterFreq: 1600,
+        delaySend: profile.delaySend * 0.6,
+        trackMusicVoice: true,
+      });
+    }
+  }
+}
+
+/* Voice 4: Humanized Fantasy Percussion (pitched kicks, toms/anvils, filtered noise snares/brushes/hats) */
+function schedulePercussionVoices(graph, dryDest, profile, step, stepSec, when, tension, outcome) {
+  if (outcome === RUN_OUTCOMES.VICTORY) return;
+  const isSlowOutcome = outcome === RUN_OUTCOMES.DEFEAT || outcome === RUN_OUTCOMES.RETREAT;
+  const velScale = isSlowOutcome
+    ? 0.45
+    : (musicContext.isActBoss ? 1.24 : (musicContext.isMiniBoss ? 1.14 : 1.0));
+
+  // Kick / Village Hand-Drum / Desert Doumbek Dum
+  const kickVel = (profile.kickSteps[step] || 0) * velScale;
+  if (kickVel > 0 && (!isSlowOutcome || step === 0)) {
+    scheduleTone(graph, dryDest, {
+      freq: profile.percTone.kickFreq,
+      endFreq: profile.percTone.kickEnd,
+      when,
+      duration: profile.isAmbient ? 0.13 : 0.115,
+      type: profile.isAmbient ? 'triangle' : 'sine',
+      gain: (profile.isAmbient ? 0.13 : 0.2) * Math.min(1.25, kickVel),
+      attack: profile.isAmbient ? 0.006 : 0.003,
+      filterType: profile.isAmbient ? 'lowpass' : null,
+      filterFreq: 320,
+      trackMusicVoice: true,
+      essentialVoice: true,
+    });
+    // Subtle beater click on combat kicks so mobile speakers translate the transient cleanly
+    if (!profile.isAmbient && kickVel >= 0.78 && !isSlowOutcome) {
+      scheduleNoise(graph, dryDest, {
+        when,
+        duration: 0.018,
+        gain: 0.036 * Math.min(1.2, kickVel),
+        filterType: 'bandpass',
+        filterFreq: 920,
+        filterQ: 1.8,
+        trackMusicVoice: true,
+      });
+    }
+  }
+
+  if (isSlowOutcome) return;
+
+  // Snare / Brush / Darbuka Tek / Woodblock / Underground Anvil
+  const snareVel = (profile.snareSteps[step] || 0) * velScale;
+  if (snareVel > 0) {
+    if (profile.percStyle === 'village') {
+      // Soft brushed frame-drum tap
+      scheduleNoise(graph, dryDest, {
+        when,
+        duration: 0.075,
+        gain: 0.042 * snareVel,
+        attack: 0.008,
+        filterType: 'bandpass',
+        filterFreq: profile.percTone.snareFreq,
+        filterQ: 1.2,
+        trackMusicVoice: true,
+      });
+    } else if (profile.percStyle === 'anvil') {
+      // Underground mountain city metallic anvil clang + stone echo
+      scheduleTone(graph, dryDest, {
+        freq: 830,
+        endFreq: 560,
+        when,
+        duration: 0.095,
+        type: 'triangle',
+        gain: 0.068 * Math.min(1.2, snareVel),
+        attack: 0.002,
+        delaySend: profile.delaySend * 0.85,
+        trackMusicVoice: true,
+      });
+      scheduleTone(graph, dryDest, {
+        freq: 1228, // inharmonic metallic clang ratio
+        endFreq: 910,
+        when,
+        duration: 0.07,
+        type: 'sine',
+        gain: 0.044 * Math.min(1.2, snareVel),
+        attack: 0.002,
+        delaySend: profile.delaySend * 0.85,
+        trackMusicVoice: true,
+      });
+      scheduleNoise(graph, dryDest, {
+        when,
+        duration: 0.075,
+        gain: 0.088 * Math.min(1.2, snareVel),
+        filterType: 'bandpass',
+        filterFreq: profile.percTone.snareFreq,
+        filterQ: 1.8,
+        delaySend: profile.delaySend * 0.5,
+        trackMusicVoice: true,
+      });
+    } else {
+      // Pitched drum shell body + crisp filtered snare/rim noise
+      scheduleTone(graph, dryDest, {
+        freq: profile.percStyle === 'desert' ? 320 : (profile.percStyle === 'timber' ? 390 : 215),
+        endFreq: profile.percStyle === 'timber' ? 240 : 120,
+        when,
+        duration: 0.055,
+        type: 'triangle',
+        gain: 0.065 * Math.min(1.2, snareVel),
+        attack: 0.002,
+        trackMusicVoice: true,
+      });
+      scheduleNoise(graph, dryDest, {
+        when,
+        duration: profile.percStyle === 'ice' ? 0.052 : 0.068,
+        gain: 0.092 * Math.min(1.22, snareVel),
+        filterType: 'bandpass',
+        filterFreq: profile.percTone.snareFreq,
+        filterQ: profile.percStyle === 'ice' ? 2.2 : 1.45,
+        delaySend: profile.percStyle === 'ice' ? 0.22 : 0,
+        trackMusicVoice: true,
+      });
+    }
+  }
+
+  // Pitched Toms / Timber Logs / Cavern Drums
+  const tomVel = (profile.tomSteps?.[step] || 0) * velScale;
+  if (tomVel > 0) {
+    const tomPitch = profile.percTone.tomFreq * (step % 2 === 0 ? 1.0 : 0.84);
+    scheduleTone(graph, dryDest, {
+      freq: tomPitch,
+      endFreq: tomPitch * 0.52,
+      when,
+      duration: profile.percStyle === 'anvil' ? 0.14 : 0.09,
+      type: profile.percStyle === 'timber' ? 'triangle' : 'sine',
+      gain: 0.105 * Math.min(1.2, tomVel),
+      attack: 0.003,
+      pan: step % 2 === 0 ? -0.25 : 0.25,
+      delaySend: profile.percStyle === 'anvil' ? 0.25 : 0,
+      trackMusicVoice: true,
+    });
+  }
+
+  // Humanized Hi-Hats / Brushed Shakers
+  const useTensionHats = !profile.isAmbient && tension >= 1;
+  const hatVel = (useTensionHats
+    ? (profile.tensionHatSteps[step] || 0)
+    : (profile.hatSteps[step] || 0)) * (useTensionHats ? 1.08 : 1.0);
+  if (hatVel > 0) {
+    const isAccent = step % 4 === 2;
+    scheduleNoise(graph, dryDest, {
+      when,
+      duration: profile.isAmbient ? 0.052 : (isAccent ? 0.044 : 0.028),
+      gain: (profile.isAmbient ? 0.028 : (useTensionHats ? 0.056 : 0.042)) * Math.min(1.2, hatVel),
+      attack: profile.isAmbient ? 0.006 : 0.002,
+      pan: (step % 2 === 0 ? -0.14 : 0.14),
+      filterType: profile.isAmbient ? 'bandpass' : 'highpass',
+      filterFreq: profile.percTone.hatFreq,
+      filterQ: profile.isAmbient ? 1.1 : 0.9,
+      trackMusicVoice: true,
+    });
+  }
+}
+
+/* Voice 5: Acts 6-8 Space Distortion FX Layer (stereo detuned shimmer, bandpass sweeps, pitch-warped stabs) */
+function scheduleDistortionFxLayer(graph, dryDest, profile, barRootDeg, step, stepSec, when, outcome) {
+  const fx = profile.fxLayer;
+  if (!fx || outcome) return;
+
+  // Periodic stereo bandpass sweep at bar boundary
+  if (step === 0) {
+    scheduleNoise(graph, dryDest, {
+      when,
+      duration: stepSec * Math.min(8, profile.cycleSteps * 0.55),
+      gain: 0.036,
+      attack: stepSec * 1.4,
+      pan: -0.42,
+      filterType: 'bandpass',
+      filterFreq: fx.sweepStartHz,
+      filterEndFreq: fx.sweepEndHz,
+      filterQ: 4.2,
+      delaySend: profile.delaySend,
+      trackMusicVoice: true,
+    });
+  }
+
+  // Stereo pitch-warped interval stabs / tritone-octatonic shimmer
+  if (fx.stabSteps.includes(step)) {
+    const baseFreq = scaleFreq(profile, barRootDeg, 2);
+    const semi = fx.shimmerSemis[step % fx.shimmerSemis.length];
+    const targetFreq = baseFreq * (2 ** (semi / 12));
+
+    scheduleTone(graph, dryDest, {
+      freq: targetFreq * fx.warpRatio,
+      endFreq: targetFreq,
+      when,
+      duration: stepSec * 1.9,
+      type: 'triangle',
+      gain: 0.048,
+      attack: 0.008,
+      detune: -18,
+      pan: -0.55,
+      filterType: 'bandpass',
+      filterFreq: 1950,
+      filterQ: 2.4,
+      delaySend: profile.delaySend,
+      trackMusicVoice: true,
+    });
+    scheduleTone(graph, dryDest, {
+      freq: targetFreq,
+      endFreq: targetFreq * (2 - fx.warpRatio),
+      when,
+      duration: stepSec * 1.9,
+      type: 'sine',
+      gain: 0.044,
+      attack: 0.012,
+      detune: 21,
+      pan: 0.55,
+      delaySend: profile.delaySend,
+      trackMusicVoice: true,
+    });
+  }
+}
+
+/* Section 4: Mini-Boss / Act Boss high-register counter-motif & Low-HP (< 35%) heartbeat tension bed */
+function scheduleTensionModulationVoices(
+  graph,
+  dryDest,
+  profile,
+  barRootDeg,
+  step,
+  stepSec,
+  when,
+  outcome,
+) {
+  if (profile.isAmbient || outcome) return;
+
+  // Mini-Boss & Act Boss: extra high-register ostinato / counter-motif
+  if (musicContext.isMiniBoss || musicContext.isActBoss) {
+    const motifDeg = profile.counterMotifPattern?.[step];
+    if (motifDeg !== null && motifDeg !== undefined) {
+      const motifFreq = scaleFreq(profile, motifDeg + barRootDeg, 2);
+      scheduleTone(graph, dryDest, {
+        freq: motifFreq,
+        when,
+        duration: stepSec * 0.92,
+        type: 'sawtooth',
+        gain: musicContext.isActBoss ? 0.056 : 0.044,
+        attack: 0.004,
+        pan: step % 2 === 0 ? 0.24 : -0.24,
+        filterType: 'lowpass',
+        filterFreq: musicContext.isActBoss ? 3400 : 2800,
+        filterEndFreq: 960,
+        filterQ: 2.0,
+        delaySend: profile.delaySend * 0.65,
+        trackMusicVoice: true,
+      });
+
+      // Act Boss adds urgent fifth/octave harmony pulse on strong beats
+      if (musicContext.isActBoss && step % 2 === 0) {
+        scheduleTone(graph, dryDest, {
+          freq: scaleFreq(profile, barRootDeg, 1),
+          when,
+          duration: stepSec * 0.88,
+          type: 'sawtooth',
+          gain: 0.052,
+          attack: 0.004,
+          filterType: 'lowpass',
+          filterFreq: 920,
+          trackMusicVoice: true,
+        });
+      }
+    }
+  }
+
+  // Low HP (< 35%): subtle low-pass lub-dub heartbeat pulse & tight tension pedal inside the track groove
+  if (musicContext.isLowHp) {
+    if (step === 0 || step === 2) {
+      const isLub = step === 0;
+      scheduleTone(graph, dryDest, {
+        freq: isLub ? 62 : 54,
+        endFreq: isLub ? 38 : 35,
+        when,
+        duration: 0.115,
+        type: 'sine',
+        gain: isLub ? 0.115 : 0.088,
+        attack: 0.01,
+        filterType: 'lowpass',
+        filterFreq: 175,
+        trackMusicVoice: true,
+      });
+    }
+    if (step === 8) {
+      scheduleTone(graph, dryDest, {
+        freq: scaleFreq(profile, barRootDeg + 4, 1),
+        when,
+        duration: stepSec * 3.2,
+        type: 'triangle',
+        gain: 0.036,
+        attack: 0.04,
+        detune: 9,
+        filterType: 'bandpass',
+        filterFreq: 780,
+        filterQ: 2.4,
+        trackMusicVoice: true,
+      });
+    }
+  }
+}
+
+function scheduleVictoryResolutionChord(graph, profile) {
+  if (!graph || musicMuted || !profile || profile.isAmbient) return;
+  const dest = graph.trackBus?.pad || graph.padInput || graph.musicInput;
+  const now = graph.ctx.currentTime || 0;
+  const root = scaleFreq(profile, 0, 1);
+  // Warm open fifth + octave + major/modal third resolution swell
+  const freqs = [root, root * 1.25, root * 1.4983, root * 2];
+  freqs.forEach((freq, idx) => {
+    scheduleTone(graph, dest, {
+      freq,
+      when: now + idx * 0.03,
+      duration: 1.4,
+      type: idx % 2 === 0 ? 'triangle' : 'sine',
+      gain: 0.055,
+      attack: 0.09,
+      pan: (idx - 1.5) * 0.2,
+      filterType: 'lowpass',
+      filterFreq: 1550,
+      delaySend: 0.28,
+      trackMusicVoice: true,
+    });
+  });
+}
+
+function scheduleSequencerStepAt(graph, profile, step, barIdx, stepSec, stepAudioTime) {
+  const dryDest = graph.trackBus?.dry || graph.musicInput;
+  const padDest = graph.trackBus?.pad || graph.padInput || graph.musicInput;
+  const tension = profile.isAmbient ? 0 : musicTensionLevel;
+  const outcome = profile.isAmbient ? null : musicContext.runOutcome;
+  const barRoots = profile.barRoots || [0];
+  const barRootDeg = barRoots[barIdx % barRoots.length] || 0;
+  const swingOffset = step % 2 === 1 ? (profile.swingSec || 0) : 0;
+  const when = stepAudioTime + swingOffset;
+
+  schedulePadDroneVoice(graph, padDest, profile, barRootDeg, step, stepSec, stepAudioTime, outcome);
+  scheduleOstinatoBassVoice(graph, dryDest, profile, barRootDeg, step, stepSec, when, tension, outcome);
+  scheduleLeadAndSwellVoices(graph, dryDest, profile, barRootDeg, barIdx, step, stepSec, when, tension, outcome);
+  schedulePercussionVoices(graph, dryDest, profile, step, stepSec, when, tension, outcome);
+  scheduleDistortionFxLayer(graph, dryDest, profile, barRootDeg, step, stepSec, when, outcome);
+  scheduleTensionModulationVoices(graph, dryDest, profile, barRootDeg, step, stepSec, when, outcome);
+}
+
+function runSequencerLookahead() {
   if (musicMuted || !activeTrackId) return;
   if (typeof document !== 'undefined' && document.hidden) return;
   const graph = ensureAudioGraph({ resume: false });
@@ -673,127 +1853,32 @@ function scheduleMusicStep() {
   if (graph.ctx.state === 'suspended') return;
 
   const profile = MUSIC_PROFILES[activeTrackId] || MUSIC_PROFILES[CITY_ID];
-  const step = musicStepIndex % 16;
-  const stepSec = 60 / profile.bpm / 4;
-  const dest = graph.musicInput;
-  const tension = profile.isAmbient ? 0 : musicTensionLevel;
-  const lookahead = 0.02;
+  const cycleSteps = profile.cycleSteps || 16;
+  const outcome = profile.isAmbient ? null : musicContext.runOutcome;
+  const effectiveBpm = Math.max(40, getEffectiveBpm(profile, outcome));
+  const stepSec = 60 / effectiveBpm / 4;
 
-  // Ambient sanctuary pad or rhythmic combat pad on bar boundaries
-  if (step === 0 || (profile.isAmbient && step === 8)) {
-    const padDegree = step === 0 ? 0 : 3;
-    const padFreq = scaleFreq(profile, padDegree, profile.isAmbient ? 0 : 1);
-    scheduleTone(graph, dest, {
-      freq: padFreq,
-      startOffset: lookahead,
-      duration: stepSec * (profile.isAmbient ? 8.2 : 6.8),
-      type: profile.padWave,
-      gain: profile.isAmbient ? 0.11 : 0.065,
-      attack: 0.12,
-      filterType: 'lowpass',
-      filterFreq: profile.isAmbient ? 750 : 980,
-    });
+  const nowSec = advanceSequencerClock(graph);
+  pruneFinishedVoices(nowSec);
+
+  // Snap forward cleanly if tab was backgrounded or context resumed after a gap
+  if (nextStepTimeSec < nowSec - 0.06) {
+    nextStepTimeSec = nowSec + 0.012;
   }
 
-  // Bass groove voice
-  const bassDeg = profile.bassPattern[step];
-  if (bassDeg !== null && bassDeg !== undefined) {
-    scheduleTone(graph, dest, {
-      freq: scaleFreq(profile, bassDeg, 0),
-      startOffset: lookahead,
-      duration: stepSec * (profile.isAmbient ? 4.5 : 1.75),
-      type: profile.bassWave,
-      gain: profile.isAmbient ? 0.12 : 0.17,
-      attack: profile.isAmbient ? 0.08 : 0.008,
-      filterType: 'lowpass',
-      filterFreq: profile.bassFilterHz + tension * 120,
-      filterQ: 1.4,
-    });
-  }
+  let scheduledCount = 0;
+  const horizonSec = nowSec + SEQUENCER_LOOKAHEAD_SEC;
+  while (nextStepTimeSec <= horizonSec && scheduledCount < MAX_STEPS_PER_TICK) {
+    const step = musicStepIndex % cycleSteps;
+    scheduleSequencerStepAt(graph, profile, step, musicBarIndex, stepSec, nextStepTimeSec);
 
-  // Melodic / arpeggio motif voice
-  const arpDeg = profile.arpPattern[step];
-  if (arpDeg !== null && arpDeg !== undefined) {
-    scheduleTone(graph, dest, {
-      freq: scaleFreq(profile, arpDeg, profile.isAmbient ? 1 : 2),
-      startOffset: lookahead,
-      duration: stepSec * (profile.isAmbient ? 3.2 : 1.35),
-      type: profile.arpWave,
-      gain: profile.isAmbient ? 0.095 : 0.085,
-      attack: 0.01,
-      filterType: 'lowpass',
-      filterFreq: profile.baseFilterHz,
-    });
+    nextStepTimeSec += stepSec;
+    musicStepIndex = (step + 1) % cycleSteps;
+    if (musicStepIndex === 0) {
+      musicBarIndex = (musicBarIndex + 1) % 64;
+    }
+    scheduledCount += 1;
   }
-
-  // Kick drum voice
-  const kickVel = profile.kickSteps[step] || 0;
-  if (kickVel > 0) {
-    scheduleTone(graph, dest, {
-      freq: profile.percTone.kickFreq,
-      endFreq: profile.percTone.kickEnd,
-      startOffset: lookahead,
-      duration: 0.11,
-      type: 'sine',
-      gain: 0.22 * kickVel,
-      attack: 0.003,
-    });
-  }
-
-  // Snare / rim / anvil percussion voice
-  const snareVel = profile.snareSteps[step] || 0;
-  if (snareVel > 0) {
-    scheduleNoise(graph, dest, {
-      startOffset: lookahead,
-      duration: 0.065,
-      gain: 0.09 * snareVel,
-      filterType: 'bandpass',
-      filterFreq: profile.percTone.snareFreq,
-      filterQ: 1.5,
-    });
-  }
-
-  // Hi-hat / shaker voice (switches to faster tension pulse when Mini-Boss / Boss / Low HP)
-  const hatVel = tension >= 1
-    ? (profile.tensionHatSteps[step] || 0)
-    : (profile.hatSteps[step] || 0);
-  if (hatVel > 0) {
-    scheduleNoise(graph, dest, {
-      startOffset: lookahead,
-      duration: tension >= 1 ? 0.032 : 0.04,
-      gain: (tension >= 1 ? 0.068 : 0.045) * hatVel,
-      filterType: 'highpass',
-      filterFreq: profile.percTone.hatFreq,
-      filterQ: 0.9,
-    });
-  }
-
-  // High-tension layer (Act Boss 10/10 or Mini-Boss + Low HP): adds driving 8th-note sub-pulse + tension fifth shimmer
-  if (tension >= 2 && step % 2 === 0) {
-    scheduleTone(graph, dest, {
-      freq: scaleFreq(profile, 0, 1),
-      startOffset: lookahead,
-      duration: stepSec * 0.95,
-      type: 'sawtooth',
-      gain: 0.065,
-      attack: 0.005,
-      filterType: 'lowpass',
-      filterFreq: 840,
-    });
-  }
-  if (tension >= 1 && step % 8 === 0) {
-    scheduleTone(graph, dest, {
-      freq: scaleFreq(profile, 4, 2),
-      startOffset: lookahead,
-      duration: stepSec * 3.5,
-      type: 'sine',
-      gain: tension >= 2 ? 0.06 : 0.04,
-      attack: 0.06,
-      detune: tension >= 2 ? 7 : 0,
-    });
-  }
-
-  musicStepIndex = (musicStepIndex + 1) % 16;
 }
 
 function startMusicSchedulerFor(trackId) {
@@ -801,11 +1886,19 @@ function startMusicSchedulerFor(trackId) {
   activeTrackId = resolveTrackId(trackId);
   if (musicMuted) return;
 
-  const profile = MUSIC_PROFILES[activeTrackId];
-  const stepMs = Math.max(70, Math.round((60 / profile.bpm / 4) * 1000));
-  applyBusGainsAndFilter();
-  scheduleMusicStep();
-  musicTimerId = setInterval(scheduleMusicStep, stepMs);
+  const graph = ensureAudioGraph({ resume: false });
+  if (!graph) return;
+
+  rotateTrackBus(graph);
+  applyBusGainsAndFilter({ smooth: false });
+
+  lastObservedCtxTimeSec = graph.ctx.currentTime || 0;
+  virtualAudioTimeSec = lastObservedCtxTimeSec;
+  lastTickWallMs = Date.now();
+  nextStepTimeSec = virtualAudioTimeSec + 0.01;
+
+  runSequencerLookahead();
+  musicTimerId = setInterval(runSequencerLookahead, SEQUENCER_TICK_MS);
 }
 
 export function updateMusicContext({
@@ -814,8 +1907,17 @@ export function updateMusicContext({
   isActBoss = false,
   isLowHp = false,
   isPaused = false,
+  runOutcome = null,
 } = {}) {
   const nextTrackId = resolveTrackId(locationId);
+  const normalizedOutcome = (
+    runOutcome === RUN_OUTCOMES.VICTORY
+    || runOutcome === RUN_OUTCOMES.DEFEAT
+    || runOutcome === RUN_OUTCOMES.RETREAT
+  ) && nextTrackId !== CITY_ID
+    ? runOutcome
+    : null;
+
   const nextTension = computeMusicTension({
     locationId: nextTrackId,
     isMiniBoss,
@@ -824,17 +1926,24 @@ export function updateMusicContext({
   });
 
   const trackChanged = activeTrackId !== nextTrackId;
+  const prevOutcome = musicContext.runOutcome;
+
   musicContext = {
     locationId: nextTrackId,
     isMiniBoss: Boolean(isMiniBoss),
     isActBoss: Boolean(isActBoss),
     isLowHp: Boolean(isLowHp),
     isPaused: Boolean(isPaused),
+    runOutcome: normalizedOutcome,
   };
   musicTensionLevel = nextTension;
 
   if (trackChanged) {
     musicStepIndex = 0;
+    musicBarIndex = 0;
+    resolvedOutcomeChordFor = null;
+  } else if (!normalizedOutcome) {
+    resolvedOutcomeChordFor = null;
   }
 
   if (musicMuted) {
@@ -849,10 +1958,20 @@ export function updateMusicContext({
     activeTrackId = nextTrackId;
     return getMusicState();
   }
+
   if (trackChanged || musicTimerId === null) {
     startMusicSchedulerFor(nextTrackId);
   } else {
-    applyBusGainsAndFilter();
+    applyBusGainsAndFilter({ smooth: true });
+  }
+
+  if (
+    normalizedOutcome === RUN_OUTCOMES.VICTORY
+    && prevOutcome !== RUN_OUTCOMES.VICTORY
+    && resolvedOutcomeChordFor !== nextTrackId
+  ) {
+    resolvedOutcomeChordFor = nextTrackId;
+    scheduleVictoryResolutionChord(graph, MUSIC_PROFILES[nextTrackId]);
   }
 
   return getMusicState();
@@ -862,26 +1981,35 @@ export function stopMusic() {
   stopMusicScheduler();
   activeTrackId = null;
   musicStepIndex = 0;
+  musicBarIndex = 0;
   musicTensionLevel = 0;
+  resolvedOutcomeChordFor = null;
   musicContext = {
     locationId: null,
     isMiniBoss: false,
     isActBoss: false,
     isLowHp: false,
     isPaused: false,
+    runOutcome: null,
   };
 }
 
 export function getMusicState() {
+  const profile = activeTrackId ? (MUSIC_PROFILES[activeTrackId] || MUSIC_PROFILES[CITY_ID]) : null;
   return {
     trackId: activeTrackId,
+    bpm: profile ? getEffectiveBpm(profile, musicContext.runOutcome) : 0,
+    baseBpm: profile ? profile.bpm : 0,
     tensionLevel: musicTensionLevel,
     isMiniBoss: musicContext.isMiniBoss,
     isActBoss: musicContext.isActBoss,
     isLowHp: musicContext.isLowHp,
     isPaused: musicContext.isPaused,
+    runOutcome: musicContext.runOutcome,
     isPlaying: musicTimerId !== null,
     stepIndex: musicStepIndex,
+    barIndex: musicBarIndex,
+    activeVoices: activeMusicVoices.length,
     sfxMuted,
     musicMuted,
   };
@@ -1016,7 +2144,7 @@ export function playHitFeedback(tier, isCrit, { isHeavy = false, isFollowup = fa
     if (graph) {
       scheduleNoise(graph, graph.sfxGain, {
         duration: 0.055,
-        gain: 0.15,
+        gain: 0.16,
         filterType: 'bandpass',
         filterFreq: 3200,
         filterEndFreq: 5600,
@@ -1027,7 +2155,7 @@ export function playHitFeedback(tier, isCrit, { isHeavy = false, isFollowup = fa
         endFreq: isCrit ? 1560 : 1320,
         duration: 0.12,
         type: 'triangle',
-        gain: 0.17,
+        gain: 0.18,
       });
       scheduleTone(graph, graph.sfxGain, {
         freq: 1318.51,
@@ -1035,7 +2163,7 @@ export function playHitFeedback(tier, isCrit, { isHeavy = false, isFollowup = fa
         startOffset: 0.035,
         duration: 0.1,
         type: 'sine',
-        gain: 0.12,
+        gain: 0.13,
       });
     }
     vibrate([12, 14, 20]);
@@ -1047,7 +2175,7 @@ export function playHitFeedback(tier, isCrit, { isHeavy = false, isFollowup = fa
       // Crisp bright steel slash + golden harmonic ring
       scheduleNoise(graph, graph.sfxGain, {
         duration: 0.07,
-        gain: 0.16,
+        gain: 0.17,
         filterType: 'bandpass',
         filterFreq: 2800,
         filterEndFreq: 5400,
@@ -1058,7 +2186,7 @@ export function playHitFeedback(tier, isCrit, { isHeavy = false, isFollowup = fa
         endFreq: isCrit ? 1320 : 990,
         duration: 0.15,
         type: 'triangle',
-        gain: 0.17,
+        gain: 0.18,
       });
       scheduleTone(graph, graph.sfxGain, {
         freq: isCrit ? 1318.51 : 987.77,
@@ -1066,7 +2194,7 @@ export function playHitFeedback(tier, isCrit, { isHeavy = false, isFollowup = fa
         startOffset: 0.025,
         duration: 0.14,
         type: 'sine',
-        gain: 0.12,
+        gain: 0.13,
       });
     }
     vibrate(isCrit ? [18, 22, 32] : [14, 18, 22]);
@@ -1074,7 +2202,7 @@ export function playHitFeedback(tier, isCrit, { isHeavy = false, isFollowup = fa
     if (graph) {
       scheduleNoise(graph, graph.sfxGain, {
         duration: 0.065,
-        gain: 0.15,
+        gain: 0.16,
         filterType: 'bandpass',
         filterFreq: 2600,
         filterEndFreq: 4800,
@@ -1084,27 +2212,27 @@ export function playHitFeedback(tier, isCrit, { isHeavy = false, isFollowup = fa
         endFreq: 1040,
         duration: 0.16,
         type: 'sine',
-        gain: 0.18,
+        gain: 0.19,
       });
     }
     vibrate([15, 15, 25]);
   } else {
-    // Good sword strike: clean metallic slash + crisp steel ring
+    // Good sword strike: clean metallic slash + crisp steel ring (cuts cleanly over 136-160 BPM music)
     if (graph) {
       scheduleNoise(graph, graph.sfxGain, {
         duration: 0.06,
-        gain: isCrit ? 0.16 : 0.13,
+        gain: isCrit ? 0.17 : 0.145,
         filterType: 'bandpass',
-        filterFreq: 2200,
-        filterEndFreq: 4000,
-        filterQ: 1.4,
+        filterFreq: 2300,
+        filterEndFreq: 4200,
+        filterQ: 1.45,
       });
       scheduleTone(graph, graph.sfxGain, {
         freq: isCrit ? 620 : 490,
-        endFreq: isCrit ? 980 : 720,
-        duration: 0.1,
+        endFreq: isCrit ? 980 : 740,
+        duration: 0.11,
         type: 'triangle',
-        gain: isCrit ? 0.15 : 0.11,
+        gain: isCrit ? 0.165 : 0.14,
       });
       if (isCrit) {
         scheduleTone(graph, graph.sfxGain, {
@@ -1113,7 +2241,7 @@ export function playHitFeedback(tier, isCrit, { isHeavy = false, isFollowup = fa
           startOffset: 0.02,
           duration: 0.11,
           type: 'sine',
-          gain: 0.11,
+          gain: 0.12,
         });
       }
     }
@@ -1131,13 +2259,13 @@ export function playEnemyHitFeedback(isCritOrHeavy = false, { blockedByShield = 
       endFreq: isCritOrHeavy ? 32 : 44,
       duration: isCritOrHeavy ? 0.2 : 0.14,
       type: 'sine',
-      gain: isCritOrHeavy ? 0.3 : 0.23,
+      gain: isCritOrHeavy ? 0.3 : 0.24,
       attack: 0.003,
     });
     // Dull lowpass impact noise
     scheduleNoise(graph, graph.sfxGain, {
       duration: isCritOrHeavy ? 0.12 : 0.085,
-      gain: isCritOrHeavy ? 0.2 : 0.14,
+      gain: isCritOrHeavy ? 0.2 : 0.15,
       filterType: 'lowpass',
       filterFreq: isCritOrHeavy ? 420 : 340,
       filterEndFreq: 120,
@@ -1150,7 +2278,7 @@ export function playEnemyHitFeedback(isCritOrHeavy = false, { blockedByShield = 
         endFreq: 165,
         duration: 0.1,
         type: 'triangle',
-        gain: 0.13,
+        gain: 0.14,
       });
     }
   }
@@ -1169,7 +2297,7 @@ export function playParryFeedback(isCritOrHeavy = false, { isTight = false } = {
 
     scheduleNoise(graph, graph.sfxGain, {
       duration: isTight ? 0.05 : 0.06,
-      gain: isTight ? 0.16 : 0.13,
+      gain: isTight ? 0.17 : 0.14,
       filterType: 'bandpass',
       filterFreq: isTight ? 3600 : 2500,
       filterEndFreq: isTight ? 6200 : 4200,
@@ -1181,7 +2309,7 @@ export function playParryFeedback(isCritOrHeavy = false, { isTight = false } = {
       startOffset: 0,
       duration: 0.13,
       type: 'triangle',
-      gain: 0.2,
+      gain: 0.21,
     });
     scheduleTone(graph, graph.sfxGain, {
       freq: midFreq,
@@ -1189,7 +2317,7 @@ export function playParryFeedback(isCritOrHeavy = false, { isTight = false } = {
       startOffset: 0.035,
       duration: isTight ? 0.17 : 0.15,
       type: 'sine',
-      gain: isTight ? 0.19 : 0.15,
+      gain: isTight ? 0.2 : 0.16,
     });
     if (isTight) {
       // Sharp crystalline overtone unique to Tight Parry
@@ -1199,7 +2327,7 @@ export function playParryFeedback(isCritOrHeavy = false, { isTight = false } = {
         startOffset: 0.02,
         duration: 0.12,
         type: 'sine',
-        gain: 0.09,
+        gain: 0.1,
       });
     }
   }
@@ -1212,7 +2340,7 @@ export function playParryWhiffFeedback({ isLockoutTap = false } = {}) {
   if (graph) {
     scheduleNoise(graph, graph.sfxGain, {
       duration: isLockoutTap ? 0.03 : 0.045,
-      gain: isLockoutTap ? 0.08 : 0.12,
+      gain: isLockoutTap ? 0.09 : 0.13,
       filterType: 'bandpass',
       filterFreq: 640,
       filterEndFreq: 280,
@@ -1223,7 +2351,7 @@ export function playParryWhiffFeedback({ isLockoutTap = false } = {}) {
       endFreq: 105,
       duration: isLockoutTap ? 0.055 : 0.085,
       type: 'triangle',
-      gain: isLockoutTap ? 0.08 : 0.11,
+      gain: isLockoutTap ? 0.09 : 0.12,
       filterType: 'lowpass',
       filterFreq: 520,
     });
@@ -1242,7 +2370,7 @@ export function playShieldChargedFeedback() {
         startOffset: idx * 0.055,
         duration: 0.24,
         type: idx === notes.length - 1 ? 'sine' : 'triangle',
-        gain: 0.15,
+        gain: 0.16,
       });
     });
   }
@@ -1322,7 +2450,7 @@ export function playMissFeedback(shielded = false) {
       endFreq: 92,
       duration: 0.14,
       type: 'sawtooth',
-      gain: 0.11,
+      gain: 0.12,
       filterType: 'lowpass',
       filterFreq: 680,
     });
@@ -1420,7 +2548,7 @@ export function playCasterCastFeedback() {
     endFreq: 540,
     duration: 0.18,
     type: 'sine',
-    gain: 0.12,
+    gain: 0.13,
   });
   scheduleTone(graph, graph.sfxGain, {
     freq: 510,
@@ -1428,7 +2556,7 @@ export function playCasterCastFeedback() {
     startOffset: 0.11,
     duration: 0.16,
     type: 'triangle',
-    gain: 0.1,
+    gain: 0.11,
     detune: 14,
   });
 }
@@ -1443,7 +2571,7 @@ export function playDisruptionFeedback(interrupted = false) {
       endFreq: 990,
       duration: 0.12,
       type: 'triangle',
-      gain: 0.16,
+      gain: 0.17,
     });
     scheduleTone(graph, graph.sfxGain, {
       freq: 990,
@@ -1451,7 +2579,7 @@ export function playDisruptionFeedback(interrupted = false) {
       startOffset: 0.055,
       duration: 0.14,
       type: 'sine',
-      gain: 0.15,
+      gain: 0.16,
     });
   } else {
     scheduleTone(graph, graph.sfxGain, {
@@ -1483,7 +2611,7 @@ export function playCounterStanceTelegraphFeedback(phase = 'warn') {
       endFreq: 420,
       duration: 0.22,
       type: 'sawtooth',
-      gain: 0.13,
+      gain: 0.14,
       filterType: 'bandpass',
       filterFreq: 1100,
       filterQ: 2.0,
@@ -1494,13 +2622,13 @@ export function playCounterStanceTelegraphFeedback(phase = 'warn') {
       startOffset: 0.02,
       duration: 0.22,
       type: 'triangle',
-      gain: 0.12,
+      gain: 0.13,
     });
     vibrate([12, 16, 12]);
   } else {
     scheduleNoise(graph, graph.sfxGain, {
       duration: 0.075,
-      gain: 0.1,
+      gain: 0.11,
       filterType: 'bandpass',
       filterFreq: 2600,
       filterEndFreq: 4400,
@@ -1511,7 +2639,7 @@ export function playCounterStanceTelegraphFeedback(phase = 'warn') {
       endFreq: 860,
       duration: 0.12,
       type: 'sine',
-      gain: 0.11,
+      gain: 0.12,
     });
   }
 }
@@ -1771,8 +2899,29 @@ export function playComboMilestoneFeedback(milestone) {
   }
 }
 
-/* Run Outcomes: victory, defeat, retreat */
+/* Run Outcomes: victory, defeat, retreat (triggers SFX sting + ducks/resolves or slows/filters active music) */
 export function playRunOutcomeFeedback(outcome) {
+  if (
+    activeTrackId
+    && activeTrackId !== CITY_ID
+    && (
+      outcome === RUN_OUTCOMES.VICTORY
+      || outcome === RUN_OUTCOMES.DEFEAT
+      || outcome === RUN_OUTCOMES.RETREAT
+    )
+  ) {
+    const prevOutcome = musicContext.runOutcome;
+    musicContext = { ...musicContext, runOutcome: outcome };
+    applyBusGainsAndFilter({ smooth: true });
+    if (outcome === RUN_OUTCOMES.VICTORY && prevOutcome !== RUN_OUTCOMES.VICTORY && !musicMuted) {
+      const musicGraph = ensureAudioGraph({ resume: false });
+      if (musicGraph && resolvedOutcomeChordFor !== activeTrackId) {
+        resolvedOutcomeChordFor = activeTrackId;
+        scheduleVictoryResolutionChord(musicGraph, MUSIC_PROFILES[activeTrackId]);
+      }
+    }
+  }
+
   const graph = getSfxGraph();
   if (outcome === RUN_OUTCOMES.VICTORY) {
     if (graph) {
@@ -2078,4 +3227,3 @@ export function playRarityConfetti(rarity = 'common', nowMs = Date.now()) {
   }
   return true;
 }
-
