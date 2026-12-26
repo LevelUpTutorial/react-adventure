@@ -26,16 +26,15 @@ import {
   UPGRADE_ATTACK_SPEED,
   TIMING,
 } from '../data/constants.js';
-import { ID_NONE, getEnchantment } from '../data/enchantments.js';
+import { DEFAULT_ENCHANTMENT, getEnchantment } from '../data/enchantments.js';
 import { createStarterEquipment } from '../data/items.js';
 import { aggregateEquippedAffixes } from '../data/affixes.js';
-import { ACT_ENCOUNTERS, ACT_GAUNTLET_META, GAUNTLET_TOTAL_ENCOUNTERS } from '../data/encounters.js';
+import { ACT_ENCOUNTERS, getActGauntletMeta } from '../data/encounters.js';
 import { CITY_ID } from '../data/locations.js';
 
 export function createActiveRun(actId, initialStep = 0) {
   if (!actId || actId === CITY_ID) return null;
-  const meta = ACT_GAUNTLET_META[actId];
-  const total = meta?.total || GAUNTLET_TOTAL_ENCOUNTERS;
+  const total = getActGauntletMeta(actId).total;
   const highestEncounter = Math.min(total, Math.max(0, Number(initialStep) || 0));
   return {
     actId,
@@ -181,7 +180,7 @@ export function createInitialGameState(
     xp_to_levelup: XP_TO_LEVEL2,
     health: 200,
     shield: 0,
-    current_enchantment: ID_NONE,
+    current_enchantment: DEFAULT_ENCHANTMENT,
     upgradeCounts: {
       [UPGRADE_DAMAGE]: 0,
       [UPGRADE_MAX_HEALTH]: 0,
@@ -196,6 +195,7 @@ export function createInitialGameState(
 
   const stats = computeHeroStats(baseHero);
   const isActStart = Boolean(startLocationId && startLocationId !== CITY_ID);
+  const actTotal = isActStart ? getActGauntletMeta(startLocationId).total : 0;
 
   return {
     compatability: SAVE_COMPATIBILITY,
@@ -211,7 +211,7 @@ export function createInitialGameState(
     followup_active: false,
     disruption: null,
     gauntlet: isActStart
-      ? { actId: startLocationId, step: 0, total: GAUNTLET_TOTAL_ENCOUNTERS }
+      ? { actId: startLocationId, step: 0, total: actTotal }
       : null,
     activeRun: isActStart ? createActiveRun(startLocationId, 0) : null,
     lastRunSummary: null,

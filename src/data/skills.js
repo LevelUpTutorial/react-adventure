@@ -56,8 +56,8 @@ export const SKILL_LIST = Object.freeze([
 
 export function getSkillEnchantmentNote(skillId, enchantmentId) {
   if (skillId !== SKILL_ELEMENTAL_BURST) return null;
-  if (enchantmentId === ID_FIRE) return 'Fire Bonus: +35% Dmg & applies Burn (4s)';
-  if (enchantmentId === ID_ICE) return 'Ice Bonus: Deep Frost Slow (+900ms)';
-  if (enchantmentId === ID_LIGHTNING) return 'Lightning Bonus: +25% Shock Dmg & interrupts Casts';
+  if (enchantmentId === ID_FIRE) return 'Fire Bonus: +35% Dmg & +2 Burn Stacks (4s, ignores Shield)';
+  if (enchantmentId === ID_ICE) return 'Ice Bonus: +2 Chill Stacks (Brittle +20% Dmg at 4×)';
+  if (enchantmentId === ID_LIGHTNING) return 'Lightning Bonus: +25% Shock Dmg & interrupts Heavy/Hex';
   return 'Kinetic Bonus: 3.2× True Damage (ignores Armor Shield)';
 }

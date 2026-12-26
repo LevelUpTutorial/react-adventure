@@ -15,6 +15,7 @@ import { ENCHANTMENT_LIST } from '../data/enchantments.js';
 import { getEnemyImage } from '../data/enemies.js';
 import { ARCHETYPE_FLURRY, getEnemyArchetype } from '../data/enemyArchetypes.js';
 import { RARITY_META } from '../data/items.js';
+import { getEnemyChillSlowPct, isEnemyBrittle } from '../engine/combat.js';
 
 const SHIELD_SHARDS = Object.freeze([
   { id: 0, angle: '-150deg', dist: '64px', rot: '-42deg', delay: '0ms' },
@@ -163,7 +164,16 @@ export default function CombatArena({
     ? Math.max(0, Math.min(100, (enemyShield / enemyShieldFull) * 100))
     : 0;
 
-  const isSlowed = Boolean(enemy && (enemy.status?.slowed || 0) > 0);
+  const chillPct = getEnemyChillSlowPct(enemy);
+  const enemyBrittle = isEnemyBrittle(enemy);
+  const burnTicks = enemy?.burn_ticks || 0;
+  const burnStacks = burnTicks > 0 ? Math.max(1, enemy?.burn_stacks || 1) : 0;
+  const isStunImmune = Boolean(
+    enemy && (
+      (enemy.stun_immune_cycles || 0) > 0
+      || (enemy.stun_count || 0) >= STUN_RULES.MAX_STUNS_PER_ENCOUNTER
+    ),
+  );
   const archMeta = enemy ? getEnemyArchetype(enemy.id, enemy.archetype) : null;
 
   const heroTexts = fx.floatingTexts.filter((t) => t.target === 'hero');
@@ -311,7 +321,7 @@ export default function CombatArena({
 
             {/* Armored Enemy Shield Bar */}
             {enemyShield > 0 && (
-              <div className="enemy-shield-track" title="50% damage reduction until broken by Perfect or Heavy strikes">
+              <div className="enemy-shield-track" title="50% damage reduction until broken (Fire pierces 30% HP & deals 75% to shield)">
                 <div className="enemy-shield-fill" style={{ width: `${enemyShieldPct}%` }} />
                 <span className="enemy-shield-text">🛡 {enemyShield} / {enemy.shield_full} (-50% DMG)</span>
               </div>
@@ -320,8 +330,15 @@ export default function CombatArena({
             {/* Compact Enemy Status & Archetype Row */}
             <div className="enemy-archetype-row">
               <div className="enemy-status-badges">
-                {isSlowed && (
-                  <span className="enemy-slow-badge">❄ SLOW</span>
+                {chillPct > 0 && (
+                  <span
+                    className={enemyBrittle ? 'enemy-brittle-badge' : 'enemy-slow-badge'}
+                    title={enemyBrittle
+                      ? 'Brittle: -40% enemy speed & +20% bonus damage from all sources'
+                      : `Chilled: -${chillPct}% enemy attack speed`}
+                  >
+                    {enemyBrittle ? '❄️ BRITTLE +20%' : `❄️ -${chillPct}%`}
+                  </span>
                 )}
 
                 <span
@@ -333,11 +350,13 @@ export default function CombatArena({
                   {enemy.enraged ? ' · P2' : ''}
                 </span>
 
-                {(enemy.burn_ticks || 0) > 0 && (
-                  <span className="enemy-burn-badge">🔥 {enemy.burn_ticks}s</span>
+                {burnTicks > 0 && (
+                  <span className="enemy-burn-badge" title={`Burning: ${burnStacks} stacks (${burnTicks}s), ignores shields`}>
+                    🔥×{burnStacks} {burnTicks}s
+                  </span>
                 )}
 
-                {((enemy.stun_immune_cycles || 0) > 0 || (enemy.stun_count || 0) >= STUN_RULES.MAX_STUNS_PER_ENCOUNTER) && (
+                {isStunImmune && (
                   <span
                     className="enemy-stun-immune-badge"
                     title={(enemy.stun_count || 0) >= STUN_RULES.MAX_STUNS_PER_ENCOUNTER
@@ -349,7 +368,12 @@ export default function CombatArena({
                 )}
 
                 {enemy.heavy_attack_next && (
-                  <span className="enemy-heavy-warn">💥 HEAVY</span>
+                  <span
+                    className="enemy-heavy-warn"
+                    title={isStunImmune ? 'Heavy Slam incoming — Parry!' : 'Heavy Slam channeling — Strike with ⚡ Lightning to interrupt!'}
+                  >
+                    {isStunImmune ? '💥 HEAVY' : '💥 HEAVY · ⚡ STUN'}
+                  </span>
                 )}
               </div>
 
@@ -444,7 +468,9 @@ export default function CombatArena({
                   <span className="enemy-state-overlay is-counter">⚠ HOLD FIRE!</span>
                 )}
                 {enemy.casting && (
-                  <span className="enemy-state-overlay is-casting">🔮 CASTING HEX…</span>
+                  <span className="enemy-state-overlay is-casting">
+                    {isStunImmune ? '🔮 CASTING HEX…' : '🔮 HEX · ⚡ STUN!'}
+                  </span>
                 )}
               </div>
 

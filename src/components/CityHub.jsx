@@ -1,5 +1,6 @@
 /* Mobile-first City Hub screen: Hero summary, Gear/Stats respec trigger, and Acts 1-8 selector. */
 import PropTypes from 'prop-types';
+import { getActGauntletMeta } from '../data/encounters.js';
 import { ACTS } from '../data/locations.js';
 import { getHeroNeutralImage } from '../assets/index.js';
 import PlaytimeDisplay from './PlaytimeDisplay.jsx';
@@ -50,12 +51,13 @@ export default function CityHub({
       <div className="acts-section">
         <div className="acts-section-head">
           <h3 className="acts-heading">Choose Act Gauntlet</h3>
-          <span className="acts-subnote">❤ Full HP · 10 Fights/Act · 🛡 50-Hit Aegis</span>
+          <span className="acts-subnote">❤ Full HP · 10–20 Fights/Act · 🛡 50-Hit Aegis</span>
         </div>
         <div className="acts-grid">
           {ACTS.map((act) => {
             const unlocked = gameState.acts_progression >= act.actNumber;
             const cleared = gameState.acts_progression > act.actNumber;
+            const actTotal = getActGauntletMeta(act.id).total;
             return (
               <button
                 key={act.id}
@@ -65,13 +67,13 @@ export default function CityHub({
                 onClick={() => onTravelToAct(act.id)}
               >
                 <div className="act-card-left">
-                  <span className="act-num">Act {act.actNumber} · 10 Fights</span>
+                  <span className="act-num">Act {act.actNumber} · {actTotal} Fights</span>
                   <span className="act-title">{act.shortName}</span>
                 </div>
                 <div className="act-card-right">
                   <span className="act-lvl">{act.levelRange}</span>
                   <span className="act-status">
-                    {cleared ? '✓ Cleared' : unlocked ? 'Start 1/10 →' : '🔒'}
+                    {cleared ? '✓ Cleared' : unlocked ? `Start 1/${actTotal} →` : '🔒'}
                   </span>
                 </div>
               </button>

@@ -90,9 +90,9 @@ export const STORIES = {
     id: 'TUTORIAL2',
     title: 'Tutorial: Enchantments, Skills & Gauntlets',
     content: [
-      '<span class="fw-bold text-danger">Fire</span>: +100% Crit Dmg &amp; 10% Reflect · <span class="fw-bold text-info">Ice</span>: Wider Parry &amp; Enemy Slow · <span class="fw-bold text-primary">Lightning</span>: Faster Cooldown &amp; 30% Stun (interrupts Caster hexes!).',
+      '<span class="fw-bold text-danger">🔥 Fire</span>: 30% Shield Pierce, 75% Shield Dmg &amp; stacking Burn (up to 5×, ignores Shields) · <span class="fw-bold text-info">❄️ Ice</span>: Ramping Chill (-10% speed/stack, max -40%) &amp; <strong>Brittle (+20% Dmg)</strong> at 4× · <span class="fw-bold text-primary">⚡ Lightning</span>: Interrupts telegraphed Heavy Slams/Hexes + Stun, -150ms CD &amp; Perfect +1 Combo. Tap <strong>🔥 | ❄️ | ⚡</strong> live mid-combat!',
       '<span class="fw-bold text-warning">Combo Skills</span>: Tap <span class="fw-bold text-primary">Skills</span> to spend <strong>5x–10x Combo</strong> on Elemental Surges, HP/Shield recovery, or Shield-Shattering Stuns!',
-      '<span class="fw-bold text-success">10-Fight Act Gauntlets</span>: Your HP persists across 10 encounters (Mini-Boss at <strong>5/10</strong>, Act Boss at <strong>10/10</strong>). Retreating to the <strong>City</strong> heals 100% HP &amp; allows free respec, but resets the current gauntlet.',
+      '<span class="fw-bold text-success">Escalating Act Gauntlets</span>: Your HP persists across <strong>10</strong> fights in Act 1 (Mini-Boss 5/10), <strong>15</strong> fights in Acts 2–7 (Mini-Boss 8/15), and <strong>20</strong> fights in Act 8 (Mini-Boss 10/20). Retreating to the <strong>City</strong> heals 100% HP &amp; allows free respec, but resets the current gauntlet.',
     ],
     onCloseKey: 'onClose_STORY_DIALOG_TUTORIAL2',
   },

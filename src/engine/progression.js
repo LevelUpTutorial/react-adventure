@@ -2,6 +2,7 @@
  * immutable enemy spawning, weighted encounter picking, and boss/story callbacks. */
 import {
   CAUSE_OF_DEATH,
+  MAX_HEALTH_INCREMENT,
   MAX_LEVEL,
   RUN_OUTCOMES,
   XP_TO_LEVEL2,
@@ -18,6 +19,7 @@ import {
   MIN_ENEMY_ATTACK_SPEED,
   TIMING,
 } from '../data/constants.js';
+import { normalizeCombatEnchantment } from '../data/enchantments.js';
 import { ENEMIES } from '../data/enemies.js';
 import {
   ARCHETYPE_ARMORED,
@@ -31,6 +33,7 @@ import {
   GAUNTLET_MINIBOSS_INDEX,
   GAUNTLET_TOTAL_ENCOUNTERS,
   STORY_WEIGHT,
+  getActGauntletMeta,
 } from '../data/encounters.js';
 import { ITEM_SLOT_KEYS, RARITY_META } from '../data/items.js';
 import { CITY_ID, getLocationById } from '../data/locations.js';
@@ -38,7 +41,7 @@ import { computeHeroStats, createActiveRun } from './gameStateFactory.js';
 
 export const UPGRADE_POOL = [
   { key: UPGRADE_DAMAGE, label: UPGRADE_DAMAGE, shortLabel: 'Attack', delta: '+5' },
-  { key: UPGRADE_MAX_HEALTH, label: UPGRADE_MAX_HEALTH, shortLabel: 'Max HP', delta: '+50' },
+  { key: UPGRADE_MAX_HEALTH, label: UPGRADE_MAX_HEALTH, shortLabel: 'Max HP', delta: `+${MAX_HEALTH_INCREMENT}` },
   { key: UPGRADE_CRIT_CHANCE, label: UPGRADE_CRIT_CHANCE, shortLabel: 'Crit Chance', delta: '+2%' },
   { key: UPGRADE_CRIT_DAMAGE, label: UPGRADE_CRIT_DAMAGE, shortLabel: 'Crit Damage', delta: '+10%' },
   { key: UPGRADE_EVADE_CHANCE, label: UPGRADE_EVADE_CHANCE, shortLabel: 'Parry Agility', delta: '+2%' },
@@ -191,7 +194,7 @@ export function createActiveEnemy(enemyId) {
   const baseAttackSpeed = Math.max(minBaseSpeed, template.attack_speed);
 
   const shieldFull = archetype === ARCHETYPE_ARMORED
-    ? Math.max(12, Math.round(health * ENEMY_ARCHETYPE_TIMING.ARMOR_SHIELD_HP_RATIO))
+    ? Math.max(20, Math.round(health * ENEMY_ARCHETYPE_TIMING.ARMOR_SHIELD_HP_RATIO))
     : 0;
   const flurryMaxBeats = archetype === ARCHETYPE_FLURRY ? (level >= 28 ? 3 : 2) : 1;
 
@@ -220,9 +223,15 @@ export function createActiveEnemy(enemyId) {
     enraged: false,
     heavy_attack_next: false,
     burn_ticks: 0,
+    burn_stacks: 0,
     stun_count: 0,
     stun_immune_cycles: 0,
-    status: { slowed: 0 },
+    status: {
+      slowed: 0,
+      chillStacks: 0,
+      chillRemainingMs: 0,
+      brittle: false,
+    },
   };
 }
 
@@ -255,18 +264,19 @@ function buildFreshActEncounterTable(state, actId) {
   return [...nonStoryPhase1, ...existingStories.map((e) => ({ ...e }))];
 }
 
-/* Selects the next encounter in an Act's 10-fight Gauntlet:
+/* Selects the next encounter in an Act's dynamic Gauntlet (10 / 15 / 20 fights):
  * - Queued tutorial/ending stories fire without advancing the combat step counter.
- * - Encounters 1..4 roll non-elite Phase 1 foes (or rare uncompleted lore stories).
- * - Encounter 5 guarantees the Act's Mini-Boss.
- * - Encounters 6..9 roll non-elite Phase 2 foes.
- * - Encounter 10 guarantees the Act Boss. */
+ * - Phase 1 steps roll non-elite Phase 1 foes (or rare uncompleted lore stories).
+ * - Mini-Boss step (5/10, 8/15, 10/20) guarantees the Act's Mini-Boss.
+ * - Phase 2 steps roll non-elite Phase 2 foes.
+ * - Final step (10/10, 15/15, 20/20) guarantees the Act Boss. */
 export function resolveNextGauntletEncounter(state) {
   const actId = state.locationId;
   const meta = ACT_GAUNTLET_META[actId];
+  const expectedTotal = getActGauntletMeta(actId).total;
   const currentGauntlet = state.gauntlet && state.gauntlet.actId === actId
-    ? state.gauntlet
-    : { actId, step: 0, total: meta?.total || GAUNTLET_TOTAL_ENCOUNTERS };
+    ? { ...state.gauntlet, total: expectedTotal }
+    : { actId, step: 0, total: expectedTotal };
 
   let queue = state.next_encounters || [];
   if (queue.length > 0) {
@@ -675,9 +685,12 @@ export function returnToCity(state) {
 }
 
 export function enterAct(state, actId) {
-  const stats = computeHeroStats(state.hero);
-  const meta = ACT_GAUNTLET_META[actId];
-  const total = meta?.total || GAUNTLET_TOTAL_ENCOUNTERS;
+  const normalizedHero = {
+    ...state.hero,
+    current_enchantment: normalizeCombatEnchantment(state.hero.current_enchantment),
+  };
+  const stats = computeHeroStats(normalizedHero);
+  const total = getActGauntletMeta(actId).total;
   return {
     ...state,
     locationId: actId,
@@ -698,12 +711,12 @@ export function enterAct(state, actId) {
     disruption: null,
     timing_center: TIMING.DEFAULT_CENTER_RATIO,
     hero: {
-      ...state.hero,
+      ...normalizedHero,
       isInCombat: false,
-      shield: Math.min(state.hero.shield || 0, stats.shield_max),
+      shield: Math.min(normalizedHero.shield || 0, stats.shield_max),
       attack_cooldown: stats.attack_speed,
     },
   };
 }
 
-export { createActiveRun, GAUNTLET_MINIBOSS_INDEX, GAUNTLET_TOTAL_ENCOUNTERS };
+export { createActiveRun, getActGauntletMeta, GAUNTLET_MINIBOSS_INDEX, GAUNTLET_TOTAL_ENCOUNTERS };

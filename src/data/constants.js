@@ -30,10 +30,11 @@ export const AFFIX_CAPS = Object.freeze({
 
 /* Anti-stunlock diminishing returns & encounter cap */
 export const STUN_RULES = Object.freeze({
-  MAX_STUNS_PER_ENCOUNTER: 3,   // Hard cap on stuns per enemy encounter
-  IMMUNITY_TURNS_AFTER_STUN: 1, // Enemy must complete 1 full swing cycle before another stun applies
-  DR_CHANCE_MULT_PER_STUN: 0.5, // Random Lightning stun chance halves after each stun (30% -> 15% -> 7.5%)
-  SKILL_STUN_BONUS_MS: 900,     // Extra cooldown delay from Breaker & Stun skill
+  MAX_STUNS_PER_ENCOUNTER: 3,    // Hard cap on stuns per enemy encounter
+  IMMUNITY_TURNS_AFTER_STUN: 1,  // Enemy must complete 1 full swing cycle before another stun applies
+  DR_DURATION_MULT_PER_STUN: 0.5, // Bonus stun delay halves after each stun (100% -> 50% -> 25%)
+  INTERRUPT_STUN_BONUS_MS: 750,  // Extra cooldown delay from Lightning Telegraph Interrupt
+  SKILL_STUN_BONUS_MS: 900,      // Extra cooldown delay from Breaker & Stun skill
 });
 
 /* Level-up upgrades */
@@ -41,7 +42,7 @@ export const UPGRADE_PER_LEVELUP = 3;
 export const OPTIONS_PER_LEVELUP = 3;
 
 export const DAMAGE_INCREMENT = 5;
-export const MAX_HEALTH_INCREMENT = 50;
+export const MAX_HEALTH_INCREMENT = 80;
 export const CRIT_CHANCE_INCREMENT = 2;
 export const CRIT_DAMAGE_INCREMENT = 10;
 export const EVADE_CHANCE_INCREMENT = 2;
@@ -70,9 +71,9 @@ export const HERO_ARCHETYPES = {
     roleTag: 'Breaker',
     mechanicId: 'heavy_charge',
     summary: 'Hold-to-Charge Heavy · Parry Shield · High HP',
-    base_health: 260,
-    attack_speed: 1760,
-    parry_window_ms: 320,
+    base_health: 416,
+    attack_speed: 1540,
+    parry_window_ms: 265,
     parry_shield_flat: 18,
     parry_shield_pct: 10,
     evade_chance: 10,
@@ -85,9 +86,9 @@ export const HERO_ARCHETYPES = {
     roleTag: 'Striker',
     mechanicId: 'double_beat',
     summary: 'Double-Beat Follow-Up · Fast Tempo · Precision',
-    base_health: 165,
-    attack_speed: 1340,
-    parry_window_ms: 235,
+    base_health: 264,
+    attack_speed: 1260,
+    parry_window_ms: 215,
     parry_shield_flat: 0,
     parry_shield_pct: 0,
     evade_chance: 12,
@@ -132,9 +133,9 @@ export const TIMING = {
   ESCALATION_SPEED_PER_TIER: 0.07, // +7% cursor speed per 5x tier
   MAX_ESCALATION_SPEED_TIERS: 10,
   MAX_ESCALATION_DMG_TIERS: 16,
-  BASE_PARRY_WINDOW_MS: 280,
+  BASE_PARRY_WINDOW_MS: 240,
   PARRY_BONUS_PER_AGILITY: 1.5, // Slight parry window widening from agility/evade stat
-  MIN_PARRY_WINDOW_MS: 140,
+  MIN_PARRY_WINDOW_MS: 130,
   MAX_PARRY_WINDOW_MS: 420,
   TIGHT_PARRY_WINDOW_MULT: 0.6, // Two-state Parry: landing a Parry narrows the next window to 60% (single step)
   PARRY_LOCKOUT_MS: 550,

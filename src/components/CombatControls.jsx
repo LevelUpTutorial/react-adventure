@@ -1,10 +1,13 @@
 /* Mobile thumb-zone combat dock.
- * Supports zero-latency taps AND pointer-captured Hold-to-Charge Heavy Strikes
- * without triggering mobile browser text selection or context menus. */
+ * Supports zero-latency taps, pointer-captured Hold-to-Charge Heavy Strikes,
+ * and 1-tap mid-combat 🔥 | ❄️ | ⚡ enchantment switching without pausing rhythm. */
 import { useCallback, useRef } from 'react';
 import PropTypes from 'prop-types';
-import { getEnchantment } from '../data/enchantments.js';
+import { STUN_RULES } from '../data/constants.js';
+import { COMBAT_ENCHANTMENT_LIST, getEnchantment, normalizeCombatEnchantment } from '../data/enchantments.js';
+import { ARCHETYPE_FLURRY, ENEMY_ARCHETYPE_TIMING } from '../data/enemyArchetypes.js';
 import { SKILL_LIST } from '../data/skills.js';
+import { getEnemyChillCooldownMult, isEnemyBrittle } from '../engine/combat.js';
 import ClashTimingBar from './ClashTimingBar.jsx';
 
 export default function CombatControls({
@@ -22,7 +25,7 @@ export default function CombatControls({
   onStrikePress,
   onStrikeRelease,
   onCounter,
-  onOpenEnchantments,
+  onSelectEnchantment,
   onOpenSkills,
   onReturnToCity,
 }) {
@@ -33,7 +36,8 @@ export default function CombatControls({
   const counterSubRef = useRef(null);
 
   const enemy = gameState.active_enemy;
-  const ench = getEnchantment(gameState.hero.current_enchantment);
+  const activeEnchantId = normalizeCombatEnchantment(gameState.hero.current_enchantment);
+  const ench = getEnchantment(activeEnchantId);
   const readySkillsCount = SKILL_LIST.filter((s) => gameState.attack_combo >= s.comboCost).length;
   const xpPct = Math.max(0, Math.min(100, (gameState.hero.xp / gameState.hero.xp_to_levelup) * 100));
   const isCombatActive = Boolean(gameState.hero.isInCombat && enemy && !isPaused);
@@ -44,8 +48,24 @@ export default function CombatControls({
   const enemyTotalSpeed = enemy
     ? (enemy.current_max_cd || (enemy.attack_speed + (enemy.status?.slowed || 0)))
     : 1200;
-  const isEnemySlowed = Boolean(enemy && (enemy.status?.slowed || 0) > 0);
+  const chillStacks = enemy?.status?.chillStacks || 0;
+  const isEnemySlowed = Boolean(enemy && (chillStacks > 0 || (enemy.status?.slowed || 0) > 0));
+  const isBrittle = isEnemyBrittle(enemy);
   const isParryTight = Boolean(gameState.parry_tight_active);
+  const enemyShield = enemy ? Math.ceil(Math.max(0, enemy.shield || 0)) : 0;
+  const enemyShieldFull = enemy ? Math.max(0, enemy.shield_full || 0) : 0;
+  const burnTicks = enemy?.burn_ticks || 0;
+  const burnStacks = burnTicks > 0 ? Math.max(1, enemy?.burn_stacks || 1) : 0;
+  const isStunImmune = Boolean(
+    enemy && (
+      (enemy.stun_immune_cycles || 0) > 0
+      || (enemy.stun_count || 0) >= STUN_RULES.MAX_STUNS_PER_ENCOUNTER
+    ),
+  );
+  const isFlurry = enemy?.archetype === ARCHETYPE_FLURRY;
+  const flurryGapMs = Math.round(
+    ENEMY_ARCHETYPE_TIMING.FLURRY_GAP_MS * getEnemyChillCooldownMult(chillStacks),
+  );
 
   const defaultStrikeHint = isCounterStance
     ? '⚠ HOLD FIRE! (REFLECTS)'
@@ -126,7 +146,7 @@ export default function CombatControls({
 
   return (
     <div className="combat-dock" onContextMenu={(e) => e.preventDefault()}>
-      {/* Unified Center-Converging Clash Bar right above the thumb buttons */}
+      {/* Unified Center-Converging Clash Bar + Peripheral Enemy Status Indicators */}
       <ClashTimingBar
         heroCooldownRef={heroCooldownRef}
         heroAttackSpeedRef={heroAttackSpeedRef}
@@ -144,6 +164,20 @@ export default function CombatControls({
         isParryTight={isParryTight}
         parryLockoutRef={parryLockoutRef}
         isEnemySlowed={isEnemySlowed}
+        enemyShield={enemyShield}
+        enemyShieldFull={enemyShieldFull}
+        burnTicks={burnTicks}
+        burnStacks={burnStacks}
+        chillStacks={chillStacks}
+        isBrittle={isBrittle}
+        stanceState={enemy?.stance_state || 'idle'}
+        isHeavySlam={Boolean(enemy?.heavy_attack_next)}
+        isCasterChanneling={Boolean(enemy?.casting)}
+        isStunImmune={isStunImmune}
+        isFlurry={isFlurry}
+        flurryBeat={enemy?.flurry_beat || 0}
+        flurryMaxBeats={enemy?.flurry_max_beats || 1}
+        flurryGapMs={flurryGapMs}
         onParryStateChange={handleParryStateChange}
       />
 
@@ -191,17 +225,41 @@ export default function CombatControls({
         </button>
       </div>
 
-      {/* Secondary Utility Row: Enchant (Left) · City (Center) · Skills (Right) */}
+      {/* Secondary Utility Row: 1-Tap Enchant Switcher (Left) · City (Center) · Skills (Right) */}
       <div className="utility-row">
-        <button
-          type="button"
-          className="btn-utility btn-enchant"
+        <div
+          className="enchant-quick-toggle"
+          role="group"
+          aria-label="Weapon enchantment quick-switch"
           style={{ '--ench-accent': ench.accent }}
-          onClick={onOpenEnchantments}
         >
-          <span className="ench-dot" />
-          <span>Enchant: <strong>{ench.label}</strong></span>
-        </button>
+          {COMBAT_ENCHANTMENT_LIST.map((item) => {
+            const isSelected = ench.id === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`enchant-seg-btn is-${item.id.toLowerCase()} ${isSelected ? 'is-active' : ''}`}
+                style={{ '--seg-accent': item.accent }}
+                aria-pressed={isSelected}
+                aria-label={`${item.label} enchantment — ${item.shortDesc}`}
+                title={`${item.label}: ${item.shortDesc}`}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  onSelectEnchantment(item.id);
+                }}
+                onClick={(e) => {
+                  if (e.detail === 0) {
+                    onSelectEnchantment(item.id);
+                  }
+                }}
+                onContextMenu={(e) => e.preventDefault()}
+              >
+                <span className="enchant-seg-icon" aria-hidden="true">{item.icon}</span>
+              </button>
+            );
+          })}
+        </div>
 
         <button
           type="button"
@@ -252,7 +310,7 @@ CombatControls.propTypes = {
   onStrikePress: PropTypes.func.isRequired,
   onStrikeRelease: PropTypes.func.isRequired,
   onCounter: PropTypes.func.isRequired,
-  onOpenEnchantments: PropTypes.func.isRequired,
+  onSelectEnchantment: PropTypes.func.isRequired,
   onOpenSkills: PropTypes.func.isRequired,
   onReturnToCity: PropTypes.func.isRequired,
 };

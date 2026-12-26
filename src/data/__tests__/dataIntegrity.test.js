@@ -1,5 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { AFFIX_CAPS } from '@/data/constants.js';
+import {
+  AFFIX_CAPS,
+  GENDER_FEMALE,
+  GENDER_MALE,
+  HERO_ARCHETYPES,
+  MAX_HEALTH_INCREMENT,
+  TIMING,
+} from '@/data/constants.js';
 import {
   AFFIX_COMBO_LIGHTNING,
   AFFIX_PARRY_BURN,
@@ -16,7 +23,20 @@ import {
   rollItemAffixes,
   summarizeEquippedAffixes,
 } from '@/data/affixes.js';
-import { ID_FIRE, ID_ICE, ID_LIGHTNING, ID_NONE, getEnchantment } from '@/data/enchantments.js';
+import {
+  COMBAT_ENCHANTMENT_IDS,
+  COMBAT_ENCHANTMENT_LIST,
+  DEFAULT_ENCHANTMENT,
+  ENCHANTMENTS,
+  ENCHANTMENT_RULES,
+  ID_FIRE,
+  ID_ICE,
+  ID_LIGHTNING,
+  ID_NONE,
+  getEnchantment,
+  isCombatEnchantment,
+  normalizeCombatEnchantment,
+} from '@/data/enchantments.js';
 import { ENEMIES, getEnemyImage } from '@/data/enemies.js';
 import {
   ARCHETYPE_ARMORED,
@@ -24,7 +44,7 @@ import {
   ENEMY_ARCHETYPE_META,
   getEnemyArchetype,
 } from '@/data/enemyArchetypes.js';
-import { ACT_ENCOUNTERS, ACT_GAUNTLET_META } from '@/data/encounters.js';
+import { ACT_ENCOUNTERS, ACT_GAUNTLET_META, getActGauntletMeta } from '@/data/encounters.js';
 import {
   AMULET_STAT_RANGES,
   ARMOR_STAT_RANGES,
@@ -211,12 +231,44 @@ describe('src/data helpers', () => {
     expect(a.sword).not.toBe(b.sword);
   });
 
-  it('getEnchantment returns matching enchantment or falls back to none', () => {
+  it('getEnchantment, normalizeCombatEnchantment, and ENCHANTMENT_RULES enforce reworked tactical counters', () => {
     expect(getEnchantment(ID_FIRE).id).toBe(ID_FIRE);
     expect(getEnchantment(ID_ICE).id).toBe(ID_ICE);
     expect(getEnchantment(ID_LIGHTNING).id).toBe(ID_LIGHTNING);
     expect(getEnchantment(ID_NONE).id).toBe(ID_NONE);
     expect(getEnchantment('invalid').id).toBe(ID_NONE);
+
+    expect(DEFAULT_ENCHANTMENT).toBe(ID_FIRE);
+    expect(COMBAT_ENCHANTMENT_IDS).toEqual([ID_FIRE, ID_ICE, ID_LIGHTNING]);
+    expect(COMBAT_ENCHANTMENT_LIST.map((e) => e.id)).toEqual([ID_FIRE, ID_ICE, ID_LIGHTNING]);
+
+    expect(isCombatEnchantment(ID_FIRE)).toBe(true);
+    expect(isCombatEnchantment(ID_ICE)).toBe(true);
+    expect(isCombatEnchantment(ID_LIGHTNING)).toBe(true);
+    expect(isCombatEnchantment(ID_NONE)).toBe(false);
+    expect(isCombatEnchantment('bogus')).toBe(false);
+
+    expect(normalizeCombatEnchantment(ID_ICE)).toBe(ID_ICE);
+    expect(normalizeCombatEnchantment(ID_LIGHTNING)).toBe(ID_LIGHTNING);
+    expect(normalizeCombatEnchantment(ID_NONE)).toBe(DEFAULT_ENCHANTMENT);
+    expect(normalizeCombatEnchantment(null)).toBe(DEFAULT_ENCHANTMENT);
+
+    // Verify passive/RNG crutches removed & tactical roles configured
+    expect(ENCHANTMENTS[ID_FIRE].critDamage).toBe(0);
+    expect(ENCHANTMENTS[ID_FIRE].reflectDamage).toBe(0);
+    expect(ENCHANTMENTS[ID_FIRE].shieldPierceHpRatio).toBe(ENCHANTMENT_RULES.FIRE_SHIELD_PIERCE_HP_RATIO);
+    expect(ENCHANTMENTS[ID_FIRE].shieldDamageRatio).toBe(ENCHANTMENT_RULES.FIRE_SHIELD_DAMAGE_RATIO);
+    expect(ENCHANTMENTS[ID_FIRE].burnMaxStacks).toBe(5);
+
+    expect(ENCHANTMENTS[ID_ICE].evadeChance).toBe(0);
+    expect(ENCHANTMENTS[ID_ICE].chillMaxStacks).toBe(4);
+    expect(ENCHANTMENTS[ID_ICE].chillSlowPctPerStack).toBe(10);
+    expect(ENCHANTMENTS[ID_ICE].brittleDamageMult).toBe(1.2);
+
+    expect(ENCHANTMENTS[ID_LIGHTNING].attackSpeedBonus).toBe(150);
+    expect(ENCHANTMENTS[ID_LIGHTNING].stunChance).toBe(0);
+    expect(ENCHANTMENTS[ID_LIGHTNING].interruptsTelegraphs).toBe(true);
+    expect(ENCHANTMENTS[ID_LIGHTNING].perfectComboBonus).toBe(1);
   });
 
   it('getSkillEnchantmentNote returns bonus notes for Elemental Surge only', () => {
@@ -267,11 +319,25 @@ describe('cross-module data integrity', () => {
     }
   });
 
-  it('validates every Act, encounter reference, boss ID, and story onCloseKey', () => {
+  it('validates every Act 10/15/20 gauntlet schedule, encounter references, boss IDs, and story onCloseKeys', () => {
+    const expectedTotals = {
+      act1: { total: 10, miniBossIndex: 5 },
+      act2: { total: 15, miniBossIndex: 8 },
+      act3: { total: 15, miniBossIndex: 8 },
+      act4: { total: 15, miniBossIndex: 8 },
+      act5: { total: 15, miniBossIndex: 8 },
+      act6: { total: 15, miniBossIndex: 8 },
+      act7: { total: 15, miniBossIndex: 8 },
+      act8: { total: 20, miniBossIndex: 10 },
+    };
+
     for (const act of ACTS) {
       const meta = ACT_GAUNTLET_META[act.id];
       const tables = ACT_ENCOUNTERS[act.id];
       expect(meta).toBeDefined();
+      expect(meta.total).toBe(expectedTotals[act.id].total);
+      expect(meta.miniBossIndex).toBe(expectedTotals[act.id].miniBossIndex);
+      expect(getActGauntletMeta(act.id)).toBe(meta);
       expect(tables).toBeDefined();
       expect(ENEMIES[meta.miniBossEnemyId]).toBeDefined();
       expect(ENEMIES[meta.bossEnemyId]).toBeDefined();
@@ -286,6 +352,14 @@ describe('cross-module data integrity', () => {
         }
       }
     }
+
+    // Fallback for unknown Act IDs
+    expect(getActGauntletMeta('unknown')).toEqual({
+      total: 10,
+      miniBossIndex: 5,
+      miniBossEnemyId: null,
+      bossEnemyId: null,
+    });
 
     // Initial tutorial queue story references
     const init = createInitialGameState();
@@ -321,7 +395,7 @@ describe('cross-module data integrity', () => {
     }
   });
 
-  it('validates DROP_CHANCES ordering and rarity coverage across all item stat range tables', () => {
+  it('validates DROP_CHANCES ordering, rarity sums = 1.0, trimmed Rare+ rates, and stat range coverage', () => {
     for (let i = 1; i < DROP_CHANCES.length; i += 1) {
       expect(DROP_CHANCES[i].minLevel).toBeLessThan(DROP_CHANCES[i - 1].minLevel);
     }
@@ -329,10 +403,26 @@ describe('cross-module data integrity', () => {
 
     const rarities = Object.keys(RARITY_META);
     for (const tier of DROP_CHANCES) {
+      expect(tier.dropRate).toBeGreaterThan(0);
+      expect(tier.dropRate).toBeLessThanOrEqual(1);
+      const sum = Object.values(tier.rarity).reduce((acc, w) => acc + w, 0);
+      expect(sum).toBeCloseTo(1, 5);
       for (const rarity of Object.keys(tier.rarity)) {
         expect(RARITY_META[rarity]).toBeDefined();
       }
     }
+
+    // Verify ~20% relative reduction on Rare+ effective drop rates across tiers
+    const byMin = Object.fromEntries(DROP_CHANCES.map((t) => [t.minLevel, t]));
+    expect(byMin[61].dropRate).toBeCloseTo(0.28, 5);
+    expect(byMin[61].dropRate * byMin[61].rarity.perfectLegendary).toBeCloseTo(0.0056, 5);
+    expect(byMin[51].dropRate).toBeCloseTo(0.28, 5);
+    expect(byMin[41].dropRate).toBeCloseTo(0.24, 5);
+    expect(byMin[31].dropRate * byMin[31].rarity.rare).toBeCloseTo(0.08, 5);
+    expect(byMin[31].dropRate * byMin[31].rarity.epic).toBeCloseTo(0.01, 5);
+    expect(byMin[21].dropRate * byMin[21].rarity.rare).toBeCloseTo(0.04, 5);
+    expect(byMin[11].dropRate * byMin[11].rarity.rare).toBeCloseTo(0.006, 5);
+
     for (const table of [
       ARMOR_STAT_RANGES,
       HELM_STAT_RANGES,
@@ -345,5 +435,23 @@ describe('cross-module data integrity', () => {
         expect(table[rarity]).toBeDefined();
       }
     }
+  });
+
+  it('validates tightened Vanguard/Duelist timing, HP scaling, and safe MIN_PARRY_WINDOW_MS floor', () => {
+    expect(MAX_HEALTH_INCREMENT).toBe(80);
+    expect(HERO_ARCHETYPES[GENDER_MALE]).toMatchObject({
+      base_health: 416,
+      attack_speed: 1540,
+      parry_window_ms: 265,
+    });
+    expect(HERO_ARCHETYPES[GENDER_FEMALE]).toMatchObject({
+      base_health: 264,
+      attack_speed: 1260,
+      parry_window_ms: 215,
+    });
+    expect(TIMING.HEAVY_CHARGE_MS).toBe(240);
+    expect(TIMING.MIN_PARRY_WINDOW_MS).toBe(130);
+    expect(TIMING.MIN_PARRY_WINDOW_MS).toBeGreaterThanOrEqual(125);
+    expect(TIMING.MIN_PARRY_WINDOW_MS).toBeLessThanOrEqual(135);
   });
 });

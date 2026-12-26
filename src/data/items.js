@@ -1,12 +1,12 @@
 /* Loot drop tables, item stat ranges, rarity display metadata, and starter equipment. */
 
 export const DROP_CHANCES = [
-  { minLevel: 61, dropRate: 0.35, rarity: { rare: 0.10, epic: 0.68, legendary: 0.20, perfectLegendary: 0.02 } },
-  { minLevel: 51, dropRate: 0.35, rarity: { rare: 0.48, epic: 0.35, legendary: 0.17 } },
-  { minLevel: 41, dropRate: 0.30, rarity: { rare: 0.65, epic: 0.30, legendary: 0.05 } },
-  { minLevel: 31, dropRate: 0.25, rarity: { uncommon: 0.55, rare: 0.40, epic: 0.05 } },
-  { minLevel: 21, dropRate: 0.20, rarity: { uncommon: 0.75, rare: 0.25 } },
-  { minLevel: 11, dropRate: 0.15, rarity: { common: 0.65, uncommon: 0.30, rare: 0.05 } },
+  { minLevel: 61, dropRate: 0.28, rarity: { rare: 0.10, epic: 0.68, legendary: 0.20, perfectLegendary: 0.02 } },
+  { minLevel: 51, dropRate: 0.28, rarity: { rare: 0.48, epic: 0.35, legendary: 0.17 } },
+  { minLevel: 41, dropRate: 0.24, rarity: { rare: 0.65, epic: 0.30, legendary: 0.05 } },
+  { minLevel: 31, dropRate: 0.25, rarity: { uncommon: 0.64, rare: 0.32, epic: 0.04 } },
+  { minLevel: 21, dropRate: 0.20, rarity: { uncommon: 0.80, rare: 0.20 } },
+  { minLevel: 11, dropRate: 0.15, rarity: { common: 0.65, uncommon: 0.31, rare: 0.04 } },
   { minLevel: 1, dropRate: 0.10, rarity: { common: 0.90, uncommon: 0.10 } },
 ];
 

@@ -11,35 +11,35 @@ export const ENEMY_ARCHETYPE_META = Object.freeze({
   [ARCHETYPE_ARMORED]: Object.freeze({
     id: ARCHETYPE_ARMORED,
     badge: '🛡 ARMORED',
-    shortHint: '50% Dmg Red. until Shield Broken',
+    shortHint: '50% Dmg Red. until Shield Broken · Fire Pierces & Shreds',
     color: '#fbbf24',
     bg: 'rgba(180, 83, 9, 0.42)',
   }),
   [ARCHETYPE_FLURRY]: Object.freeze({
     id: ARCHETYPE_FLURRY,
     badge: '⚔ FLURRY',
-    shortHint: 'Rapid 2–3 Beat Bursts',
+    shortHint: 'Rapid 2–3 Beat Bursts · Ice Chill Slows',
     color: '#38bdf8',
     bg: 'rgba(3, 105, 161, 0.42)',
   }),
   [ARCHETYPE_DISRUPTOR]: Object.freeze({
     id: ARCHETYPE_DISRUPTOR,
     badge: '🔮 CASTER',
-    shortHint: 'Warps Timing Bar (Stun Interrupts)',
+    shortHint: 'Channels Hex — Lightning Strike Interrupts + Stuns',
     color: '#c084fc',
     bg: 'rgba(107, 33, 168, 0.45)',
   }),
   [ARCHETYPE_COUNTER]: Object.freeze({
     id: ARCHETYPE_COUNTER,
     badge: '👁 COUNTER',
-    shortHint: 'Reflective Stance — Hold Fire!',
+    shortHint: 'Reflective Stance — Hold Fire! Burn & Skills Pierce',
     color: '#fb7185',
     bg: 'rgba(159, 18, 57, 0.45)',
   }),
   [ARCHETYPE_ENRAGER]: Object.freeze({
     id: ARCHETYPE_ENRAGER,
     badge: '🔥 ENRAGER',
-    shortHint: 'Enrages at 50% HP + Heavy Slams',
+    shortHint: 'Enrages at 50% HP + Heavy Slams (Lightning Interrupts)',
     color: '#fb923c',
     bg: 'rgba(154, 52, 18, 0.48)',
   }),
@@ -59,6 +59,9 @@ export const ENEMY_ARCHETYPE_TIMING = Object.freeze({
   COUNTER_ACTIVE_MS: 2000,
   ENRAGER_SPEED_MULT: 0.76,
   ENRAGER_HEAVY_DMG_MULT: 1.6,
+  ENRAGER_HEAVY_WINDUP_MIN_MS: 1450,
+  ENRAGER_HEAVY_WINDUP_MAX_MS: 1800,
+  ENRAGER_HEAVY_WINDUP_SCALE: 1.15,
 });
 
 /* Thoughtful archetype assignments for all 71 enemy, mid-boss, and boss templates. */

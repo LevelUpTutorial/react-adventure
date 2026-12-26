@@ -1,11 +1,13 @@
-/* Unified 60/120fps Center-Converging Clash Bar.
+/* Unified 60/120fps Center-Converging Clash Bar with Peripheral Enemy Status Indicators.
  * Left lane (STRIKE) flows left-to-right toward the center clash reticle.
  * Right lane (PARRY) flows right-to-left toward the center clash reticle.
- * Drives live Strike zone highlights, Vanguard Hold-to-Charge, and Parry state sync
- * in a single requestAnimationFrame loop with zero React re-renders. */
+ * Docks Enemy Shield micro-bar, micro-status chips (🛡, 🔥×N, ❄️%/Brittle, 👁),
+ * Flurry multi-pulses, Heavy Slam / Caster Hex telegraphs, and Counter-Stance sheen
+ * directly in the player's focal band with zero React re-render churn. */
 import { useEffect, useMemo, useRef } from 'react';
 import PropTypes from 'prop-types';
 import { TIMING } from '../data/constants.js';
+import { ENCHANTMENT_RULES } from '../data/enchantments.js';
 import { getTimingWindows } from '../engine/combat.js';
 
 export default function ClashTimingBar({
@@ -24,7 +26,21 @@ export default function ClashTimingBar({
   parryWindowMs,
   isParryTight = false,
   parryLockoutRef,
-  isEnemySlowed,
+  isEnemySlowed = false,
+  enemyShield = 0,
+  enemyShieldFull = 0,
+  burnTicks = 0,
+  burnStacks = 0,
+  chillStacks = 0,
+  isBrittle = false,
+  stanceState = 'idle',
+  isHeavySlam = false,
+  isCasterChanneling = false,
+  isStunImmune = false,
+  isFlurry = false,
+  flurryBeat = 0,
+  flurryMaxBeats = 1,
+  flurryGapMs = 540,
   onParryStateChange,
 }) {
   const barRef = useRef(null);
@@ -32,6 +48,8 @@ export default function ClashTimingBar({
   const strikeMarkerRef = useRef(null);
   const parryLaneRef = useRef(null);
   const parryMarkerRef = useRef(null);
+  const flurryEcho1Ref = useRef(null);
+  const flurryEcho2Ref = useRef(null);
   const reticleRef = useRef(null);
   const lastZoneRef = useRef('idle');
   const lastParryRef = useRef('idle');
@@ -65,6 +83,17 @@ export default function ClashTimingBar({
   const parryWidthPct = enemyTotalSpeed > 0
     ? Math.min(65, Math.max(8, (parryWindowMs / enemyTotalSpeed) * 100))
     : 22;
+
+  const enemyShieldPct = enemyShield > 0 && enemyShieldFull > 0
+    ? Math.max(0, Math.min(100, (enemyShield / enemyShieldFull) * 100))
+    : 0;
+  const chillPct = Math.min(
+    ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS * ENCHANTMENT_RULES.ICE_CHILL_SLOW_PCT_PER_STACK,
+    Math.max(0, chillStacks) * ENCHANTMENT_RULES.ICE_CHILL_SLOW_PCT_PER_STACK,
+  );
+  const flurryRemaining = isFlurry ? Math.max(1, flurryMaxBeats - flurryBeat) : 1;
+  const isCounterActive = stanceState === 'active';
+  const isCounterWarn = stanceState === 'warn';
 
   useEffect(() => {
     let rafId = null;
@@ -125,12 +154,33 @@ export default function ClashTimingBar({
         }
       }
 
-      // 3. Enemy Parry lane (0.0 far right -> 1.0 center)
+      // 3. Enemy Parry lane (0.0 far right -> 1.0 center) + Flurry multi-pulse formation
       const enemyCd = Math.max(0, Math.min(enemyCooldownRef.current || 0, enemyTotalSpeed));
       const parryMarkerLeftPct = enemyTotalSpeed > 0 ? (enemyCd / enemyTotalSpeed) * 100 : 100;
 
       if (parryMarkerRef.current) {
         parryMarkerRef.current.style.left = `${parryMarkerLeftPct}%`;
+      }
+
+      const gapPct = enemyTotalSpeed > 0
+        ? Math.max(18, Math.min(28, (flurryGapMs / enemyTotalSpeed) * 100))
+        : 22;
+      const echoRefs = [flurryEcho1Ref.current, flurryEcho2Ref.current];
+      for (let i = 0; i < echoRefs.length; i += 1) {
+        const el = echoRefs[i];
+        if (!el) continue;
+        const beatOffset = i + 1;
+        if (isFlurry && beatOffset < flurryRemaining) {
+          const echoPct = parryMarkerLeftPct + beatOffset * gapPct;
+          if (echoPct <= 104) {
+            el.style.left = `${echoPct}%`;
+            el.style.opacity = beatOffset === 1 ? '0.92' : '0.78';
+          } else {
+            el.style.opacity = '0';
+          }
+        } else {
+          el.style.opacity = '0';
+        }
       }
 
       let parryState = 'idle';
@@ -173,9 +223,12 @@ export default function ClashTimingBar({
     chargeStartRef,
     enemyCooldownRef,
     enemyTotalSpeed,
+    flurryGapMs,
+    flurryRemaining,
     heroAttackSpeedRef,
     heroCooldownRef,
     isActive,
+    isFlurry,
     onChargeUpdate,
     onParryStateChange,
     onZoneChange,
@@ -184,72 +237,197 @@ export default function ClashTimingBar({
     windows,
   ]);
 
+  let strikeLaneLabel = 'STRIKE';
+  if (isCounterActive) {
+    strikeLaneLabel = '👁 HOLD FIRE';
+  } else if (isCounterWarn) {
+    strikeLaneLabel = '👁 STANCE…';
+  }
+
+  let parryLaneLabel = `PARRY · ${isParryTight ? 'TIGHT' : 'NORMAL'}`;
+  let parryLabelStateClass = isParryTight ? 'is-tight' : '';
+  if (isCasterChanneling) {
+    parryLaneLabel = isStunImmune ? '🔮 HEX · IMMUNE' : '🔮 HEX · ⚡ STUN';
+    parryLabelStateClass = 'is-hex';
+  } else if (isHeavySlam) {
+    parryLaneLabel = isStunImmune ? '💥 HEAVY · PARRY' : '💥 HEAVY · ⚡ STUN';
+    parryLabelStateClass = 'is-heavy';
+  }
+
+  const hasStatusChips = Boolean(
+    enemyShield > 0
+    || (burnTicks > 0 && burnStacks > 0)
+    || chillStacks > 0
+    || isCounterActive
+    || isCounterWarn
+    || (isFlurry && flurryMaxBeats > 1)
+    || isStunImmune,
+  );
+
+  const barClasses = [
+    'clash-bar',
+    isFollowup ? 'is-followup' : '',
+    disruptionType ? 'is-disrupted' : '',
+    isEnemySlowed || chillStacks > 0 ? 'is-enemy-slowed' : '',
+    isBrittle ? 'is-enemy-brittle' : '',
+    isParryTight ? 'is-parry-tight' : '',
+    isCounterActive ? 'is-counter-stance' : '',
+    isCounterWarn ? 'is-counter-warn' : '',
+    isHeavySlam ? 'is-heavy-slam' : '',
+    isCasterChanneling ? 'is-caster-channel' : '',
+    isFlurry ? 'is-flurry' : '',
+  ].filter(Boolean).join(' ');
+
   return (
-    <div
-      ref={barRef}
-      className={`clash-bar ${isFollowup ? 'is-followup' : ''} ${disruptionType ? 'is-disrupted' : ''} ${isEnemySlowed ? 'is-enemy-slowed' : ''} ${isParryTight ? 'is-parry-tight' : ''}`}
-      role="group"
-      aria-label="Combat timing clash bar"
-    >
-      {/* Left Lane: Hero STRIKE (Left -> Center) */}
-      <div
-        ref={strikeLaneRef}
-        className="clash-lane clash-lane-strike"
-        data-zone="idle"
-      >
-        <div
-          className="clash-zone-good"
-          style={{ left: `${goodLeftPct}%`, width: `${goodWidthPct}%` }}
-        />
-        <div
-          className="clash-zone-perfect"
-          style={{ left: `${perfectLeftPct}%`, width: `${perfectWidthPct}%` }}
-        />
-        <div ref={strikeMarkerRef} className="clash-marker clash-marker-strike">
-          <span className="clash-marker-trail" aria-hidden="true" />
-          <span className="clash-marker-beam" aria-hidden="true" />
-          <span className="clash-marker-orb" aria-hidden="true" />
+    <div className="clash-bar-wrap">
+      {/* Peripheral Top-Edge Micro-Status Rail directly above the Clash Bar */}
+      {hasStatusChips && (
+        <div className="clash-status-rail" aria-label="Active enemy statuses">
+          {enemyShield > 0 && (
+            <span className="clash-chip chip-shield" title="Armored Shield — Fire pierces 30% HP & deals 75% to shield">
+              🛡 {enemyShield}
+            </span>
+          )}
+          {burnTicks > 0 && burnStacks > 0 && (
+            <span className="clash-chip chip-burn" title={`Burning: ${burnStacks} stacks (${burnTicks}s), ignores shields`}>
+              🔥×{burnStacks}
+            </span>
+          )}
+          {chillStacks > 0 && (
+            <span
+              className={`clash-chip ${isBrittle ? 'chip-brittle' : 'chip-chill'}`}
+              title={isBrittle ? 'Brittle: -40% speed & +20% damage taken from all sources' : `Chilled: -${chillPct}% enemy speed`}
+            >
+              ❄️-{chillPct}%{isBrittle ? ' · BRITTLE' : ''}
+            </span>
+          )}
+          {isCounterActive && (
+            <span className="clash-chip chip-counter" title="Counter-Stance active — Hold fire!">
+              👁 HOLD FIRE
+            </span>
+          )}
+          {isCounterWarn && (
+            <span className="clash-chip chip-counter-warn" title="Counter-Stance priming">
+              👁 STANCE
+            </span>
+          )}
+          {isFlurry && flurryMaxBeats > 1 && (
+            <span className="clash-chip chip-flurry" title="Multi-beat Flurry incoming — Ice Chill slows">
+              ⚔ ×{flurryRemaining}
+            </span>
+          )}
+          {isStunImmune && (
+            <span className="clash-chip chip-immune" title="Temporarily immune to Stun">
+              ⚡ IMMUNE
+            </span>
+          )}
         </div>
-        <span className="clash-lane-label clash-label-left">STRIKE</span>
-      </div>
+      )}
 
-      {/* Right Lane: Enemy PARRY (Right -> Center) */}
       <div
-        ref={parryLaneRef}
-        className="clash-lane clash-lane-parry"
-        data-parry="idle"
+        ref={barRef}
+        className={barClasses}
+        role="group"
+        aria-label="Combat timing clash bar"
       >
+        {/* Left Lane: Hero STRIKE (Left -> Center) */}
         <div
-          className="clash-zone-parry"
-          style={{ width: `${parryWidthPct}%` }}
+          ref={strikeLaneRef}
+          className="clash-lane clash-lane-strike"
+          data-zone="idle"
         >
-          <span className="clash-zone-parry-core" aria-hidden="true" />
+          <div
+            className="clash-zone-good"
+            style={{ left: `${goodLeftPct}%`, width: `${goodWidthPct}%` }}
+          />
+          <div
+            className="clash-zone-perfect"
+            style={{ left: `${perfectLeftPct}%`, width: `${perfectWidthPct}%` }}
+          />
+          {isCounterActive && (
+            <div className="clash-counter-sheen" aria-hidden="true" />
+          )}
+          <div ref={strikeMarkerRef} className="clash-marker clash-marker-strike">
+            <span className="clash-marker-trail" aria-hidden="true" />
+            <span className="clash-marker-beam" aria-hidden="true" />
+            <span className="clash-marker-orb" aria-hidden="true" />
+          </div>
+          <span className={`clash-lane-label clash-label-left ${isCounterActive ? 'is-counter-active' : ''}`}>
+            {strikeLaneLabel}
+          </span>
         </div>
-        <div ref={parryMarkerRef} className="clash-marker clash-marker-parry">
-          <span className="clash-marker-trail" aria-hidden="true" />
-          <span className="clash-marker-beam" aria-hidden="true" />
-          <span className="clash-marker-orb" aria-hidden="true" />
-        </div>
-        <span className={`clash-lane-label clash-label-right ${isParryTight ? 'is-tight' : ''}`}>
-          PARRY · {isParryTight ? 'TIGHT' : 'NORMAL'}
-        </span>
-      </div>
 
-      {/* Center Clash / Impact Reticle */}
-      <div
-        ref={reticleRef}
-        className="clash-reticle"
-        data-clash="idle"
-        aria-hidden="true"
-      >
-        <svg viewBox="0 0 40 40" className="clash-reticle-svg">
-          <circle cx="20" cy="20" r="12.5" className="reticle-ring" />
-          <circle cx="20" cy="20" r="3.2" className="reticle-dot" />
-          <line x1="20" y1="2" x2="20" y2="13" className="reticle-tick" />
-          <line x1="20" y1="27" x2="20" y2="38" className="reticle-tick" />
-          <line x1="2" y1="20" x2="13" y2="20" className="reticle-tick" />
-          <line x1="27" y1="20" x2="38" y2="20" className="reticle-tick" />
-        </svg>
+        {/* Right Lane: Enemy PARRY (Right -> Center) */}
+        <div
+          ref={parryLaneRef}
+          className="clash-lane clash-lane-parry"
+          data-parry="idle"
+        >
+          {/* Thin 4-5px Enemy Shield Micro-Bar docked flush along top edge of PARRY lane */}
+          {enemyShield > 0 && (
+            <div
+              className="clash-shield-microbar"
+              aria-label={`Enemy shield ${enemyShield} of ${enemyShieldFull}`}
+            >
+              <div
+                className="clash-shield-microbar-fill"
+                style={{ width: `${enemyShieldPct}%` }}
+              />
+            </div>
+          )}
+
+          {/* Violet crackling sweep across PARRY lane during Caster Hex channel */}
+          {isCasterChanneling && (
+            <div className="clash-hex-sweep" aria-hidden="true" />
+          )}
+
+          <div
+            className="clash-zone-parry"
+            style={{ width: `${parryWidthPct}%` }}
+          >
+            <span className="clash-zone-parry-core" aria-hidden="true" />
+          </div>
+
+          {/* Trailing Flurry Pulses (beats 2 & 3 marching in formation behind lead pulse) */}
+          <div ref={flurryEcho1Ref} className="clash-marker clash-marker-parry clash-marker-flurry-echo" aria-hidden="true">
+            <span className="clash-marker-trail" />
+            <span className="clash-marker-beam" />
+            <span className="clash-marker-orb" />
+          </div>
+          <div ref={flurryEcho2Ref} className="clash-marker clash-marker-parry clash-marker-flurry-echo" aria-hidden="true">
+            <span className="clash-marker-trail" />
+            <span className="clash-marker-beam" />
+            <span className="clash-marker-orb" />
+          </div>
+
+          {/* Primary Enemy Attack / Heavy Slam Pulse */}
+          <div ref={parryMarkerRef} className={`clash-marker clash-marker-parry ${isHeavySlam ? 'is-heavy-orb' : ''}`}>
+            <span className="clash-marker-trail" aria-hidden="true" />
+            <span className="clash-marker-beam" aria-hidden="true" />
+            <span className="clash-marker-orb" aria-hidden="true" />
+          </div>
+
+          <span className={`clash-lane-label clash-label-right ${parryLabelStateClass}`}>
+            {parryLaneLabel}
+          </span>
+        </div>
+
+        {/* Center Clash / Impact Reticle */}
+        <div
+          ref={reticleRef}
+          className="clash-reticle"
+          data-clash="idle"
+          aria-hidden="true"
+        >
+          <svg viewBox="0 0 40 40" className="clash-reticle-svg">
+            <circle cx="20" cy="20" r="12.5" className="reticle-ring" />
+            <circle cx="20" cy="20" r="3.2" className="reticle-dot" />
+            <line x1="20" y1="2" x2="20" y2="13" className="reticle-tick" />
+            <line x1="20" y1="27" x2="20" y2="38" className="reticle-tick" />
+            <line x1="2" y1="20" x2="13" y2="20" className="reticle-tick" />
+            <line x1="27" y1="20" x2="38" y2="20" className="reticle-tick" />
+          </svg>
+        </div>
       </div>
     </div>
   );
@@ -272,5 +450,19 @@ ClashTimingBar.propTypes = {
   isParryTight: PropTypes.bool,
   parryLockoutRef: PropTypes.shape({ current: PropTypes.number }),
   isEnemySlowed: PropTypes.bool,
+  enemyShield: PropTypes.number,
+  enemyShieldFull: PropTypes.number,
+  burnTicks: PropTypes.number,
+  burnStacks: PropTypes.number,
+  chillStacks: PropTypes.number,
+  isBrittle: PropTypes.bool,
+  stanceState: PropTypes.string,
+  isHeavySlam: PropTypes.bool,
+  isCasterChanneling: PropTypes.bool,
+  isStunImmune: PropTypes.bool,
+  isFlurry: PropTypes.bool,
+  flurryBeat: PropTypes.number,
+  flurryMaxBeats: PropTypes.number,
+  flurryGapMs: PropTypes.number,
   onParryStateChange: PropTypes.func,
 };

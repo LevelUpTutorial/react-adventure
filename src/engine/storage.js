@@ -1,8 +1,76 @@
-/* LocalStorage persistence with compatibility versioning. */
+/* LocalStorage persistence with compatibility versioning and seamless save migration. */
 import { SAVE_COMPATIBILITY } from '../data/constants.js';
+import { ENCHANTMENT_RULES, normalizeCombatEnchantment } from '../data/enchantments.js';
+import { getActGauntletMeta } from '../data/encounters.js';
+import { computeHeroStats } from './gameStateFactory.js';
 
 function getStorageKey(gender) {
   return `react-adventure-${gender}`;
+}
+
+export function migrateGameState(saved) {
+  if (!isSaveCompatible(saved)) return saved;
+
+  const normalizedEnchantment = normalizeCombatEnchantment(saved.hero.current_enchantment);
+  const heroWithEnchant = normalizedEnchantment !== saved.hero.current_enchantment
+    ? { ...saved.hero, current_enchantment: normalizedEnchantment }
+    : saved.hero;
+
+  const stats = computeHeroStats(heroWithEnchant);
+  const clampedHero = {
+    ...heroWithEnchant,
+    health: Math.min(stats.health_full, Math.max(0, heroWithEnchant.health ?? stats.health_full)),
+    shield: Math.min(stats.shield_max, Math.max(0, heroWithEnchant.shield || 0)),
+    attack_cooldown: Math.min(stats.attack_speed, Math.max(0, heroWithEnchant.attack_cooldown ?? stats.attack_speed)),
+  };
+
+  let nextGauntlet = saved.gauntlet;
+  if (saved.gauntlet && saved.gauntlet.actId) {
+    const expectedTotal = getActGauntletMeta(saved.gauntlet.actId).total;
+    const clampedStep = Math.min(expectedTotal, Math.max(0, saved.gauntlet.step || 0));
+    if (saved.gauntlet.total !== expectedTotal || saved.gauntlet.step !== clampedStep) {
+      nextGauntlet = {
+        ...saved.gauntlet,
+        step: clampedStep,
+        total: expectedTotal,
+      };
+    }
+  }
+
+  let nextEnemy = saved.active_enemy;
+  if (saved.active_enemy) {
+    const prevStatus = saved.active_enemy.status || {};
+    const chillStacks = Math.min(
+      ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS,
+      Math.max(0, prevStatus.chillStacks || 0),
+    );
+    const chillRemainingMs = Math.max(0, prevStatus.chillRemainingMs || 0);
+    const burnTicks = Math.max(0, saved.active_enemy.burn_ticks || 0);
+    const burnStacks = burnTicks > 0
+      ? Math.min(
+        ENCHANTMENT_RULES.FIRE_BURN_MAX_STACKS,
+        Math.max(1, saved.active_enemy.burn_stacks || 1),
+      )
+      : 0;
+    nextEnemy = {
+      ...saved.active_enemy,
+      burn_ticks: burnTicks,
+      burn_stacks: burnStacks,
+      status: {
+        slowed: Math.max(0, prevStatus.slowed || 0),
+        chillStacks,
+        chillRemainingMs,
+        brittle: chillStacks >= ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS && chillRemainingMs > 0,
+      },
+    };
+  }
+
+  return {
+    ...saved,
+    gauntlet: nextGauntlet,
+    hero: clampedHero,
+    active_enemy: nextEnemy,
+  };
 }
 
 export function saveGameState(state) {
@@ -19,7 +87,8 @@ export function loadGameState(gender) {
   try {
     const raw = localStorage.getItem(getStorageKey(gender));
     if (!raw) return null;
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    return isSaveCompatible(parsed) ? migrateGameState(parsed) : parsed;
   } catch (error) {
     console.error('[storage] Failed to load game state:', error);
     return null;

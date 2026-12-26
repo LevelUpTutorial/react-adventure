@@ -1,5 +1,5 @@
 /* Unified Run Summary modal shown for all three Act gauntlet endings:
- * Act Boss (10/10) Victory, Hero Defeat, and confirmed voluntary City Retreat.
+ * Act Boss (10/10, 15/15, or 20/20) Victory, Hero Defeat, and confirmed voluntary City Retreat.
  * Includes a brief ~600ms input guard on the primary action to prevent accidental dismissal. */
 import { useEffect, useState } from 'react';
 import PropTypes from 'prop-types';

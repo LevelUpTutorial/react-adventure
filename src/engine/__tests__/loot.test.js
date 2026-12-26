@@ -213,6 +213,29 @@ describe('rollEnemyLoot', () => {
     expect(lv51Natural.nextPity.legendary).toBe(0);
   });
 
+  it('respects trimmed Rare+ DROP_CHANCES boundaries across mid and endgame tiers', () => {
+    // Level 31+ tier: dropRate 0.25, uncommon 0.64 / rare 0.32 / epic 0.04
+    Math.random
+      .mockReturnValueOnce(0.1) // drop succeeds
+      .mockReturnValueOnce(0.05) // Sword
+      .mockReturnValueOnce(0.60) // uncommon (<= 0.64; previously would have been rare)
+      .mockReturnValue(0.5);
+    const lv31Uncommon = rollEnemyLoot(31, { item: 0, legendary: 0 });
+    expect(lv31Uncommon.loot.itemRarity).toBe('uncommon');
+
+    // Level 41+ tier: dropRate trimmed from 0.30 -> 0.24
+    Math.random.mockReturnValue(0.26);
+    const lv41Miss = rollEnemyLoot(41, { item: 0, legendary: 0 });
+    expect(lv41Miss.loot).toBeNull();
+    expect(lv41Miss.nextPity.item).toBe(1);
+
+    // Level 61+ tier: dropRate trimmed from 0.35 -> 0.28
+    Math.random.mockReturnValue(0.30);
+    const lv61Miss = rollEnemyLoot(61, { item: 0, legendary: 0 });
+    expect(lv61Miss.loot).toBeNull();
+    expect(lv61Miss.nextPity.item).toBe(1);
+  });
+
   it('handles weighted fallback when Math.random returns 1', () => {
     // itemPity >= 10 bypasses drop roll; pickWeightedKey falls through to last entry
     Math.random.mockReturnValue(1);
@@ -258,8 +281,8 @@ describe('equipItemOnHero', () => {
       expect(prev[item.itemType.toLowerCase()]).not.toBe(item);
     }
 
-    expect(current.attack_cooldown).toBe(1610); // 1760 - 150
-    expect(current.health).toBe(260);
+    expect(current.attack_cooldown).toBe(1390); // 1540 - 150
+    expect(current.health).toBe(416);
   });
 
   it('clamps attack_cooldown and health to newly computed stats', () => {
@@ -272,8 +295,8 @@ describe('equipItemOnHero', () => {
       affixes: [],
     };
     const updated = equipItemOnHero(overCappedHero, sword);
-    expect(updated.attack_cooldown).toBe(1700);
-    expect(updated.health).toBe(260);
+    expect(updated.attack_cooldown).toBe(1480); // 1540 - 60
+    expect(updated.health).toBe(416);
   });
 
   it('logs an error and returns the original hero on unknown item type', () => {

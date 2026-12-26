@@ -3,13 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
 import { CITY_ID } from '../data/locations.js';
-import { GAUNTLET_MINIBOSS_INDEX, GAUNTLET_TOTAL_ENCOUNTERS } from '../data/encounters.js';
+import { getActGauntletMeta } from '../data/encounters.js';
 import { useGameEngine } from '../hooks/useGameEngine.js';
 import CityHub from './CityHub.jsx';
 import ComboBanner from './ComboBanner.jsx';
 import CombatArena from './CombatArena.jsx';
 import CombatControls from './CombatControls.jsx';
-import EnchantmentSheet from './EnchantmentSheet.jsx';
 import SkillsSheet from './SkillsSheet.jsx';
 import StoryDialog from './StoryDialog.jsx';
 import UpgradeModal from './UpgradeModal.jsx';
@@ -62,10 +61,11 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
 
   const bgUrl = isWidescreen ? location.bg_widescreen : location.bg_portrait;
   const isCity = gameState.locationId === CITY_ID;
+  const gauntletMeta = getActGauntletMeta(gameState.locationId);
   const gauntletStep = Math.max(1, gameState.gauntlet?.step || 1);
-  const gauntletTotal = gameState.gauntlet?.total || GAUNTLET_TOTAL_ENCOUNTERS;
+  const gauntletTotal = gameState.gauntlet?.total || gauntletMeta.total;
   const isBossStep = gauntletStep >= gauntletTotal;
-  const isMiniBossStep = gauntletStep === GAUNTLET_MINIBOSS_INDEX;
+  const isMiniBossStep = gauntletStep === gauntletMeta.miniBossIndex;
 
   return (
     <div className="game-viewport" style={{ backgroundImage: bgUrl ? `url(${bgUrl})` : undefined }}>
@@ -89,13 +89,13 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
       </div>
 
       <main className={`game-shell ${isCity ? 'mode-city' : 'mode-combat'}`}>
-        {/* Compact Top Bar */}
+        {/* Compact Top Bar: Full Act Title + Encounter Pill + Icon-Only Audio Pills */}
         <header className="top-hud">
-          <div className="top-hud-location">
-            <span className="location-dot" />
-            <span className="location-title">{location.name}</span>
-          </div>
-          <div className="top-hud-actions">
+          <div className="top-hud-left">
+            <div className="top-hud-location">
+              <span className="location-dot" />
+              <span className="location-title">{location.name}</span>
+            </div>
             {!isCity && (
               <span
                 className={`gauntlet-hud-pill ${isBossStep ? 'is-boss' : (isMiniBossStep ? 'is-miniboss' : '')}`}
@@ -105,6 +105,8 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
                 {isBossStep ? ' · BOSS' : (isMiniBossStep ? ' · ELITE' : '')}
               </span>
             )}
+          </div>
+          <div className="top-hud-actions">
             <div className="hud-audio-group" role="group" aria-label="Audio controls">
               <button
                 type="button"
@@ -142,7 +144,6 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
                     </>
                   )}
                 </svg>
-                <span className="hud-audio-label">SFX</span>
               </button>
               <button
                 type="button"
@@ -166,7 +167,6 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
                     />
                   )}
                 </svg>
-                <span className="hud-audio-label">Music</span>
               </button>
             </div>
             {isCity && onExitToTitle && (
@@ -224,7 +224,7 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
               onStrikePress={actions.handleStrikePress}
               onStrikeRelease={actions.handleStrikeRelease}
               onCounter={actions.handleCounter}
-              onOpenEnchantments={() => actions.setEnchantmentOpen(true)}
+              onSelectEnchantment={actions.handleSelectEnchantment}
               onOpenSkills={() => actions.setSkillsOpen(true)}
               onReturnToCity={actions.handleRequestCityRetreat}
             />
@@ -271,13 +271,6 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
         onClose={actions.handleCloseInventory}
         onUpgradeStat={actions.handleAllocateStat}
         onRefundStat={actions.handleRefundStat}
-      />
-
-      <EnchantmentSheet
-        show={modals.isEnchantmentOpen}
-        currentId={gameState.hero.current_enchantment}
-        onSelect={actions.handleSelectEnchantment}
-        onClose={() => actions.setEnchantmentOpen(false)}
       />
 
       <SkillsSheet

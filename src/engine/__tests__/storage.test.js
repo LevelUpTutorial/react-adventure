@@ -7,7 +7,7 @@ import {
   SAVE_COMPATIBILITY,
   UPGRADE_DAMAGE,
 } from '@/data/constants.js';
-import { ID_FIRE } from '@/data/enchantments.js';
+import { ID_FIRE, ID_ICE, ID_LIGHTNING, ID_NONE } from '@/data/enchantments.js';
 import { AFFIX_COMBO_LIGHTNING, AFFIX_PERFECT_SHIELD } from '@/data/affixes.js';
 import { createInitialGameState } from '@/engine/gameStateFactory.js';
 import { createChestRevealState } from '@/engine/chestReveal.js';
@@ -27,6 +27,7 @@ import {
   isSaveCompatible,
   loadAudioPreferences,
   loadGameState,
+  migrateGameState,
   saveAudioPreferences,
   saveGameState,
 } from '@/engine/storage.js';
@@ -155,7 +156,17 @@ describe('storage', () => {
 
     const midCombat = {
       ...createInitialGameState('Alden', GENDER_MALE, 'act1'),
-      active_enemy: createActiveEnemy('A1B2_THE_CULT_INFILTRATOR'),
+      active_enemy: {
+        ...createActiveEnemy('A1B2_THE_CULT_INFILTRATOR'),
+        burn_ticks: 4,
+        burn_stacks: 3,
+        status: {
+          slowed: 800,
+          chillStacks: 4,
+          chillRemainingMs: 3600,
+          brittle: true,
+        },
+      },
     };
     expect(midCombat.active_enemy.enemyId).toBe('A1B2_THE_CULT_INFILTRATOR');
     expect('image' in midCombat.active_enemy).toBe(false);
@@ -209,6 +220,69 @@ describe('storage', () => {
       assertNoNonSerializableArtifacts(state);
       expect(JSON.parse(JSON.stringify(state))).toEqual(state);
     }
+  });
+
+  it('migrates legacy v3 saves cleanly on loadGameState (none->Fire, 10->15/20 gauntlet totals, enemy statuses, stat clamps)', () => {
+    const legacyAct2 = createInitialGameState('Alden', GENDER_MALE, 'act2');
+    legacyAct2.hero.current_enchantment = ID_NONE;
+    legacyAct2.hero.health = 9999;
+    legacyAct2.hero.shield = 9999;
+    legacyAct2.hero.attack_cooldown = 9999;
+    legacyAct2.gauntlet = { actId: 'act2', step: 6, total: 10 };
+    legacyAct2.active_enemy = {
+      ...createActiveEnemy('WILD_BOAR'),
+      burn_ticks: 3,
+      burn_stacks: undefined,
+      status: { slowed: 600 },
+    };
+
+    mockStorage._store.set('react-adventure-male', JSON.stringify(legacyAct2));
+    const loaded = loadGameState(GENDER_MALE);
+
+    expect(loaded.hero.current_enchantment).toBe(ID_FIRE);
+    expect(loaded.hero.health).toBe(416);
+    expect(loaded.hero.shield).toBe(270);
+    expect(loaded.hero.attack_cooldown).toBe(1540);
+    expect(loaded.gauntlet).toEqual({ actId: 'act2', step: 6, total: 15 });
+    expect(loaded.active_enemy.burn_stacks).toBe(1);
+    expect(loaded.active_enemy.status).toEqual({
+      slowed: 600,
+      chillStacks: 0,
+      chillRemainingMs: 0,
+      brittle: false,
+    });
+    assertNoNonSerializableArtifacts(loaded);
+
+    // Preserves Ice/Lightning enchantments, upgrades Act 8 total to 20, and normalizes brittle stacks
+    const legacyAct8 = createInitialGameState('Lyra', GENDER_FEMALE, 'act8');
+    legacyAct8.hero.current_enchantment = ID_ICE;
+    legacyAct8.gauntlet = { actId: 'act8', step: 25, total: 10 };
+    legacyAct8.active_enemy = {
+      ...createActiveEnemy('WILD_WOLF'),
+      burn_ticks: 0,
+      burn_stacks: 3,
+      status: { slowed: 400, chillStacks: 6, chillRemainingMs: 3000 },
+    };
+    const migratedAct8 = migrateGameState(legacyAct8);
+    expect(migratedAct8.hero.current_enchantment).toBe(ID_ICE);
+    expect(migratedAct8.gauntlet).toEqual({ actId: 'act8', step: 20, total: 20 });
+    expect(migratedAct8.active_enemy.burn_stacks).toBe(0);
+    expect(migratedAct8.active_enemy.status).toEqual({
+      slowed: 400,
+      chillStacks: 4,
+      chillRemainingMs: 3000,
+      brittle: true,
+    });
+
+    // Preserves Lightning enchantment & leaves incompatible saves untouched
+    const lightningSave = createInitialGameState('Lyra', GENDER_FEMALE, 'city');
+    lightningSave.hero.current_enchantment = ID_LIGHTNING;
+    expect(migrateGameState(lightningSave).hero.current_enchantment).toBe(ID_LIGHTNING);
+
+    const oldVersion = { compatability: SAVE_COMPATIBILITY - 1, hero: { gender: GENDER_MALE } };
+    expect(migrateGameState(oldVersion)).toBe(oldVersion);
+    mockStorage._store.set('react-adventure-female', JSON.stringify(oldVersion));
+    expect(loadGameState(GENDER_FEMALE)).toEqual(oldVersion);
   });
 
   it('persists and loads split SFX/Music audio preferences without touching hero save slots', () => {

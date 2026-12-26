@@ -11,6 +11,8 @@ import {
   UPGRADE_ATTACK_SPEED,
 } from '../data/constants.js';
 
+import { getEnchantment, normalizeCombatEnchantment } from '../data/enchantments.js';
+
 const STAT_ROWS = [
   { label: 'Attack', key: 'attack', suffix: '', upgradeKey: UPGRADE_DAMAGE },
   { label: 'Max Health', key: 'health_full', suffix: '', upgradeKey: UPGRADE_MAX_HEALTH },
@@ -28,6 +30,7 @@ export default function ListHeroStats({
   showButtons = false,
 }) {
   if (!hero || !heroStats) return null;
+  const activeEnch = getEnchantment(normalizeCombatEnchantment(hero.current_enchantment));
 
   return (
     <div className="stats-panel">
@@ -106,7 +109,7 @@ export default function ListHeroStats({
         <span>Parry Window: <strong>{heroStats.parry_window_ms}ms</strong></span>
         <span>Bonus Dmg: <strong>{heroStats.bonus_damage}%</strong></span>
         <span>Dmg Reduction: <strong>{heroStats.damage_reduction}%</strong></span>
-        <span>Reflect: <strong>{heroStats.reflect_damage}%</strong></span>
+        <span>Element: <strong>{activeEnch.icon} {activeEnch.label}</strong></span>
       </div>
     </div>
   );

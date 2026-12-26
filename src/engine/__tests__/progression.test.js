@@ -16,6 +16,7 @@ import {
   XP_SCALING,
   XP_TO_LEVEL2,
 } from '@/data/constants.js';
+import { ID_FIRE, ID_ICE, ID_NONE } from '@/data/enchantments.js';
 import { ENEMIES } from '@/data/enemies.js';
 import { ARCHETYPE_ARMORED, ARCHETYPE_FLURRY, ENEMY_ARCHETYPE_TIMING } from '@/data/enemyArchetypes.js';
 import { ACT_ENCOUNTERS, ACT_GAUNTLET_META, GAUNTLET_TOTAL_ENCOUNTERS } from '@/data/encounters.js';
@@ -115,17 +116,17 @@ describe('applyStatUpgrade & refundStatUpgrade', () => {
     expect(upDmg.upgradeCounts[UPGRADE_DAMAGE]).toBe(1);
     expect(upDmg.unspent_points).toBe(2);
 
-    // Spend unspent point on Max Health -> adds +50 HP
+    // Spend unspent point on Max Health -> adds +80 HP
     const upHp = applyStatUpgrade(upDmg, UPGRADE_MAX_HEALTH, true);
     expect(upHp.upgradeCounts[UPGRADE_MAX_HEALTH]).toBe(1);
     expect(upHp.unspent_points).toBe(1);
-    expect(upHp.health).toBe(250);
+    expect(upHp.health).toBe(280);
 
     // Spend unspent point on Attack Speed -> reduces attack_cooldown
     const upAspd = applyStatUpgrade(upHp, UPGRADE_ATTACK_SPEED, true);
     expect(upAspd.upgradeCounts[UPGRADE_ATTACK_SPEED]).toBe(1);
     expect(upAspd.unspent_points).toBe(0);
-    expect(upAspd.attack_cooldown).toBe(1740);
+    expect(upAspd.attack_cooldown).toBe(1520);
 
     // Attempting to spend with 0 unspent_points is a no-op
     expect(applyStatUpgrade(upAspd, UPGRADE_DAMAGE, true)).toBe(upAspd);
@@ -144,12 +145,12 @@ describe('applyStatUpgrade & refundStatUpgrade', () => {
     expect(refundStatUpgrade(hero, UPGRADE_DAMAGE)).toBe(hero);
 
     const upgraded = applyStatUpgrade(hero, UPGRADE_MAX_HEALTH, false);
-    expect(upgraded.health).toBe(310);
+    expect(upgraded.health).toBe(496);
 
     const refunded = refundStatUpgrade(upgraded, UPGRADE_MAX_HEALTH);
     expect(refunded.upgradeCounts[UPGRADE_MAX_HEALTH]).toBe(0);
     expect(refunded.unspent_points).toBe(1);
-    expect(refunded.health).toBe(260);
+    expect(refunded.health).toBe(416);
   });
 });
 
@@ -160,7 +161,7 @@ describe('awardExperience', () => {
     expect(res.levelsGained).toBe(0);
     expect(res.hero.level).toBe(1);
     expect(res.hero.xp).toBe(40);
-    expect(res.hero.health).toBe(260);
+    expect(res.hero.health).toBe(416);
   });
 
   it('levels up once and grants +20% Max HP second-wind clamped to health_full', () => {
@@ -172,7 +173,7 @@ describe('awardExperience', () => {
     expect(res.hero.level).toBe(2);
     expect(res.hero.xp).toBe(20);
     expect(res.hero.xp_to_levelup).toBe(calculateXpToLevelUp(2));
-    expect(res.hero.health).toBe(100 + Math.round(260 * 0.2));
+    expect(res.hero.health).toBe(100 + Math.round(416 * 0.2));
   });
 
   it('handles multi-level-up and clamps XP at MAX_LEVEL', () => {
@@ -183,7 +184,7 @@ describe('awardExperience', () => {
     expect(multi.levelsGained).toBe(2);
     expect(multi.hero.level).toBe(3);
     expect(multi.hero.xp).toBe(10);
-    expect(multi.hero.health).toBe(50 + Math.round(260 * 0.4));
+    expect(multi.hero.health).toBe(50 + Math.round(416 * 0.4));
 
     const maxCap = awardExperience(hero, 1e9);
     expect(maxCap.hero.level).toBe(MAX_LEVEL);
@@ -221,7 +222,14 @@ describe('createActiveEnemy', () => {
     expect(spawned.health_full).toBe(template.health);
     expect(spawned.attack).toBe(template.attack);
     expect(spawned.shield).toBe(0);
-    expect(spawned.status).toEqual({ slowed: 0 });
+    expect(spawned.burn_ticks).toBe(0);
+    expect(spawned.burn_stacks).toBe(0);
+    expect(spawned.status).toEqual({
+      slowed: 0,
+      chillStacks: 0,
+      chillRemainingMs: 0,
+      brittle: false,
+    });
     expect(spawned.stance_state).toBe('idle');
     expect(spawned.enraged).toBe(false);
     expect(spawned.heavy_attack_next).toBe(false);
@@ -237,7 +245,7 @@ describe('createActiveEnemy', () => {
     expect(boar.archetype).toBe(ARCHETYPE_ARMORED);
     expect(boar.level).toBe(ENEMIES.WILD_BOAR.level);
     expect(boar.shield_full).toBe(
-      Math.max(12, Math.round(boar.health * ENEMY_ARCHETYPE_TIMING.ARMOR_SHIELD_HP_RATIO)),
+      Math.max(20, Math.round(boar.health * ENEMY_ARCHETYPE_TIMING.ARMOR_SHIELD_HP_RATIO)),
     );
     expect(boar.shield).toBe(boar.shield_full);
   });
@@ -345,7 +353,7 @@ describe('resolveNextGauntletEncounter', () => {
     expect(second.nextQueue).toHaveLength(2);
   });
 
-  it('initializes missing or mismatched gauntlet and serves Mini-Boss (5) and Act Boss (10)', () => {
+  it('initializes missing or mismatched gauntlet and serves dynamic 10/15/20 Mini-Boss and Act Boss steps', () => {
     const state = {
       ...createInitialGameState('Alden', GENDER_MALE, 'act1'),
       next_encounters: [],
@@ -354,7 +362,7 @@ describe('resolveNextGauntletEncounter', () => {
     Math.random.mockReturnValue(0.0);
 
     const step1 = resolveNextGauntletEncounter(state);
-    expect(step1.nextGauntlet).toEqual({ actId: 'act1', step: 1, total: GAUNTLET_TOTAL_ENCOUNTERS });
+    expect(step1.nextGauntlet).toEqual({ actId: 'act1', step: 1, total: 10 });
     expect(step1.encounter.category).toBe('combat');
     expect(ENEMIES[step1.encounter.enemyId].isElite).toBeFalsy();
 
@@ -368,31 +376,88 @@ describe('resolveNextGauntletEncounter', () => {
     expect(unknownAct.encounter).toBeNull();
     expect(unknownAct.nextGauntlet).toEqual({ actId: 'unknown', step: 0, total: GAUNTLET_TOTAL_ENCOUNTERS });
 
-    // Step 5 -> Mini-Boss
-    const miniBoss = resolveNextGauntletEncounter({
+    // Act 1: Step 5 -> Mini-Boss, Step 10 -> Act Boss
+    const miniBoss1 = resolveNextGauntletEncounter({
       ...state,
       gauntlet: { actId: 'act1', step: 4, total: 10 },
     });
-    expect(miniBoss.encounter).toEqual({
+    expect(miniBoss1.encounter).toEqual({
       category: 'combat',
       id: ACT_GAUNTLET_META.act1.miniBossEnemyId,
       enemyId: ACT_GAUNTLET_META.act1.miniBossEnemyId,
       isMiniBoss: true,
     });
-    expect(miniBoss.nextGauntlet.step).toBe(5);
+    expect(miniBoss1.nextGauntlet).toEqual({ actId: 'act1', step: 5, total: 10 });
 
-    // Step 10 -> Act Boss
-    const boss = resolveNextGauntletEncounter({
+    const boss1 = resolveNextGauntletEncounter({
       ...state,
       gauntlet: { actId: 'act1', step: 9, total: 10 },
     });
-    expect(boss.encounter).toEqual({
+    expect(boss1.encounter).toEqual({
       category: 'combat',
       id: ACT_GAUNTLET_META.act1.bossEnemyId,
       enemyId: ACT_GAUNTLET_META.act1.bossEnemyId,
       isActBoss: true,
     });
-    expect(boss.nextGauntlet.step).toBe(10);
+    expect(boss1.nextGauntlet).toEqual({ actId: 'act1', step: 10, total: 10 });
+
+    // Acts 2–7 (15 encounters): Step 8 -> Mini-Boss, Step 15 -> Act Boss
+    const act4Base = {
+      ...createInitialGameState('Alden', GENDER_MALE, 'act4'),
+      next_encounters: [],
+    };
+    const miniBoss4 = resolveNextGauntletEncounter({
+      ...act4Base,
+      gauntlet: { actId: 'act4', step: 7, total: 10 }, // also self-heals legacy total=10 -> 15
+    });
+    expect(miniBoss4.encounter).toEqual({
+      category: 'combat',
+      id: ACT_GAUNTLET_META.act4.miniBossEnemyId,
+      enemyId: ACT_GAUNTLET_META.act4.miniBossEnemyId,
+      isMiniBoss: true,
+    });
+    expect(miniBoss4.nextGauntlet).toEqual({ actId: 'act4', step: 8, total: 15 });
+
+    const boss4 = resolveNextGauntletEncounter({
+      ...act4Base,
+      gauntlet: { actId: 'act4', step: 14, total: 15 },
+    });
+    expect(boss4.encounter).toEqual({
+      category: 'combat',
+      id: ACT_GAUNTLET_META.act4.bossEnemyId,
+      enemyId: ACT_GAUNTLET_META.act4.bossEnemyId,
+      isActBoss: true,
+    });
+    expect(boss4.nextGauntlet).toEqual({ actId: 'act4', step: 15, total: 15 });
+
+    // Act 8 (20 encounters): Step 10 -> Mini-Boss, Step 20 -> Act Boss
+    const act8Base = {
+      ...createInitialGameState('Alden', GENDER_MALE, 'act8'),
+      next_encounters: [],
+    };
+    const miniBoss8 = resolveNextGauntletEncounter({
+      ...act8Base,
+      gauntlet: { actId: 'act8', step: 9, total: 20 },
+    });
+    expect(miniBoss8.encounter).toEqual({
+      category: 'combat',
+      id: ACT_GAUNTLET_META.act8.miniBossEnemyId,
+      enemyId: ACT_GAUNTLET_META.act8.miniBossEnemyId,
+      isMiniBoss: true,
+    });
+    expect(miniBoss8.nextGauntlet).toEqual({ actId: 'act8', step: 10, total: 20 });
+
+    const boss8 = resolveNextGauntletEncounter({
+      ...act8Base,
+      gauntlet: { actId: 'act8', step: 19, total: 20 },
+    });
+    expect(boss8.encounter).toEqual({
+      category: 'combat',
+      id: ACT_GAUNTLET_META.act8.bossEnemyId,
+      enemyId: ACT_GAUNTLET_META.act8.bossEnemyId,
+      isActBoss: true,
+    });
+    expect(boss8.nextGauntlet).toEqual({ actId: 'act8', step: 20, total: 20 });
   });
 
   it('does not advance combat step when rolling a random story encounter', () => {
@@ -538,15 +603,17 @@ describe('RUN_AFTER_ENEMY_REGISTRY & ON_CLOSE_STORY_REGISTRY', () => {
     const ending = runOnCloseStory({ ...base, locationId: 'act8' }, 'onClose_STORY_DIALOG_ACT8_ENDING');
     expect(ending.locationId).toBe(CITY_ID);
     expect(ending.gauntlet).toBeNull();
-    expect(ending.hero.health).toBe(260);
+    expect(ending.hero.health).toBe(416);
 
     const stagedAct8 = stageRunSummary(
-      { ...base, locationId: 'act8', activeRun: { actId: 'act8', highestEncounter: 10, peakCombo: 25, equippedUpgradesBySlot: {} } },
+      { ...base, locationId: 'act8', activeRun: { actId: 'act8', highestEncounter: 20, peakCombo: 25, equippedUpgradesBySlot: {} } },
       { outcome: RUN_OUTCOMES.VICTORY, enemyName: 'The Eclipse Avatar', enemyId: 'A8B2_THE_ECLIPSE_AVATAR' },
     );
     const afterStory = runOnCloseStory(stagedAct8, 'onClose_STORY_DIALOG_ACT8_ENDING');
     expect(afterStory.locationId).toBe('act8');
     expect(afterStory.lastRunSummary.outcome).toBe(RUN_OUTCOMES.VICTORY);
+    expect(afterStory.lastRunSummary.reachedEncounter).toBe(20);
+    expect(afterStory.lastRunSummary.totalEncounters).toBe(20);
 
     expect(Object.keys(ON_CLOSE_STORY_REGISTRY)).toHaveLength(10);
   });
@@ -584,7 +651,7 @@ describe('returnToCity & enterAct', () => {
     expect(city.followup_active).toBe(false);
     expect(city.disruption).toBeNull();
     expect(city.hero.isInCombat).toBe(false);
-    expect(city.hero.health).toBe(260);
+    expect(city.hero.health).toBe(416);
     expect(city.hero.shield).toBe(0);
     expect(city.random_encounters.act1.find((e) => e.id === 'STORY_ACT1_1').completed).toBe(true);
     expect(city.random_encounters.act1.some((e) => e.id === 'STORY_ACT1_2')).toBe(true);
@@ -594,18 +661,18 @@ describe('returnToCity & enterAct', () => {
     expect(alreadyCity.random_encounters).toBe(city.random_encounters);
   });
 
-  it('enters an act with fresh gauntlet & activeRun, clears lastRunSummary, resets parry_tight_active, and clamps shield', () => {
+  it('enters an act with dynamic 10/15/20 gauntlet, normalizes none->Fire, preserves Ice, and clamps shield', () => {
     let state = createInitialGameState('Alden', GENDER_MALE, 'city');
     state = {
       ...state,
       parry_tight_active: true,
       lastRunSummary: { outcome: RUN_OUTCOMES.RETREAT },
-      hero: { ...state.hero, shield: 999 },
+      hero: { ...state.hero, current_enchantment: ID_NONE, shield: 999 },
     };
     const entered = enterAct(state, 'act2');
     expect(entered.locationId).toBe('act2');
     expect(entered.parry_tight_active).toBe(false);
-    expect(entered.gauntlet).toEqual({ actId: 'act2', step: 0, total: GAUNTLET_TOTAL_ENCOUNTERS });
+    expect(entered.gauntlet).toEqual({ actId: 'act2', step: 0, total: 15 });
     expect(entered.activeRun).toEqual({
       actId: 'act2',
       highestEncounter: 0,
@@ -613,10 +680,16 @@ describe('returnToCity & enterAct', () => {
       equippedUpgradesBySlot: {},
     });
     expect(entered.lastRunSummary).toBeNull();
-    expect(entered.hero.shield).toBe(169);
+    expect(entered.hero.current_enchantment).toBe(ID_FIRE);
+    expect(entered.hero.shield).toBe(270);
     expect(entered.hero.isInCombat).toBe(false);
 
-    // Unknown act falls back gracefully
+    // Preserves chosen combat element (Ice) when entering Act 8 (20 encounters)
+    const enteredAct8 = enterAct({ ...state, hero: { ...state.hero, current_enchantment: ID_ICE } }, 'act8');
+    expect(enteredAct8.gauntlet).toEqual({ actId: 'act8', step: 0, total: 20 });
+    expect(enteredAct8.hero.current_enchantment).toBe(ID_ICE);
+
+    // Unknown act falls back gracefully to default total (10)
     const unknown = enterAct(state, 'act99');
     expect(unknown.gauntlet).toEqual({ actId: 'act99', step: 0, total: GAUNTLET_TOTAL_ENCOUNTERS });
     expect(unknown.activeRun).toEqual({
@@ -639,7 +712,7 @@ describe('Unified Run Summary & Run Tracking', () => {
     expect(isActBossEnemy(null)).toBe(false);
   });
 
-  it('tracks highestEncounter (capped at 10) and monotonic peakCombo across a run', () => {
+  it('tracks highestEncounter (capped at dynamic Act total) and monotonic peakCombo across a run', () => {
     let state = enterAct(createInitialGameState('Alden', GENDER_MALE, 'city'), 'act1');
     expect(state.activeRun.highestEncounter).toBe(0);
     expect(state.activeRun.peakCombo).toBe(0);
@@ -653,14 +726,21 @@ describe('Unified Run Summary & Run Tracking', () => {
     expect(state.activeRun.highestEncounter).toBe(3);
     expect(state.activeRun.peakCombo).toBe(14);
 
-    // Encounter clamps at total (10)
+    // Encounter clamps at Act 1 total (10)
     state = syncActiveRun(state, { encounterStep: 15, combo: 31 });
     expect(state.activeRun.highestEncounter).toBe(10);
     expect(state.activeRun.peakCombo).toBe(31);
 
+    // Act 8 clamps at 20
+    let act8State = enterAct(createInitialGameState('Alden', GENDER_MALE, 'city'), 'act8');
+    act8State = syncActiveRun(act8State, { encounterStep: 18, combo: 12 });
+    expect(act8State.activeRun.highestEncounter).toBe(18);
+    act8State = syncActiveRun(act8State, { encounterStep: 25, combo: 12 });
+    expect(act8State.activeRun.highestEncounter).toBe(20);
+
     // Handles legacy state without activeRun and no-ops in City
     const legacy = syncActiveRun(
-      { ...createInitialGameState('Alden', GENDER_MALE, 'act2'), activeRun: null, gauntlet: { actId: 'act2', step: 4, total: 10 }, attack_combo: 9 },
+      { ...createInitialGameState('Alden', GENDER_MALE, 'act2'), activeRun: null, gauntlet: { actId: 'act2', step: 4, total: 15 }, attack_combo: 9 },
     );
     expect(legacy.activeRun).toEqual({
       actId: 'act2',
@@ -766,7 +846,7 @@ describe('Unified Run Summary & Run Tracking', () => {
     });
   });
 
-  it('builds unified Run Summaries cleanly for victory, defeat, and retreat without XP/level fields', () => {
+  it('builds unified Run Summaries cleanly for victory, defeat, and retreat with dynamic 10/15/20 totals', () => {
     let state = enterAct(createInitialGameState('Alden', GENDER_MALE, 'city'), 'act2');
     state = syncActiveRun(state, { encounterStep: 6, combo: 24 });
     state = recordRunEquippedUpgrade(state, {
@@ -784,7 +864,7 @@ describe('Unified Run Summary & Run Tracking', () => {
       affixes: [{ id: 'PERFECT_HEAL', value: 22, label: 'Perfect Strikes restore 22 HP' }],
     });
 
-    // 1. Victory always reports reachedEncounter = 10/10 and causeOfDeath = null
+    // 1. Victory on Act 2 always reports reachedEncounter = 15/15 and causeOfDeath = null
     const victory = buildRunSummary(state, {
       outcome: RUN_OUTCOMES.VICTORY,
       enemyName: 'The Ashbinder Priestess',
@@ -797,9 +877,9 @@ describe('Unified Run Summary & Run Tracking', () => {
       actNumber: 2,
       actName: 'Act 2: The Crimson Dunes',
       actShortName: 'The Crimson Dunes',
-      reachedEncounter: 10,
-      totalEncounters: 10,
-      encounterContext: 'Act 2 · Encounter 10/10',
+      reachedEncounter: 15,
+      totalEncounters: 15,
+      encounterContext: 'Act 2 · Encounter 15/15',
       peakCombo: 24,
       enemyName: 'The Ashbinder Priestess',
       enemyId: 'A2B2_THE_ASHBINDER_PRIESTESS',
@@ -812,7 +892,7 @@ describe('Unified Run Summary & Run Tracking', () => {
     expect('levelsGained' in victory).toBe(false);
     expect('xpGained' in victory).toBe(false);
 
-    // 2. Defeat records structured causeOfDeath (with Enemy Strike fallback) and lethal enemy info
+    // 2. Defeat records structured causeOfDeath (with Enemy Strike fallback) and dynamic totalEncounters
     const defeat = buildRunSummary(state, {
       outcome: RUN_OUTCOMES.DEFEAT,
       enemyName: 'Dune Wraith',
@@ -821,7 +901,8 @@ describe('Unified Run Summary & Run Tracking', () => {
     });
     expect(defeat.outcome).toBe(RUN_OUTCOMES.DEFEAT);
     expect(defeat.reachedEncounter).toBe(6);
-    expect(defeat.encounterContext).toBe('Act 2 · Encounter 6/10');
+    expect(defeat.totalEncounters).toBe(15);
+    expect(defeat.encounterContext).toBe('Act 2 · Encounter 6/15');
     expect(defeat.causeOfDeath).toBe(CAUSE_OF_DEATH.MISSED_TIGHT_PARRY);
     expect(defeat.enemyName).toBe('Dune Wraith');
     expect(defeat.enemyId).toBe('DUNE_WRAITH');
@@ -845,18 +926,30 @@ describe('Unified Run Summary & Run Tracking', () => {
       outcome: RUN_OUTCOMES.RETREAT,
       actId: 'act2',
       reachedEncounter: 6,
-      totalEncounters: 10,
+      totalEncounters: 15,
       peakCombo: 24,
       causeOfDeath: null,
       enemyName: null,
       enemyId: null,
     });
 
+    // 4. Act 8 victory reports 20/20
+    const act8State = enterAct(createInitialGameState('Alden', GENDER_MALE, 'city'), 'act8');
+    const act8Victory = buildRunSummary(act8State, {
+      outcome: RUN_OUTCOMES.VICTORY,
+      enemyName: 'The Eclipse Avatar',
+      enemyId: 'A8B2_THE_ECLIPSE_AVATAR',
+    });
+    expect(act8Victory.reachedEncounter).toBe(20);
+    expect(act8Victory.totalEncounters).toBe(20);
+    expect(act8Victory.encounterContext).toBe('Act 8 · Encounter 20/20');
+
     // Edge fallback when called on empty/unknown act state
     const minimal = buildRunSummary({});
     expect(minimal.outcome).toBe(RUN_OUTCOMES.RETREAT);
     expect(minimal.actId).toBe('act1');
     expect(minimal.reachedEncounter).toBe(1);
+    expect(minimal.totalEncounters).toBe(10);
     expect(minimal.equippedUpgrades).toEqual([]);
   });
 

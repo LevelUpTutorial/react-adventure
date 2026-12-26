@@ -5,6 +5,7 @@ import {
   GENDER_MALE,
   MAX_DAMAGE_REDUCTION,
   MAX_EVADE_CHANCE,
+  MAX_HEALTH_INCREMENT,
   MIN_ATTACK_SPEED,
   SAVE_COMPATIBILITY,
   TIMING,
@@ -16,7 +17,7 @@ import {
   UPGRADE_MAX_HEALTH,
   XP_TO_LEVEL2,
 } from '@/data/constants.js';
-import { ID_FIRE, ID_ICE, ID_LIGHTNING, ID_NONE } from '@/data/enchantments.js';
+import { DEFAULT_ENCHANTMENT, ID_FIRE, ID_ICE, ID_LIGHTNING, ID_NONE } from '@/data/enchantments.js';
 import {
   AFFIX_COMBO_LIGHTNING,
   AFFIX_PARRY_BURN,
@@ -27,11 +28,11 @@ import {
   AFFIX_SHIELD_BREAK_COMBO,
   AFFIX_SKILL_REFUND,
 } from '@/data/affixes.js';
-import { ACT_ENCOUNTERS, GAUNTLET_TOTAL_ENCOUNTERS } from '@/data/encounters.js';
+import { ACT_ENCOUNTERS, getActGauntletMeta } from '@/data/encounters.js';
 import { computeHeroStats, createActiveRun, createInitialGameState } from '@/engine/gameStateFactory.js';
 
 describe('createInitialGameState', () => {
-  it('creates default male Vanguard state starting in act1', () => {
+  it('creates default male Vanguard state starting in act1 with Fire enchantment and 1.6x HP', () => {
     const state = createInitialGameState();
 
     expect(state.compatability).toBe(SAVE_COMPATIBILITY);
@@ -46,7 +47,7 @@ describe('createInitialGameState', () => {
     expect(state.timing_center).toBe(TIMING.DEFAULT_CENTER_RATIO);
     expect(state.followup_active).toBe(false);
     expect(state.disruption).toBeNull();
-    expect(state.gauntlet).toEqual({ actId: 'act1', step: 0, total: GAUNTLET_TOTAL_ENCOUNTERS });
+    expect(state.gauntlet).toEqual({ actId: 'act1', step: 0, total: 10 });
     expect(state.activeRun).toEqual({
       actId: 'act1',
       highestEncounter: 0,
@@ -62,10 +63,11 @@ describe('createInitialGameState', () => {
     expect(state.hero.level).toBe(1);
     expect(state.hero.xp).toBe(0);
     expect(state.hero.xp_to_levelup).toBe(XP_TO_LEVEL2);
-    expect(state.hero.health).toBe(260);
+    expect(state.hero.health).toBe(416);
     expect(state.hero.shield).toBe(0);
-    expect(state.hero.attack_cooldown).toBe(1760);
-    expect(state.hero.current_enchantment).toBe(ID_NONE);
+    expect(state.hero.attack_cooldown).toBe(1540);
+    expect(state.hero.current_enchantment).toBe(DEFAULT_ENCHANTMENT);
+    expect(state.hero.current_enchantment).toBe(ID_FIRE);
     expect(state.hero.isInCombat).toBe(false);
     expect(state.hero.unspent_points).toBe(0);
 
@@ -89,30 +91,35 @@ describe('createInitialGameState', () => {
 
     expect(state.hero.name).toBe('Lyra');
     expect(state.hero.gender).toBe(GENDER_FEMALE);
-    expect(state.hero.health).toBe(165);
-    expect(state.hero.attack_cooldown).toBe(1340);
+    expect(state.hero.health).toBe(264);
+    expect(state.hero.attack_cooldown).toBe(1260);
+    expect(state.hero.current_enchantment).toBe(ID_FIRE);
     expect(state.locationId).toBe('city');
     expect(state.gauntlet).toBeNull();
     expect(state.activeRun).toBeNull();
     expect(state.lastRunSummary).toBeNull();
   });
 
-  it('falls back to DEFAULT_NAME when heroName is empty and sets gauntlet and activeRun for custom acts', () => {
-    const state = createInitialGameState('', GENDER_MALE, 'act3');
-
-    expect(state.hero.name).toBe(DEFAULT_NAME);
-    expect(state.locationId).toBe('act3');
-    expect(state.gauntlet).toEqual({ actId: 'act3', step: 0, total: GAUNTLET_TOTAL_ENCOUNTERS });
-    expect(state.activeRun).toEqual({
+  it('falls back to DEFAULT_NAME when heroName is empty and sets dynamic 10/15/20 gauntlet totals', () => {
+    const act3 = createInitialGameState('', GENDER_MALE, 'act3');
+    expect(act3.hero.name).toBe(DEFAULT_NAME);
+    expect(act3.locationId).toBe('act3');
+    expect(act3.gauntlet).toEqual({ actId: 'act3', step: 0, total: 15 });
+    expect(act3.activeRun).toEqual({
       actId: 'act3',
       highestEncounter: 0,
       peakCombo: 0,
       equippedUpgradesBySlot: {},
     });
 
+    const act8 = createInitialGameState('Alden', GENDER_MALE, 'act8');
+    expect(act8.gauntlet).toEqual({ actId: 'act8', step: 0, total: 20 });
+
     expect(createActiveRun('city')).toBeNull();
     expect(createActiveRun(null)).toBeNull();
-    expect(createActiveRun('act2', 15).highestEncounter).toBe(GAUNTLET_TOTAL_ENCOUNTERS);
+    expect(createActiveRun('act1', 25).highestEncounter).toBe(getActGauntletMeta('act1').total);
+    expect(createActiveRun('act2', 25).highestEncounter).toBe(15);
+    expect(createActiveRun('act8', 25).highestEncounter).toBe(20);
     expect(createActiveRun('act2', -3).highestEncounter).toBe(0);
   });
 
@@ -129,7 +136,7 @@ describe('createInitialGameState', () => {
 });
 
 describe('computeHeroStats', () => {
-  it('computes base Vanguard stats accurately', () => {
+  it('computes base Vanguard stats accurately with tightened timing and 1.6x HP', () => {
     const { hero } = createInitialGameState('Alden', GENDER_MALE);
     const stats = computeHeroStats(hero);
 
@@ -138,16 +145,16 @@ describe('computeHeroStats', () => {
       archetypeTitle: 'Vanguard',
       roleTag: 'Breaker',
       attack: 5,
-      health_full: 260,
-      shield_max: 169,
-      parry_shield_gain: 44,
+      health_full: 416,
+      shield_max: 270,
+      parry_shield_gain: 60, // 18 + round(416 * 0.10)
       crit_chance: 26,
       crit_overflow: 0,
       crit_overflow_damage: 0,
       crit_damage: 175,
       evade_chance: 10,
-      parry_window_ms: 320,
-      attack_speed: 1760,
+      parry_window_ms: 265,
+      attack_speed: 1540,
       damage_reduction: 0,
       bonus_damage: 0,
       reflect_damage: 0,
@@ -164,23 +171,23 @@ describe('computeHeroStats', () => {
     });
   });
 
-  it('computes base Duelist stats accurately', () => {
+  it('computes base Duelist stats accurately with tightened timing and 1.6x HP', () => {
     const { hero } = createInitialGameState('Lyra', GENDER_FEMALE);
     const stats = computeHeroStats(hero);
 
     expect(stats.mechanicId).toBe('double_beat');
     expect(stats.archetypeTitle).toBe('Duelist');
     expect(stats.roleTag).toBe('Striker');
-    expect(stats.health_full).toBe(165);
-    expect(stats.shield_max).toBe(107);
+    expect(stats.health_full).toBe(264);
+    expect(stats.shield_max).toBe(172);
     expect(stats.parry_shield_gain).toBe(0);
     expect(stats.crit_chance).toBe(22);
     expect(stats.crit_overflow).toBe(0);
     expect(stats.crit_overflow_damage).toBe(0);
     expect(stats.crit_damage).toBe(140);
     expect(stats.evade_chance).toBe(12);
-    expect(stats.parry_window_ms).toBe(235);
-    expect(stats.attack_speed).toBe(1340);
+    expect(stats.parry_window_ms).toBe(215);
+    expect(stats.attack_speed).toBe(1260);
   });
 
   it('falls back to default archetype when gender is unknown and handles missing upgradeCounts/slots', () => {
@@ -189,14 +196,14 @@ describe('computeHeroStats', () => {
     expect(stats.archetypeTitle).toBe('Vanguard');
     expect(stats.mechanicId).toBe('heavy_charge');
     expect(stats.attack).toBe(5);
-    expect(stats.health_full).toBe(260);
+    expect(stats.health_full).toBe(416);
     expect(stats.damage_reduction).toBe(0);
     expect(stats.bonus_damage).toBe(0);
     expect(stats.evade_chance).toBe(10);
-    expect(stats.parry_window_ms).toBe(320);
+    expect(stats.parry_window_ms).toBe(265);
   });
 
-  it('combines all 6 upgrades, all 6 gear slots, enchantments, and affixes', () => {
+  it('combines all 6 upgrades, all 6 gear slots, reworked Fire (no crit/reflect crutch), and affixes', () => {
     const hero = {
       gender: GENDER_MALE,
       current_enchantment: ID_FIRE,
@@ -241,19 +248,20 @@ describe('computeHeroStats', () => {
     };
 
     const stats = computeHeroStats(hero);
+    const expectedHp = 416 + 2 * MAX_HEALTH_INCREMENT; // 416 + 160 = 576
     expect(stats.attack).toBe(60); // 5 + 20 + 35
-    expect(stats.health_full).toBe(360); // 260 + 100
-    expect(stats.shield_max).toBe(234); // round(360 * 0.65)
-    expect(stats.parry_shield_gain).toBe(54); // 18 + 36
+    expect(stats.health_full).toBe(expectedHp);
+    expect(stats.shield_max).toBe(Math.round(expectedHp * 0.65)); // 374
+    expect(stats.parry_shield_gain).toBe(18 + Math.round(expectedHp * 0.1)); // 76
     expect(stats.crit_chance).toBe(40); // 26 + 10 + 4
     expect(stats.crit_overflow).toBe(0);
-    expect(stats.crit_damage).toBe(320); // 175 + 30 + 15 + 100 (Fire)
+    expect(stats.crit_damage).toBe(220); // 175 + 30 + 15 (Fire no longer adds +100% Crit Damage)
     expect(stats.evade_chance).toBe(24); // 10 + 8 + 6
-    expect(stats.parry_window_ms).toBe(341); // round(320 + (24 - 10) * 1.5)
-    expect(stats.attack_speed).toBe(1560); // 1760 - 100 - 100
+    expect(stats.parry_window_ms).toBe(286); // round(265 + (24 - 10) * 1.5)
+    expect(stats.attack_speed).toBe(1340); // 1540 - 100 - 100
     expect(stats.damage_reduction).toBe(40); // 10 + 25 + 5
     expect(stats.bonus_damage).toBe(20); // 8 + 12
-    expect(stats.reflect_damage).toBe(10); // Fire
+    expect(stats.reflect_damage).toBe(0); // Fire reflect removed
     expect(stats.affixTotals).toEqual({
       perfectShield: 20,
       parryBurnSec: 4,
@@ -266,17 +274,24 @@ describe('computeHeroStats', () => {
     });
   });
 
-  it('applies Ice and Lightning enchantment bonuses accurately', () => {
+  it('applies reworked Fire, Ice, and Lightning enchantment stat rules accurately', () => {
     const { hero } = createInitialGameState('Lyra', GENDER_FEMALE);
 
+    const fireStats = computeHeroStats({ ...hero, current_enchantment: ID_FIRE });
+    expect(fireStats.crit_damage).toBe(140);
+    expect(fireStats.reflect_damage).toBe(0);
+    expect(fireStats.attack_speed).toBe(1260);
+
+    // Ice no longer grants passive evade or extra parry window
     const iceStats = computeHeroStats({ ...hero, current_enchantment: ID_ICE });
-    expect(iceStats.evade_chance).toBe(22); // 12 + 10
-    expect(iceStats.parry_window_ms).toBe(250); // 235 + 10 * 1.5
-    expect(iceStats.attack_speed).toBe(1340);
+    expect(iceStats.evade_chance).toBe(12);
+    expect(iceStats.parry_window_ms).toBe(215);
+    expect(iceStats.attack_speed).toBe(1260);
     expect(iceStats.reflect_damage).toBe(0);
 
+    // Lightning grants modest -150ms cooldown trim
     const lightningStats = computeHeroStats({ ...hero, current_enchantment: ID_LIGHTNING });
-    expect(lightningStats.attack_speed).toBe(1040); // 1340 - 300
+    expect(lightningStats.attack_speed).toBe(1110); // 1260 - 150
     expect(lightningStats.evade_chance).toBe(12);
     expect(lightningStats.crit_damage).toBe(140);
   });
@@ -324,28 +339,28 @@ describe('computeHeroStats', () => {
     expect(stats.crit_overflow_damage).toBe(60);
     expect(stats.crit_damage).toBe(175 + 60);
     expect(stats.evade_chance).toBe(50);
-    expect(stats.parry_window_ms).toBe(380); // 320 + (50 - 10) * 1.5
+    expect(stats.parry_window_ms).toBe(325); // 265 + (50 - 10) * 1.5
     expect(stats.attack_speed).toBe(MIN_ATTACK_SPEED);
     expect(stats.damage_reduction).toBe(MAX_DAMAGE_REDUCTION);
   });
 
   it('computes capped parry_window_ms cleanly for both archetypes at MAX_EVADE_CHANCE = 50', () => {
     const { hero } = createInitialGameState('Alden', GENDER_MALE);
-    const iceBootsHero = {
+    const agiBootsHero = {
       ...hero,
       current_enchantment: ID_ICE,
-      upgradeCounts: { ...hero.upgradeCounts, [UPGRADE_EVADE_CHANCE]: 10 }, // +20%
-      boots: { itemStats: { evade_chance: 25 } }, // 10 + 20 + 25 + 10 = 65 -> clamped to 50
+      upgradeCounts: { ...hero.upgradeCounts, [UPGRADE_EVADE_CHANCE]: 15 }, // +30%
+      boots: { itemStats: { evade_chance: 25 } }, // 10 + 30 + 25 = 65 -> clamped to 50
     };
-    const vanguardStats = computeHeroStats(iceBootsHero);
+    const vanguardStats = computeHeroStats(agiBootsHero);
     expect(vanguardStats.evade_chance).toBe(50);
-    expect(vanguardStats.parry_window_ms).toBe(380);
+    expect(vanguardStats.parry_window_ms).toBe(Math.round(265 + (50 - 10) * TIMING.PARRY_BONUS_PER_AGILITY));
 
     const duelistStats = computeHeroStats({
-      ...iceBootsHero,
+      ...agiBootsHero,
       gender: GENDER_FEMALE,
     });
     expect(duelistStats.evade_chance).toBe(50);
-    expect(duelistStats.parry_window_ms).toBe(Math.round(235 + (50 - 12) * TIMING.PARRY_BONUS_PER_AGILITY));
+    expect(duelistStats.parry_window_ms).toBe(Math.round(215 + (50 - 12) * TIMING.PARRY_BONUS_PER_AGILITY));
   });
 });
