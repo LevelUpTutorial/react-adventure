@@ -1,9 +1,10 @@
 /* Touch-friendly 3-pillar Level Up modal using CSS Grid + subgrid alignment,
- * color-coded stat themes, Golden 2x Empowered jackpot pillars, live Current -> New
+ * color-coded stat themes, Golden Empowered jackpot pillars, live Current -> New
  * previews, +20% HP Second-Wind header badge, 1 free Act Reroll, and GPU choreography. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
 import {
+  LEVELUP_EMPOWERED_MULT,
   LEVELUP_HEAL_RATIO,
   UPGRADE_ATTACK_SPEED,
   UPGRADE_CRIT_CHANCE,
@@ -294,7 +295,7 @@ export default function UpgradeModal({
 
         <div className="rpg-modal-body upgrade-modal-body">
           <p className="upgrade-prompt">
-            Choose a boon pillar{hasEmpowered ? ' · Golden 2× Jackpot available!' : ''}
+            Choose a boon pillar{hasEmpowered ? ` · Golden ${LEVELUP_EMPOWERED_MULT}× Jackpot available!` : ''}
           </p>
 
           <div
@@ -343,7 +344,7 @@ export default function UpgradeModal({
                   onPointerLeave={handlePillarPointerEnd}
                   onClick={() => handlePillarClick(opt)}
                   onContextMenu={(e) => e.preventDefault()}
-                  aria-label={`${isEmpowered ? 'Empowered 2x Jackpot ' : ''}${opt.shortLabel} ${opt.delta}, ${previewVoiceText}${overflowVoiceText}`}
+                  aria-label={`${isEmpowered ? `Empowered ${LEVELUP_EMPOWERED_MULT}× Jackpot ` : ''}${opt.shortLabel} ${opt.delta}, ${previewVoiceText}${overflowVoiceText}`}
                 >
                   {/* Decorative clipped GPU layers (position: absolute -> outside subgrid flow) */}
                   <span className="pillar-fx-clip" aria-hidden="true">
@@ -368,10 +369,10 @@ export default function UpgradeModal({
 
                   {isPicked && <span className="pillar-pick-burst" aria-hidden="true" />}
 
-                  {/* Subgrid Row 1: Icon + optional 2× Jackpot micro-badge */}
+                  {/* Subgrid Row 1: Icon + optional Empowered Jackpot micro-badge */}
                   <span className="pillar-row-icon">
                     {isEmpowered && (
-                      <span className="pillar-jackpot-badge">2× JACKPOT</span>
+                      <span className="pillar-jackpot-badge">{LEVELUP_EMPOWERED_MULT}× JACKPOT</span>
                     )}
                     <span className="pillar-icon-medallion" aria-hidden="true">
                       {theme.renderIcon()}

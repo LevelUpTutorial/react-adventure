@@ -40,9 +40,9 @@ export const STUN_RULES = Object.freeze({
 /* Level-up upgrades */
 export const UPGRADE_PER_LEVELUP = 3;
 export const OPTIONS_PER_LEVELUP = 3;
-export const LEVELUP_EMPOWERED_CHANCE = 0.15;
+export const LEVELUP_EMPOWERED_CHANCE = 0.01;
 export const LEVELUP_EMPOWERED_MILESTONE_INTERVAL = 5;
-export const LEVELUP_EMPOWERED_MULT = 2;
+export const LEVELUP_EMPOWERED_MULT = 3;
 export const LEVELUP_REROLLS_PER_ACT = 1;
 export const LEVELUP_HEAL_RATIO = 0.2;
 

@@ -3003,7 +3003,7 @@ export function playUpgradeConfirmFeedback({ isEmpowered = false } = {}) {
   const graph = getSfxGraph();
   if (isEmpowered) {
     if (graph) {
-      // Richer golden ascending major-9th arpeggio + harmonic shimmer for 2x Empowered jackpot pick
+      // Richer golden ascending major-9th arpeggio + harmonic shimmer for Empowered jackpot pick
       const notes = [587.33, 739.99, 880, 1174.66, 1479.98];
       notes.forEach((freq, idx) => {
         const startOffset = idx * 0.042;

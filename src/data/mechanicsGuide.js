@@ -292,7 +292,7 @@ export function buildMechanicsGuide(sources = {}) {
   const inputGuardMs = numOr(c ? c.RUN_SUMMARY_INPUT_GUARD_MS : RUN_SUMMARY_INPUT_GUARD_MS, 600);
 
   const empoweredChancePct = Math.round(
-    numOr(c ? c.LEVELUP_EMPOWERED_CHANCE : LEVELUP_EMPOWERED_CHANCE, 0.15) * 100,
+    numOr(c ? c.LEVELUP_EMPOWERED_CHANCE : LEVELUP_EMPOWERED_CHANCE, 0.01) * 100,
   );
   const empoweredInterval = numOr(
     c ? c.LEVELUP_EMPOWERED_MILESTONE_INTERVAL : LEVELUP_EMPOWERED_MILESTONE_INTERVAL,
@@ -300,7 +300,7 @@ export function buildMechanicsGuide(sources = {}) {
   );
   const empoweredMult = numOr(
     c ? c.LEVELUP_EMPOWERED_MULT : LEVELUP_EMPOWERED_MULT,
-    2,
+    3,
   );
   const rerollsPerAct = numOr(
     c ? c.LEVELUP_REROLLS_PER_ACT : LEVELUP_REROLLS_PER_ACT,

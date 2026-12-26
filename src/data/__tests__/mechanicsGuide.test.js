@@ -212,10 +212,14 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     expect(statCaps).toContain(`${MAX_DAMAGE_REDUCTION}%`);
     expect(statCaps).toContain(`${MIN_ATTACK_SPEED}ms`);
 
-    const levelupBoons = findItem(tabs, 'levelup-boons').summary;
+    const levelupBoonsItem = findItem(tabs, 'levelup-boons');
+    const levelupBoons = levelupBoonsItem.summary;
+    expect(levelupBoonsItem.badge).toBe(`${LEVELUP_EMPOWERED_MULT}× BOONS`);
+    expect(levelupBoonsItem.badge).toBe('3× BOONS');
     expect(levelupBoons).toContain(`+${Math.round(LEVELUP_HEAL_RATIO * 100)}% Max HP`);
     expect(levelupBoons).toContain(`${LEVELUP_REROLLS_PER_ACT} free Act Reroll`);
     expect(levelupBoons).toContain(`${Math.round(LEVELUP_EMPOWERED_CHANCE * 100)}% Golden ${LEVELUP_EMPOWERED_MULT}×`);
+    expect(levelupBoons).toContain('1% Golden 3×');
     expect(levelupBoons).toContain(`every ${LEVELUP_EMPOWERED_MILESTONE_INTERVAL} levels`);
 
     const runFlow = findItem(tabs, 'run-flow').summary;
@@ -252,7 +256,7 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
         RUN_SUMMARY_INPUT_GUARD_MS: 800,
         LEVELUP_EMPOWERED_CHANCE: 0.25,
         LEVELUP_EMPOWERED_MILESTONE_INTERVAL: 4,
-        LEVELUP_EMPOWERED_MULT: 3,
+        LEVELUP_EMPOWERED_MULT: 4,
         LEVELUP_REROLLS_PER_ACT: 2,
         LEVELUP_HEAL_RATIO: 0.25,
         AFFIX_CAPS: Object.freeze({
@@ -286,9 +290,10 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     expect(findItem(tabs, 'crit-overflow').summary).toContain('90%');
     expect(findItem(tabs, 'crit-overflow').summary).toContain('1:2');
     expect(findItem(tabs, 'stat-caps').summary).toContain('65%');
+    expect(findItem(tabs, 'levelup-boons').badge).toBe('4× BOONS');
     expect(findItem(tabs, 'levelup-boons').summary).toContain('+25% Max HP');
     expect(findItem(tabs, 'levelup-boons').summary).toContain('2 free Act Reroll');
-    expect(findItem(tabs, 'levelup-boons').summary).toContain('25% Golden 3×');
+    expect(findItem(tabs, 'levelup-boons').summary).toContain('25% Golden 4×');
     expect(findItem(tabs, 'levelup-boons').summary).toContain('every 4 levels');
     expect(findItem(tabs, 'run-flow').summary).toContain('800ms');
     expect(findItem(tabs, 'act-gauntlets').summary).toContain('12 / 18');

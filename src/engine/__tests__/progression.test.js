@@ -95,41 +95,46 @@ describe('rollLevelUpChoices', () => {
     expect(rollLevelUpChoices(hero, 0)).toEqual([]);
   });
 
-  it('rolls Empowered 2x choices independently at LEVELUP_EMPOWERED_CHANCE and doubles delta labels', () => {
-    expect(LEVELUP_EMPOWERED_CHANCE).toBe(0.15);
-    expect(LEVELUP_EMPOWERED_MULT).toBe(2);
+  it('rolls Empowered 3x choices independently at LEVELUP_EMPOWERED_CHANCE (1%) and triples delta labels', () => {
+    expect(LEVELUP_EMPOWERED_CHANCE).toBe(0.01);
+    expect(LEVELUP_EMPOWERED_MULT).toBe(3);
     const { hero } = createInitialGameState('Alden', GENDER_MALE);
 
-    // Low RNG (< 0.15) empowers all eligible pillars
-    Math.random.mockReturnValue(0.05);
+    // Low RNG (< 0.01) empowers all eligible pillars
+    Math.random.mockReturnValue(0.009);
     const empoweredAll = rollLevelUpChoices(hero, UPGRADE_POOL.length);
-    expect(empoweredAll.every((c) => c.isEmpowered && c.amount === 2)).toBe(true);
-    expect(empoweredAll.find((c) => c.statKey === UPGRADE_DAMAGE).delta).toBe('+10');
-    expect(empoweredAll.find((c) => c.statKey === UPGRADE_MAX_HEALTH).delta).toBe('+160');
-    expect(empoweredAll.find((c) => c.statKey === UPGRADE_CRIT_CHANCE).delta).toBe('+4%');
-    expect(empoweredAll.find((c) => c.statKey === UPGRADE_CRIT_DAMAGE).delta).toBe('+20%');
-    expect(empoweredAll.find((c) => c.statKey === UPGRADE_EVADE_CHANCE).delta).toBe('+4%');
-    expect(empoweredAll.find((c) => c.statKey === UPGRADE_ATTACK_SPEED).delta).toBe('-40ms');
-    expect(formatUpgradeDelta('UNKNOWN_KEY', 2)).toBe('+2');
+    expect(empoweredAll.every((c) => c.isEmpowered && c.amount === 3)).toBe(true);
+    expect(empoweredAll.find((c) => c.statKey === UPGRADE_DAMAGE).delta).toBe('+15');
+    expect(empoweredAll.find((c) => c.statKey === UPGRADE_MAX_HEALTH).delta).toBe('+240');
+    expect(empoweredAll.find((c) => c.statKey === UPGRADE_CRIT_CHANCE).delta).toBe('+6%');
+    expect(empoweredAll.find((c) => c.statKey === UPGRADE_CRIT_DAMAGE).delta).toBe('+30%');
+    expect(empoweredAll.find((c) => c.statKey === UPGRADE_EVADE_CHANCE).delta).toBe('+6%');
+    expect(empoweredAll.find((c) => c.statKey === UPGRADE_ATTACK_SPEED).delta).toBe('-60ms');
+    expect(formatUpgradeDelta('UNKNOWN_KEY', 3)).toBe('+3');
 
-    // High RNG (>= 0.15) on non-milestone level produces zero Empowered pillars
+    // Exact boundary RNG (=== 0.01) on non-milestone level produces zero Empowered pillars
+    Math.random.mockReturnValue(0.01);
+    const boundaryNormal = rollLevelUpChoices({ ...hero, level: 4 });
+    expect(boundaryNormal.every((c) => !c.isEmpowered && c.amount === 1)).toBe(true);
+
+    // High RNG (>= 0.01) on non-milestone level produces zero Empowered pillars
     Math.random.mockReturnValue(0.95);
     const normalOnly = rollLevelUpChoices({ ...hero, level: 4 });
     expect(normalOnly.every((c) => !c.isEmpowered && c.amount === 1)).toBe(true);
   });
 
-  it('guarantees at least 1 Empowered 2x pillar on every 5th hero level whenever any rolled choice has >= 2 remaining', () => {
+  it('guarantees at least 1 Empowered 3x pillar on every 5th hero level whenever any rolled choice has >= 3 remaining', () => {
     expect(LEVELUP_EMPOWERED_MILESTONE_INTERVAL).toBe(5);
     const { hero } = createInitialGameState('Alden', GENDER_MALE);
 
-    // Even when individual Empowered rolls all miss (>= 0.15), level 5/10/15 guarantees at least 1 Empowered pillar
+    // Even when individual Empowered rolls all miss (>= 0.01), level 5/10/15 guarantees at least 1 Empowered pillar
     Math.random.mockReturnValue(0.99);
     for (const milestoneLevel of [5, 10, 15, 25]) {
       const rolled = rollLevelUpChoices({ ...hero, level: milestoneLevel });
       const empowered = rolled.filter((c) => c.isEmpowered);
       expect(empowered).toHaveLength(1);
       expect(empowered[0].amount).toBe(LEVELUP_EMPOWERED_MULT);
-      expect(empowered[0].delta).toBe(formatUpgradeDelta(empowered[0].statKey, 2));
+      expect(empowered[0].delta).toBe(formatUpgradeDelta(empowered[0].statKey, 3));
     }
 
     // Non-milestone levels do not force an Empowered roll
@@ -137,8 +142,8 @@ describe('rollLevelUpChoices', () => {
     expect(level6.some((c) => c.isEmpowered)).toBe(false);
   });
 
-  it('excludes stats with < 2 upgrades remaining from Empowered rolls even on level % 5 === 0', () => {
-    Math.random.mockReturnValue(0.01); // would normally empower every choice
+  it('excludes stats with < 3 upgrades remaining (0, 1, or 2 left) from Empowered rolls even on level % 5 === 0', () => {
+    Math.random.mockReturnValue(0.001); // would normally empower every choice
     const { hero } = createInitialGameState('Alden', GENDER_MALE);
     const nearCapHero = {
       ...hero,
@@ -148,8 +153,8 @@ describe('rollLevelUpChoices', () => {
         [UPGRADE_MAX_HEALTH]: UPGRADE_LIMITS[UPGRADE_MAX_HEALTH], // maxed (0 left)
         [UPGRADE_CRIT_CHANCE]: UPGRADE_LIMITS[UPGRADE_CRIT_CHANCE], // maxed (0 left)
         [UPGRADE_CRIT_DAMAGE]: UPGRADE_LIMITS[UPGRADE_CRIT_DAMAGE] - 1, // 1 left -> ineligible
-        [UPGRADE_EVADE_CHANCE]: UPGRADE_LIMITS[UPGRADE_EVADE_CHANCE] - 1, // 9/10 -> 1 left -> ineligible
-        [UPGRADE_ATTACK_SPEED]: UPGRADE_LIMITS[UPGRADE_ATTACK_SPEED] - 1, // 29/30 -> 1 left -> ineligible
+        [UPGRADE_EVADE_CHANCE]: UPGRADE_LIMITS[UPGRADE_EVADE_CHANCE] - 2, // 8/10 -> 2 left -> ineligible
+        [UPGRADE_ATTACK_SPEED]: UPGRADE_LIMITS[UPGRADE_ATTACK_SPEED] - 2, // 28/30 -> 2 left -> ineligible
       },
     };
 
@@ -157,21 +162,21 @@ describe('rollLevelUpChoices', () => {
     expect(ineligibleRolled).toHaveLength(3);
     expect(ineligibleRolled.every((c) => !c.isEmpowered && c.amount === 1)).toBe(true);
 
-    // If 1 of the 3 rolled choices has >= 2 remaining on a milestone level, ONLY that eligible choice is promoted
+    // If 1 of the 3 rolled choices has >= 3 remaining on a milestone level, ONLY that eligible choice is promoted
     Math.random.mockReturnValue(0.99);
     const oneEligibleHero = {
       ...nearCapHero,
       upgradeCounts: {
         ...nearCapHero.upgradeCounts,
-        [UPGRADE_ATTACK_SPEED]: UPGRADE_LIMITS[UPGRADE_ATTACK_SPEED] - 2, // 28/30 -> 2 left -> eligible!
+        [UPGRADE_ATTACK_SPEED]: UPGRADE_LIMITS[UPGRADE_ATTACK_SPEED] - 3, // 27/30 -> 3 left -> eligible!
       },
     };
     const mixedRolled = rollLevelUpChoices(oneEligibleHero);
     const empowered = mixedRolled.filter((c) => c.isEmpowered);
     expect(empowered).toHaveLength(1);
     expect(empowered[0].statKey).toBe(UPGRADE_ATTACK_SPEED);
-    expect(empowered[0].amount).toBe(2);
-    expect(empowered[0].delta).toBe('-40ms');
+    expect(empowered[0].amount).toBe(3);
+    expect(empowered[0].delta).toBe('-60ms');
   });
 
   it('filters out maxed upgrades and returns empty array when all are maxed', () => {
@@ -237,39 +242,43 @@ describe('applyStatUpgrade & refundStatUpgrade', () => {
     expect(applyStatUpgrade(maxedEvade, UPGRADE_EVADE_CHANCE, true)).toBe(maxedEvade);
   });
 
-  it('applies Empowered 2x upgrades cleanly, clamps near cap, and round-trips 100% with City refundStatUpgrade', () => {
+  it('applies Empowered 3x upgrades cleanly, clamps near cap, and round-trips 100% with City refundStatUpgrade', () => {
     const { hero } = createInitialGameState('Alden', GENDER_MALE);
     const damaged = { ...hero, health: 200, unspent_points: 0 };
 
-    // Pick a 2x Empowered Max Health boon -> +2 upgrade points, +160 Max HP & current HP
+    // Pick a 3x Empowered Max Health boon -> +3 upgrade points, +240 Max HP & current HP
     const empHp = applyStatUpgrade(damaged, UPGRADE_MAX_HEALTH, false, LEVELUP_EMPOWERED_MULT);
-    expect(empHp.upgradeCounts[UPGRADE_MAX_HEALTH]).toBe(2);
+    expect(empHp.upgradeCounts[UPGRADE_MAX_HEALTH]).toBe(3);
     expect(empHp.unspent_points).toBe(0);
-    expect(computeHeroStats(empHp).health_full).toBe(416 + 160);
-    expect(empHp.health).toBe(360);
+    expect(computeHeroStats(empHp).health_full).toBe(416 + 240);
+    expect(empHp.health).toBe(440);
 
-    // Refund both points in City via refundStatUpgrade -> restores 0 count & yields 2 unspent_points
+    // Refund all 3 points in City via refundStatUpgrade -> restores 0 count & yields 3 unspent_points
     const refundedOnce = refundStatUpgrade(empHp, UPGRADE_MAX_HEALTH);
-    expect(refundedOnce.upgradeCounts[UPGRADE_MAX_HEALTH]).toBe(1);
+    expect(refundedOnce.upgradeCounts[UPGRADE_MAX_HEALTH]).toBe(2);
     expect(refundedOnce.unspent_points).toBe(1);
 
     const refundedTwice = refundStatUpgrade(refundedOnce, UPGRADE_MAX_HEALTH);
-    expect(refundedTwice.upgradeCounts[UPGRADE_MAX_HEALTH]).toBe(0);
+    expect(refundedTwice.upgradeCounts[UPGRADE_MAX_HEALTH]).toBe(1);
     expect(refundedTwice.unspent_points).toBe(2);
-    expect(computeHeroStats(refundedTwice).health_full).toBe(416);
 
-    // Reallocate those 2 unspent points onto Attack Speed in City
-    const reallocated = applyStatUpgrade(refundedTwice, UPGRADE_ATTACK_SPEED, true, 2);
-    expect(reallocated.upgradeCounts[UPGRADE_ATTACK_SPEED]).toBe(2);
+    const refundedThrice = refundStatUpgrade(refundedTwice, UPGRADE_MAX_HEALTH);
+    expect(refundedThrice.upgradeCounts[UPGRADE_MAX_HEALTH]).toBe(0);
+    expect(refundedThrice.unspent_points).toBe(3);
+    expect(computeHeroStats(refundedThrice).health_full).toBe(416);
+
+    // Reallocate those 3 unspent points onto Attack Speed in City
+    const reallocated = applyStatUpgrade(refundedThrice, UPGRADE_ATTACK_SPEED, true, 3);
+    expect(reallocated.upgradeCounts[UPGRADE_ATTACK_SPEED]).toBe(3);
     expect(reallocated.unspent_points).toBe(0);
-    expect(computeHeroStats(reallocated).attack_speed).toBe(1500);
+    expect(computeHeroStats(reallocated).attack_speed).toBe(1480);
 
-    // Clamps cleanly if amount = 2 is applied at 29/30
+    // Clamps cleanly if amount = 3 is applied at 28/30 (2 remaining)
     const nearSpeedCap = {
       ...hero,
-      upgradeCounts: { ...hero.upgradeCounts, [UPGRADE_ATTACK_SPEED]: UPGRADE_LIMITS[UPGRADE_ATTACK_SPEED] - 1 },
+      upgradeCounts: { ...hero.upgradeCounts, [UPGRADE_ATTACK_SPEED]: UPGRADE_LIMITS[UPGRADE_ATTACK_SPEED] - 2 },
     };
-    const clamped = applyStatUpgrade(nearSpeedCap, UPGRADE_ATTACK_SPEED, false, 2);
+    const clamped = applyStatUpgrade(nearSpeedCap, UPGRADE_ATTACK_SPEED, false, 3);
     expect(clamped.upgradeCounts[UPGRADE_ATTACK_SPEED]).toBe(UPGRADE_LIMITS[UPGRADE_ATTACK_SPEED]);
   });
 
@@ -288,7 +297,7 @@ describe('applyStatUpgrade & refundStatUpgrade', () => {
 });
 
 describe('computeUpgradePreview', () => {
-  it('computes exact Current -> New transitions via computeHeroStats for all 6 stats (1x and 2x)', () => {
+  it('computes exact Current -> New transitions via computeHeroStats for all 6 stats (1x and 3x)', () => {
     const { hero } = createInitialGameState('Alden', GENDER_MALE);
 
     expect(computeUpgradePreview(hero, { statKey: UPGRADE_DAMAGE, amount: 1 })).toMatchObject({
@@ -297,26 +306,26 @@ describe('computeUpgradePreview', () => {
       capText: null,
       overflowHint: null,
     });
-    expect(computeUpgradePreview(hero, { statKey: UPGRADE_DAMAGE, amount: 2 })).toMatchObject({
-      transitionText: '5 → 15',
+    expect(computeUpgradePreview(hero, { statKey: UPGRADE_DAMAGE, amount: 3 })).toMatchObject({
+      transitionText: '5 → 20',
       hitsCap: false,
     });
-    expect(computeUpgradePreview(hero, { statKey: UPGRADE_MAX_HEALTH, amount: 2 })).toMatchObject({
-      transitionText: '416 → 576',
+    expect(computeUpgradePreview(hero, { statKey: UPGRADE_MAX_HEALTH, amount: 3 })).toMatchObject({
+      transitionText: '416 → 656',
       hitsCap: false,
     });
     expect(computeUpgradePreview(hero, { statKey: UPGRADE_CRIT_CHANCE, amount: 1 })).toMatchObject({
       transitionText: '26% → 28%',
       overflowHint: null,
     });
-    expect(computeUpgradePreview(hero, { statKey: UPGRADE_CRIT_DAMAGE, amount: 2 })).toMatchObject({
-      transitionText: '175% → 195%',
+    expect(computeUpgradePreview(hero, { statKey: UPGRADE_CRIT_DAMAGE, amount: 3 })).toMatchObject({
+      transitionText: '175% → 205%',
     });
     expect(computeUpgradePreview(hero, { statKey: UPGRADE_EVADE_CHANCE, amount: 1 })).toMatchObject({
       transitionText: '10% → 12%',
     });
-    expect(computeUpgradePreview(hero, { statKey: UPGRADE_ATTACK_SPEED, amount: 1 })).toMatchObject({
-      transitionText: '1540 → 1520ms',
+    expect(computeUpgradePreview(hero, { statKey: UPGRADE_ATTACK_SPEED, amount: 3 })).toMatchObject({
+      transitionText: '1540 → 1480ms',
       hitsCap: false,
     });
     expect(computeUpgradePreview(hero, 'UNKNOWN_KEY').transitionText).toBe('');
@@ -334,33 +343,33 @@ describe('computeUpgradePreview', () => {
     expect(cdCapPreview.hitsCap).toBe(true);
     expect(cdCapPreview.capText).toBe('29/30 → MAX!');
 
-    // 28/30 Cooldown + 2x Empowered hits cap
+    // 27/30 Cooldown + 3x Empowered hits cap
     const empCdCap = computeUpgradePreview(
-      { ...hero, upgradeCounts: { ...hero.upgradeCounts, [UPGRADE_ATTACK_SPEED]: 28 } },
-      { statKey: UPGRADE_ATTACK_SPEED, amount: 2 },
+      { ...hero, upgradeCounts: { ...hero.upgradeCounts, [UPGRADE_ATTACK_SPEED]: 27 } },
+      { statKey: UPGRADE_ATTACK_SPEED, amount: 3 },
     );
     expect(empCdCap.hitsCap).toBe(true);
-    expect(empCdCap.capText).toBe('28/30 → MAX!');
+    expect(empCdCap.capText).toBe('27/30 → MAX!');
 
-    // Crit Chance crossing 100% (98% -> 100% + +2% Crit Dmg on 2x Empowered +4%)
+    // Crit Chance crossing 100% (98% -> 100% + +4% Crit Dmg on 3x Empowered +6%)
     const crossingCritHero = {
       ...hero,
       upgradeCounts: { ...hero.upgradeCounts, [UPGRADE_CRIT_CHANCE]: 36 }, // 26 + 72 = 98%
     };
-    const crossPreview = computeUpgradePreview(crossingCritHero, { statKey: UPGRADE_CRIT_CHANCE, amount: 2 });
+    const crossPreview = computeUpgradePreview(crossingCritHero, { statKey: UPGRADE_CRIT_CHANCE, amount: 3 });
     expect(crossPreview.transitionText).toBe('98% → 100%');
-    expect(crossPreview.critOverflowGain).toBe(2);
-    expect(crossPreview.overflowHint).toBe('+2% Crit Dmg');
+    expect(crossPreview.critOverflowGain).toBe(4);
+    expect(crossPreview.overflowHint).toBe('+4% Crit Dmg');
 
     // Crit Chance already at 100% converts 100% into Crit Damage
     const overCritHero = {
       ...hero,
       upgradeCounts: { ...hero.upgradeCounts, [UPGRADE_CRIT_CHANCE]: 38 }, // 26 + 76 = 102% (+2 overflow)
     };
-    const overPreview = computeUpgradePreview(overCritHero, { statKey: UPGRADE_CRIT_CHANCE, amount: 2 });
-    expect(overPreview.transitionText).toBe('177% → 181%');
-    expect(overPreview.critOverflowGain).toBe(4);
-    expect(overPreview.overflowHint).toBe('+4% Crit Dmg');
+    const overPreview = computeUpgradePreview(overCritHero, { statKey: UPGRADE_CRIT_CHANCE, amount: 3 });
+    expect(overPreview.transitionText).toBe('177% → 183%');
+    expect(overPreview.critOverflowGain).toBe(6);
+    expect(overPreview.overflowHint).toBe('+6% Crit Dmg');
   });
 });
 

@@ -3652,7 +3652,7 @@
   pointer-events: none;
 }
 
-/* Golden 2x Empowered Jackpot Pillar */
+/* Golden Empowered Jackpot Pillar */
 .upgrade-pillar.is-empowered {
   border-color: rgba(250, 204, 21, 0.88);
   background: linear-gradient(
@@ -3755,7 +3755,7 @@
   animation: pillar-spark-float 2.2s ease-in-out 1.45s infinite;
 }
 
-/* Subgrid Row 1: Icon + optional 2x Jackpot micro-badge */
+/* Subgrid Row 1: Icon + optional Empowered Jackpot micro-badge */
 .pillar-row-icon {
   grid-row: 1;
   position: relative;

@@ -782,7 +782,7 @@ describe('procedural Web Audio engine & multi-voice fantasy sequencer (src/engin
     audio.playRunOutcomeFeedback('unknown');
     audio.stopMusic();
 
-    // Level-up, standard vs Empowered 2x stat upgrade confirmation, and Reroll card-shuffle cue
+    // Level-up, standard vs Empowered 3x stat upgrade confirmation, and Reroll card-shuffle cue
     audio.playLevelUpFeedback();
     const oscBeforeStdUpgrade = ctx._oscillators.length;
     audio.playUpgradeConfirmFeedback();
