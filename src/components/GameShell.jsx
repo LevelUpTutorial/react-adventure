@@ -6,7 +6,6 @@ import { CITY_ID } from '../data/locations.js';
 import { getActGauntletMeta } from '../data/encounters.js';
 import { useGameEngine } from '../hooks/useGameEngine.js';
 import CityHub from './CityHub.jsx';
-import ComboBanner from './ComboBanner.jsx';
 import CombatArena from './CombatArena.jsx';
 import CombatControls from './CombatControls.jsx';
 import SkillsSheet from './SkillsSheet.jsx';
@@ -192,16 +191,6 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
           />
         ) : (
           <div className="combat-layout">
-            <ComboBanner
-              combo={gameState.attack_combo}
-              comboShield={gameState.combo_shield}
-              shieldCharge={gameState.shield_charge}
-              heroShield={gameState.hero.shield}
-              shieldMax={heroStats.shield_max}
-              milestoneFx={fx.comboMilestoneFx}
-              aegisFx={fx.aegisFx}
-            />
-
             <CombatArena
               gameState={gameState}
               heroStats={heroStats}
@@ -220,6 +209,7 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
               parryLockoutRef={parryLockoutRef}
               chargeStartRef={chargeStartRef}
               isPaused={isPaused}
+              comboMilestoneFx={fx.comboMilestoneFx}
               onParryStateChange={handleParryStateChange}
               onStrikePress={actions.handleStrikePress}
               onStrikeRelease={actions.handleStrikeRelease}

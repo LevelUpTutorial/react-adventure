@@ -1,14 +1,15 @@
-/* Unified 60/120fps Center-Converging Clash Bar with Peripheral Enemy Status Indicators.
- * Left lane (STRIKE) flows left-to-right toward the center clash reticle.
- * Right lane (PARRY) flows right-to-left toward the center clash reticle.
- * Docks Enemy Shield micro-bar, micro-status chips (🛡, 🔥×N, ❄️%/Brittle, 👁),
- * Flurry multi-pulses, Heavy Slam / Caster Hex telegraphs, and Counter-Stance sheen
- * directly in the player's focal band with zero React re-render churn. */
+/* Split 60/120fps Center-Converging Clash Bar with Mirrored Center-Anchored Status Row.
+ * Left bar (STRIKE) flows left-to-right toward the center clash reticle.
+ * Right bar (PARRY) flows right-to-left toward the center clash reticle.
+ * Mirrored status row sits directly above the clash bar:
+ *   - Hero (left half): right-aligned toward center ([Slow] [Burn] [Armor])
+ *   - Enemy (right half): left-aligned from center ([Armor] [Burn] [Slow]) */
 import { useEffect, useMemo, useRef } from 'react';
 import PropTypes from 'prop-types';
 import { TIMING } from '../data/constants.js';
-import { ENCHANTMENT_RULES } from '../data/enchantments.js';
 import { getTimingWindows } from '../engine/combat.js';
+import { buildMirroredStatusBadges } from '../engine/combatHud.js';
+import ShieldIcon from './ShieldIcon.jsx';
 
 export default function ClashTimingBar({
   heroCooldownRef,
@@ -26,9 +27,13 @@ export default function ClashTimingBar({
   parryWindowMs,
   isParryTight = false,
   parryLockoutRef,
+  heroShield = 0,
+  heroAegis = false,
+  heroBurnStacks = 0,
+  heroBurnTicks = 0,
+  heroSlowPct = 0,
   isEnemySlowed = false,
   enemyShield = 0,
-  enemyShieldFull = 0,
   burnTicks = 0,
   burnStacks = 0,
   chillStacks = 0,
@@ -84,16 +89,50 @@ export default function ClashTimingBar({
     ? Math.min(65, Math.max(8, (parryWindowMs / enemyTotalSpeed) * 100))
     : 22;
 
-  const enemyShieldPct = enemyShield > 0 && enemyShieldFull > 0
-    ? Math.max(0, Math.min(100, (enemyShield / enemyShieldFull) * 100))
-    : 0;
-  const chillPct = Math.min(
-    ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS * ENCHANTMENT_RULES.ICE_CHILL_SLOW_PCT_PER_STACK,
-    Math.max(0, chillStacks) * ENCHANTMENT_RULES.ICE_CHILL_SLOW_PCT_PER_STACK,
-  );
   const flurryRemaining = isFlurry ? Math.max(1, flurryMaxBeats - flurryBeat) : 1;
   const isCounterActive = stanceState === 'active';
   const isCounterWarn = stanceState === 'warn';
+
+  const { heroBadges, enemyBadges } = useMemo(
+    () => buildMirroredStatusBadges({
+      heroShield,
+      heroBurnStacks,
+      heroBurnTicks,
+      heroSlowPct,
+      heroAegis,
+      heroDisruption: disruptionType,
+      enemyShield,
+      enemyBurnStacks: burnStacks,
+      enemyBurnTicks: burnTicks,
+      enemyChillStacks: chillStacks,
+      enemyIsSlowed: isEnemySlowed,
+      enemyIsBrittle: isBrittle,
+      enemyStanceState: stanceState,
+      enemyIsFlurry: isFlurry,
+      enemyFlurryRemaining: flurryRemaining,
+      enemyFlurryMaxBeats: flurryMaxBeats,
+      enemyIsStunImmune: isStunImmune,
+    }),
+    [
+      heroShield,
+      heroBurnStacks,
+      heroBurnTicks,
+      heroSlowPct,
+      heroAegis,
+      disruptionType,
+      enemyShield,
+      burnStacks,
+      burnTicks,
+      chillStacks,
+      isEnemySlowed,
+      isBrittle,
+      stanceState,
+      isFlurry,
+      flurryRemaining,
+      flurryMaxBeats,
+      isStunImmune,
+    ],
+  );
 
   useEffect(() => {
     let rafId = null;
@@ -244,25 +283,15 @@ export default function ClashTimingBar({
     strikeLaneLabel = '👁 STANCE…';
   }
 
-  let parryLaneLabel = `PARRY · ${isParryTight ? 'TIGHT' : 'NORMAL'}`;
+  let parrySpecialLabel = '';
   let parryLabelStateClass = isParryTight ? 'is-tight' : '';
   if (isCasterChanneling) {
-    parryLaneLabel = isStunImmune ? '🔮 HEX · IMMUNE' : '🔮 HEX · ⚡ STUN';
+    parrySpecialLabel = isStunImmune ? '🔮 HEX · IMMUNE' : '🔮 HEX · ⚡ STUN';
     parryLabelStateClass = 'is-hex';
   } else if (isHeavySlam) {
-    parryLaneLabel = isStunImmune ? '💥 HEAVY · PARRY' : '💥 HEAVY · ⚡ STUN';
+    parrySpecialLabel = isStunImmune ? '💥 HEAVY · PARRY' : '💥 HEAVY · ⚡ STUN';
     parryLabelStateClass = 'is-heavy';
   }
-
-  const hasStatusChips = Boolean(
-    enemyShield > 0
-    || (burnTicks > 0 && burnStacks > 0)
-    || chillStacks > 0
-    || isCounterActive
-    || isCounterWarn
-    || (isFlurry && flurryMaxBeats > 1)
-    || isStunImmune,
-  );
 
   const barClasses = [
     'clash-bar',
@@ -280,57 +309,47 @@ export default function ClashTimingBar({
 
   return (
     <div className="clash-bar-wrap">
-      {/* Peripheral Top-Edge Micro-Status Rail directly above the Clash Bar */}
-      {hasStatusChips && (
-        <div className="clash-status-rail" aria-label="Active enemy statuses">
-          {enemyShield > 0 && (
-            <span className="clash-chip chip-shield" title="Armored Shield — Fire pierces 30% HP & deals 75% to shield">
-              🛡 {enemyShield}
-            </span>
-          )}
-          {burnTicks > 0 && burnStacks > 0 && (
-            <span className="clash-chip chip-burn" title={`Burning: ${burnStacks} stacks (${burnTicks}s), ignores shields`}>
-              🔥×{burnStacks}
-            </span>
-          )}
-          {chillStacks > 0 && (
+      {/* Mirrored Two-Half Status Badge Row anchored to the center axis */}
+      <div className="clash-status-rail" aria-label="Active combat statuses">
+        <div className="clash-status-half is-hero" aria-label="Hero statuses">
+          {heroBadges.map((badge) => (
             <span
-              className={`clash-chip ${isBrittle ? 'chip-brittle' : 'chip-chill'}`}
-              title={isBrittle ? 'Brittle: -40% speed & +20% damage taken from all sources' : `Chilled: -${chillPct}% enemy speed`}
+              key={badge.id}
+              className={`clash-chip ${badge.variant}`}
+              title={badge.title}
             >
-              ❄️-{chillPct}%{isBrittle ? ' · BRITTLE' : ''}
+              {badge.hasShieldIcon && (
+                <ShieldIcon className="clash-chip-shield-icon" variant="blue" />
+              )}
+              <span>{badge.text}</span>
             </span>
-          )}
-          {isCounterActive && (
-            <span className="clash-chip chip-counter" title="Counter-Stance active — Hold fire!">
-              👁 HOLD FIRE
-            </span>
-          )}
-          {isCounterWarn && (
-            <span className="clash-chip chip-counter-warn" title="Counter-Stance priming">
-              👁 STANCE
-            </span>
-          )}
-          {isFlurry && flurryMaxBeats > 1 && (
-            <span className="clash-chip chip-flurry" title="Multi-beat Flurry incoming — Ice Chill slows">
-              ⚔ ×{flurryRemaining}
-            </span>
-          )}
-          {isStunImmune && (
-            <span className="clash-chip chip-immune" title="Temporarily immune to Stun">
-              ⚡ IMMUNE
-            </span>
-          )}
+          ))}
         </div>
-      )}
 
+        <div className="clash-status-half is-enemy" aria-label="Enemy statuses">
+          {enemyBadges.map((badge) => (
+            <span
+              key={badge.id}
+              className={`clash-chip ${badge.variant}`}
+              title={badge.title}
+            >
+              {badge.hasShieldIcon && (
+                <ShieldIcon className="clash-chip-shield-icon" variant="blue" />
+              )}
+              <span>{badge.text}</span>
+            </span>
+          ))}
+        </div>
+      </div>
+
+      {/* Split Rounded-Corner Clash Zone Bars + Center Crosshair Reticle */}
       <div
         ref={barRef}
         className={barClasses}
         role="group"
         aria-label="Combat timing clash bar"
       >
-        {/* Left Lane: Hero STRIKE (Left -> Center) */}
+        {/* Left Bar: Hero STRIKE (Left -> Center, Cyan/Blue Glow) */}
         <div
           ref={strikeLaneRef}
           className="clash-lane clash-lane-strike"
@@ -357,25 +376,12 @@ export default function ClashTimingBar({
           </span>
         </div>
 
-        {/* Right Lane: Enemy PARRY (Right -> Center) */}
+        {/* Right Bar: Enemy PARRY (Right -> Center, Amber/Orange Glow) */}
         <div
           ref={parryLaneRef}
           className="clash-lane clash-lane-parry"
           data-parry="idle"
         >
-          {/* Thin 4-5px Enemy Shield Micro-Bar docked flush along top edge of PARRY lane */}
-          {enemyShield > 0 && (
-            <div
-              className="clash-shield-microbar"
-              aria-label={`Enemy shield ${enemyShield} of ${enemyShieldFull}`}
-            >
-              <div
-                className="clash-shield-microbar-fill"
-                style={{ width: `${enemyShieldPct}%` }}
-              />
-            </div>
-          )}
-
           {/* Violet crackling sweep across PARRY lane during Caster Hex channel */}
           {isCasterChanneling && (
             <div className="clash-hex-sweep" aria-hidden="true" />
@@ -408,11 +414,18 @@ export default function ClashTimingBar({
           </div>
 
           <span className={`clash-lane-label clash-label-right ${parryLabelStateClass}`}>
-            {parryLaneLabel}
+            {parrySpecialLabel || (
+              <>
+                <span className="clash-parry-word">PARRY</span>
+                <span className={`clash-parry-mode ${isParryTight ? 'is-tight' : 'is-normal'}`}>
+                  {isParryTight ? 'TIGHT' : 'NORMAL'}
+                </span>
+              </>
+            )}
           </span>
         </div>
 
-        {/* Center Clash / Impact Reticle */}
+        {/* Center Clash / Impact Crosshair Reticle over the tight center gap */}
         <div
           ref={reticleRef}
           className="clash-reticle"
@@ -449,9 +462,13 @@ ClashTimingBar.propTypes = {
   parryWindowMs: PropTypes.number.isRequired,
   isParryTight: PropTypes.bool,
   parryLockoutRef: PropTypes.shape({ current: PropTypes.number }),
+  heroShield: PropTypes.number,
+  heroAegis: PropTypes.bool,
+  heroBurnStacks: PropTypes.number,
+  heroBurnTicks: PropTypes.number,
+  heroSlowPct: PropTypes.number,
   isEnemySlowed: PropTypes.bool,
   enemyShield: PropTypes.number,
-  enemyShieldFull: PropTypes.number,
   burnTicks: PropTypes.number,
   burnStacks: PropTypes.number,
   chillStacks: PropTypes.number,

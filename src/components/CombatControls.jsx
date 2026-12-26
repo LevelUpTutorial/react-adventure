@@ -1,14 +1,25 @@
 /* Mobile thumb-zone combat dock.
- * Supports zero-latency taps, pointer-captured Hold-to-Charge Heavy Strikes,
- * and 1-tap mid-combat 🔥 | ❄️ | ⚡ enchantment switching without pausing rhythm. */
-import { useCallback, useRef } from 'react';
+ * Layout order:
+ *   1. Mirrored Status Row + Split Clash Timing Bar
+ *   2. Utility Row: [🔥 | ❄️ | ⚡] Enchantment Switcher · [City] · [✨ Skills {combo}x]
+ *   3. Tall Primary Touch Action Row: [STRIKE] · [COUNTER]
+ *   4. Bottom XP Progress Strip */
+import { useCallback, useLayoutEffect, useRef } from 'react';
 import PropTypes from 'prop-types';
 import { STUN_RULES } from '../data/constants.js';
 import { COMBAT_ENCHANTMENT_LIST, getEnchantment, normalizeCombatEnchantment } from '../data/enchantments.js';
 import { ARCHETYPE_FLURRY, ENEMY_ARCHETYPE_TIMING } from '../data/enemyArchetypes.js';
 import { SKILL_LIST } from '../data/skills.js';
-import { getEnemyChillCooldownMult, isEnemyBrittle } from '../engine/combat.js';
+import { getComboEscalation, getEnemyChillCooldownMult, isEnemyBrittle } from '../engine/combat.js';
 import ClashTimingBar from './ClashTimingBar.jsx';
+import ShieldIcon from './ShieldIcon.jsx';
+
+function restartElementAnimation(el) {
+  if (!el) return;
+  el.style.animation = 'none';
+  void el.offsetWidth;
+  el.style.animation = '';
+}
 
 export default function CombatControls({
   gameState,
@@ -21,6 +32,7 @@ export default function CombatControls({
   parryLockoutRef,
   chargeStartRef,
   isPaused,
+  comboMilestoneFx = null,
   onParryStateChange,
   onStrikePress,
   onStrikeRelease,
@@ -34,11 +46,15 @@ export default function CombatControls({
   const strikeChargeFillRef = useRef(null);
   const counterBtnRef = useRef(null);
   const counterSubRef = useRef(null);
+  const skillsBtnRef = useRef(null);
 
   const enemy = gameState.active_enemy;
+  const combo = Math.max(0, Math.floor(gameState.attack_combo || 0));
+  const { damageBonusPct } = getComboEscalation(combo);
+  const comboHeatTier = combo >= 25 ? 'blazing' : combo >= 10 ? 'hot' : combo >= 5 ? 'warm' : 'cool';
   const activeEnchantId = normalizeCombatEnchantment(gameState.hero.current_enchantment);
   const ench = getEnchantment(activeEnchantId);
-  const readySkillsCount = SKILL_LIST.filter((s) => gameState.attack_combo >= s.comboCost).length;
+  const readySkillsCount = SKILL_LIST.filter((s) => combo >= s.comboCost).length;
   const xpPct = Math.max(0, Math.min(100, (gameState.hero.xp / gameState.hero.xp_to_levelup) * 100));
   const isCombatActive = Boolean(gameState.hero.isInCombat && enemy && !isPaused);
   const isHeavyClass = heroStats.mechanicId === 'heavy_charge';
@@ -52,8 +68,11 @@ export default function CombatControls({
   const isEnemySlowed = Boolean(enemy && (chillStacks > 0 || (enemy.status?.slowed || 0) > 0));
   const isBrittle = isEnemyBrittle(enemy);
   const isParryTight = Boolean(gameState.parry_tight_active);
+  const heroShield = Math.round(Math.max(0, gameState.hero.shield || 0));
+  const heroBurnTicks = gameState.hero.burn_ticks || 0;
+  const heroBurnStacks = heroBurnTicks > 0 ? Math.max(1, gameState.hero.burn_stacks || 1) : 0;
+  const heroSlowPct = gameState.hero.status?.slowPct || 0;
   const enemyShield = enemy ? Math.ceil(Math.max(0, enemy.shield || 0)) : 0;
-  const enemyShieldFull = enemy ? Math.max(0, enemy.shield_full || 0) : 0;
   const burnTicks = enemy?.burn_ticks || 0;
   const burnStacks = burnTicks > 0 ? Math.max(1, enemy?.burn_stacks || 1) : 0;
   const isStunImmune = Boolean(
@@ -66,6 +85,15 @@ export default function CombatControls({
   const flurryGapMs = Math.round(
     ENEMY_ARCHETYPE_TIMING.FLURRY_GAP_MS * getEnemyChillCooldownMult(chillStacks),
   );
+
+  const milestoneId = comboMilestoneFx?.id || 0;
+  useLayoutEffect(() => {
+    if (milestoneId) {
+      restartElementAnimation(skillsBtnRef.current);
+    }
+  }, [milestoneId]);
+
+  const milestoneClass = comboMilestoneFx ? `skills-pop-m${comboMilestoneFx.milestone}` : '';
 
   const defaultStrikeHint = isCounterStance
     ? '⚠ HOLD FIRE! (REFLECTS)'
@@ -146,7 +174,7 @@ export default function CombatControls({
 
   return (
     <div className="combat-dock" onContextMenu={(e) => e.preventDefault()}>
-      {/* Unified Center-Converging Clash Bar + Peripheral Enemy Status Indicators */}
+      {/* 1. Mirrored Status Badge Row + Split Rounded Clash Timing Bar */}
       <ClashTimingBar
         heroCooldownRef={heroCooldownRef}
         heroAttackSpeedRef={heroAttackSpeedRef}
@@ -163,9 +191,13 @@ export default function CombatControls({
         parryWindowMs={parryWindowMs}
         isParryTight={isParryTight}
         parryLockoutRef={parryLockoutRef}
+        heroShield={heroShield}
+        heroAegis={Boolean(gameState.combo_shield)}
+        heroBurnStacks={heroBurnStacks}
+        heroBurnTicks={heroBurnTicks}
+        heroSlowPct={heroSlowPct}
         isEnemySlowed={isEnemySlowed}
         enemyShield={enemyShield}
-        enemyShieldFull={enemyShieldFull}
         burnTicks={burnTicks}
         burnStacks={burnStacks}
         chillStacks={chillStacks}
@@ -181,51 +213,7 @@ export default function CombatControls({
         onParryStateChange={handleParryStateChange}
       />
 
-      {/* Primary Touch Action Row */}
-      <div className="action-buttons-row">
-        <button
-          ref={strikeBtnRef}
-          type="button"
-          className={`btn-strike ${isFollowup ? 'is-followup' : ''} ${isCounterStance ? 'is-counter-stance' : ''}`}
-          data-zone="idle"
-          data-charge="idle"
-          disabled={!isCombatActive}
-          onPointerDown={handleStrikePointerDown}
-          onPointerUp={handleStrikePointerUp}
-          onPointerCancel={handleStrikePointerUp}
-          onContextMenu={(e) => e.preventDefault()}
-        >
-          <span ref={strikeChargeFillRef} className="btn-strike-charge-fill" aria-hidden="true" />
-          <span className="btn-strike-title">
-            {isCounterStance ? '⚠ HOLD FIRE' : (isFollowup ? '⚡ FOLLOW-UP' : '⚔ STRIKE')}
-          </span>
-          <span ref={strikeSubRef} className="btn-strike-sub">
-            {defaultStrikeHint}
-          </span>
-        </button>
-
-        <button
-          ref={counterBtnRef}
-          type="button"
-          className={`btn-counter ${isParryTight ? 'is-parry-tight' : ''}`}
-          data-parry="idle"
-          disabled={!isCombatActive}
-          onPointerDown={handleCounterPointerDown}
-          onContextMenu={(e) => e.preventDefault()}
-        >
-          <span className="btn-counter-title">
-            🛡 COUNTER{' '}
-            <span className={`parry-state-badge ${isParryTight ? 'is-tight' : 'is-normal'}`}>
-              {isParryTight ? 'TIGHT' : 'NORMAL'}
-            </span>
-          </span>
-          <span ref={counterSubRef} className="btn-counter-sub">
-            {isHeavyClass ? 'Parry (+Shield)' : 'Parry on Flash'}
-          </span>
-        </button>
-      </div>
-
-      {/* Secondary Utility Row: 1-Tap Enchant Switcher (Left) · City (Center) · Skills (Right) */}
+      {/* 2. Utility Row directly below Clash Zone: Enchant Switcher · City · Skills {combo}x */}
       <div className="utility-row">
         <div
           className="enchant-quick-toggle"
@@ -267,24 +255,70 @@ export default function CombatControls({
           title="Return to City (restores full HP, resets current Act gauntlet)"
           onClick={onReturnToCity}
         >
-          🏰 City
+          <span aria-hidden="true">🏰</span>
+          <span>City</span>
         </button>
 
         <button
+          ref={skillsBtnRef}
           type="button"
-          className={`btn-utility btn-skills ${readySkillsCount > 0 ? 'is-ready' : ''}`}
+          className={`btn-utility btn-skills ${readySkillsCount > 0 ? 'is-ready' : ''} heat-${comboHeatTier} ${milestoneClass}`}
+          title={damageBonusPct > 0
+            ? `Combo ${combo}x (+${damageBonusPct}% DMG) · Tap to spend Combo on Skills`
+            : `Combo ${combo}x · Build 5x Combo to unlock Skills`}
           onClick={onOpenSkills}
         >
-          <span>✨ Skills</span>
-          {readySkillsCount > 0 ? (
-            <span className="skills-ready-pip">{readySkillsCount}</span>
-          ) : (
-            <span className="skills-cost-hint">5x+</span>
-          )}
+          <span className="btn-skills-label">✨ Skills</span>{' '}
+          <span className="skills-combo-count">{combo}x</span>
         </button>
       </div>
 
-      {/* Slim XP Progress Strip */}
+      {/* 3. Taller Primary Touch Action Row */}
+      <div className="action-buttons-row">
+        <button
+          ref={strikeBtnRef}
+          type="button"
+          className={`btn-strike ${isFollowup ? 'is-followup' : ''} ${isCounterStance ? 'is-counter-stance' : ''}`}
+          data-zone="idle"
+          data-charge="idle"
+          disabled={!isCombatActive}
+          onPointerDown={handleStrikePointerDown}
+          onPointerUp={handleStrikePointerUp}
+          onPointerCancel={handleStrikePointerUp}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <span ref={strikeChargeFillRef} className="btn-strike-charge-fill" aria-hidden="true" />
+          <span className="btn-strike-title">
+            {isCounterStance ? '⚠ HOLD FIRE' : (isFollowup ? '⚡ FOLLOW-UP' : '⚔ STRIKE')}
+          </span>
+          <span ref={strikeSubRef} className="btn-strike-sub">
+            {defaultStrikeHint}
+          </span>
+        </button>
+
+        <button
+          ref={counterBtnRef}
+          type="button"
+          className={`btn-counter ${isParryTight ? 'is-parry-tight' : ''}`}
+          data-parry="idle"
+          disabled={!isCombatActive}
+          onPointerDown={handleCounterPointerDown}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <span className="btn-counter-title">
+            <ShieldIcon className="btn-counter-shield-icon" variant="classic" />
+            <span>COUNTER</span>
+          </span>
+          <span className={`parry-state-badge ${isParryTight ? 'is-tight' : 'is-normal'}`}>
+            {isParryTight ? 'TIGHT' : 'NORMAL'}
+          </span>
+          <span ref={counterSubRef} className="btn-counter-sub">
+            {isHeavyClass ? 'Parry (+Shield)' : 'Parry on Flash'}
+          </span>
+        </button>
+      </div>
+
+      {/* 4. Slim XP Progress Strip anchored at bottom */}
       <div className="xp-bar-track">
         <div className="xp-bar-fill" style={{ width: `${xpPct}%` }} />
         <span className="xp-bar-text">
@@ -306,6 +340,10 @@ CombatControls.propTypes = {
   parryLockoutRef: PropTypes.shape({ current: PropTypes.number }),
   chargeStartRef: PropTypes.shape({ current: PropTypes.number }),
   isPaused: PropTypes.bool.isRequired,
+  comboMilestoneFx: PropTypes.shape({
+    id: PropTypes.number.isRequired,
+    milestone: PropTypes.number.isRequired,
+  }),
   onParryStateChange: PropTypes.func,
   onStrikePress: PropTypes.func.isRequired,
   onStrikeRelease: PropTypes.func.isRequired,

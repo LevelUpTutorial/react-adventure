@@ -1,7 +1,7 @@
 /* Center-stage battle arena for mobile & tablet.
- * Renders Hero & Enemy portraits with conflict-free GPU motion/flash/telegraph layers,
- * HP & Shield bars, compact Enemy Archetype badges, Shield Break & Death Shatter FX,
- * Enchantment Swap & Combo Aegis flares, and non-overlapping bottom status banner. */
+ * Enforces strict 50/50 Hero/Enemy symmetry with aligned portraits, integrated dual
+ * HP + Shield/Armor bars, top-left enemy archetype overlay, conflict-free GPU layers,
+ * Shield Break & Death Shatter FX, and non-overlapping bottom status banner. */
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import PropTypes from 'prop-types';
 import {
@@ -13,9 +13,10 @@ import {
 import { STUN_RULES } from '../data/constants.js';
 import { ENCHANTMENT_LIST } from '../data/enchantments.js';
 import { getEnemyImage } from '../data/enemies.js';
-import { ARCHETYPE_FLURRY, getEnemyArchetype } from '../data/enemyArchetypes.js';
+import { getEnemyArchetype } from '../data/enemyArchetypes.js';
 import { RARITY_META } from '../data/items.js';
-import { getEnemyChillSlowPct, isEnemyBrittle } from '../engine/combat.js';
+import { computeDualBarSegments } from '../engine/combatHud.js';
+import ShieldIcon from './ShieldIcon.jsx';
 
 const SHIELD_SHARDS = Object.freeze([
   { id: 0, angle: '-150deg', dist: '64px', rot: '-42deg', delay: '0ms' },
@@ -111,11 +112,8 @@ export default function CombatArena({
 
   const { hero, active_enemy: enemy } = gameState;
   const heroHp = Math.ceil(Math.max(0, hero.health));
-  const heroHpPct = Math.max(0, Math.min(100, (heroHp / heroStats.health_full) * 100));
   const heroShield = Math.round(Math.max(0, hero.shield || 0));
-  const heroShieldPct = heroStats.shield_max > 0
-    ? Math.max(0, Math.min(100, (heroShield / heroStats.shield_max) * 100))
-    : 0;
+  const heroBar = computeDualBarSegments(heroHp, heroStats.health_full, heroShield);
 
   const heroArmorRarity = hero.armor?.itemRarity || 'common';
   const heroSprite = hero.isInCombat
@@ -155,19 +153,8 @@ export default function CombatArena({
   }, [enemyAnimId]);
 
   const enemyHp = enemy ? Math.ceil(Math.max(0, enemy.health)) : 0;
-  const enemyHpPct = enemy && enemy.health_full > 0
-    ? Math.max(0, Math.min(100, (enemyHp / enemy.health_full) * 100))
-    : 0;
   const enemyShield = enemy ? Math.ceil(Math.max(0, enemy.shield || 0)) : 0;
-  const enemyShieldFull = enemy ? Math.max(1, enemy.shield_full || 1) : 1;
-  const enemyShieldPct = enemyShield > 0
-    ? Math.max(0, Math.min(100, (enemyShield / enemyShieldFull) * 100))
-    : 0;
-
-  const chillPct = getEnemyChillSlowPct(enemy);
-  const enemyBrittle = isEnemyBrittle(enemy);
-  const burnTicks = enemy?.burn_ticks || 0;
-  const burnStacks = burnTicks > 0 ? Math.max(1, enemy?.burn_stacks || 1) : 0;
+  const enemyBar = computeDualBarSegments(enemyHp, enemy?.health_full || 1, enemyShield);
   const isStunImmune = Boolean(
     enemy && (
       (enemy.stun_immune_cycles || 0) > 0
@@ -192,27 +179,35 @@ export default function CombatArena({
 
   return (
     <div ref={arenaRef} className={`battle-arena ${shakeClass}`}>
-      {/* Hero Fighter Column */}
+      {/* Hero Fighter Column (Strict Left 50%) */}
       <div className="fighter-card hero-side">
         <div className="fighter-header">
           <span className="fighter-name">{hero.name}</span>
           <span className="fighter-lvl">Lv {hero.level}</span>
         </div>
 
-        <div className="hp-bar-track">
-          <div className="hp-bar-fill hero-hp" style={{ width: `${heroHpPct}%` }} />
-          {heroShield > 0 && (
-            <div className="hp-bar-shield-overlay" style={{ width: `${heroShieldPct}%` }} />
-          )}
+        <div
+          className="hp-bar-track"
+          title={heroShield > 0
+            ? `HP ${heroHp}/${heroStats.health_full} + ${heroShield} Shield`
+            : `HP ${heroHp}/${heroStats.health_full}`}
+        >
+          <div className="hp-bar-segments" aria-hidden="true">
+            <div className="hp-bar-fill hero-hp" style={{ width: `${heroBar.hpPct}%` }} />
+            {heroBar.hasShield && (
+              <div className="hp-bar-shield-fill hero-shield" style={{ width: `${heroBar.shieldPct}%` }} />
+            )}
+          </div>
           <span className="hp-bar-text">
-            {heroHp}/{heroStats.health_full}
-            {heroShield > 0 ? ` +🛡${heroShield}` : ''}
-          </span>
-        </div>
-
-        <div className="hero-role-row">
-          <span className="hero-role-pill">
-            {heroStats.archetypeTitle}{heroStats.roleTag ? ` · ${heroStats.roleTag}` : ''}
+            <span>{heroHp}/{heroStats.health_full}</span>
+            {heroShield > 0 && (
+              <span className="hp-bar-shield-suffix">
+                {' + '}
+                <ShieldIcon className="hp-bar-shield-icon" variant="classic" />
+                {' '}
+                {heroShield}
+              </span>
+            )}
           </span>
         </div>
 
@@ -300,10 +295,13 @@ export default function CombatArena({
         </div>
       </div>
 
-      {/* VS Divider */}
-      <div className="vs-badge" aria-hidden="true">VS</div>
+      {/* Center Vertical Divider & Portrait-Centered VS Badge */}
+      <div className="arena-center-divider" aria-hidden="true">
+        <span className="arena-divider-line" />
+        <div className="vs-badge">VS</div>
+      </div>
 
-      {/* Enemy Fighter Column */}
+      {/* Enemy Fighter Column (Strict Right 50%) */}
       <div className="fighter-card enemy-side">
         {enemy && archMeta ? (
           <>
@@ -314,79 +312,29 @@ export default function CombatArena({
               <span className="fighter-lvl">Lv {enemy.level}</span>
             </div>
 
-            <div className="hp-bar-track">
-              <div className="hp-bar-fill enemy-hp" style={{ width: `${enemyHpPct}%` }} />
-              <span className="hp-bar-text">{enemyHp} / {enemy.health_full}</span>
-            </div>
-
-            {/* Armored Enemy Shield Bar */}
-            {enemyShield > 0 && (
-              <div className="enemy-shield-track" title="50% damage reduction until broken (Fire pierces 30% HP & deals 75% to shield)">
-                <div className="enemy-shield-fill" style={{ width: `${enemyShieldPct}%` }} />
-                <span className="enemy-shield-text">🛡 {enemyShield} / {enemy.shield_full} (-50% DMG)</span>
-              </div>
-            )}
-
-            {/* Compact Enemy Status & Archetype Row */}
-            <div className="enemy-archetype-row">
-              <div className="enemy-status-badges">
-                {chillPct > 0 && (
-                  <span
-                    className={enemyBrittle ? 'enemy-brittle-badge' : 'enemy-slow-badge'}
-                    title={enemyBrittle
-                      ? 'Brittle: -40% enemy speed & +20% bonus damage from all sources'
-                      : `Chilled: -${chillPct}% enemy attack speed`}
-                  >
-                    {enemyBrittle ? '❄️ BRITTLE +20%' : `❄️ -${chillPct}%`}
-                  </span>
-                )}
-
-                <span
-                  className="enemy-archetype-badge"
-                  style={{ '--arch-color': archMeta.color, '--arch-bg': archMeta.bg }}
-                  title={archMeta.shortHint}
-                >
-                  {archMeta.badge}
-                  {enemy.enraged ? ' · P2' : ''}
-                </span>
-
-                {burnTicks > 0 && (
-                  <span className="enemy-burn-badge" title={`Burning: ${burnStacks} stacks (${burnTicks}s), ignores shields`}>
-                    🔥×{burnStacks} {burnTicks}s
-                  </span>
-                )}
-
-                {isStunImmune && (
-                  <span
-                    className="enemy-stun-immune-badge"
-                    title={(enemy.stun_count || 0) >= STUN_RULES.MAX_STUNS_PER_ENCOUNTER
-                      ? 'Stun cap reached for this encounter'
-                      : 'Stun immune until enemy finishes a swing'}
-                  >
-                    ⚡ IMMUNE
-                  </span>
-                )}
-
-                {enemy.heavy_attack_next && (
-                  <span
-                    className="enemy-heavy-warn"
-                    title={isStunImmune ? 'Heavy Slam incoming — Parry!' : 'Heavy Slam channeling — Strike with ⚡ Lightning to interrupt!'}
-                  >
-                    {isStunImmune ? '💥 HEAVY' : '💥 HEAVY · ⚡ STUN'}
-                  </span>
+            <div
+              className="hp-bar-track"
+              title={enemyShield > 0
+                ? `HP ${enemyHp} / ${enemy.health_full} + ${enemyShield} Armor (50% Dmg Red. until broken — Fire pierces 30% HP & deals 75% to armor)`
+                : `HP ${enemyHp} / ${enemy.health_full}`}
+            >
+              <div className="hp-bar-segments" aria-hidden="true">
+                <div className="hp-bar-fill enemy-hp" style={{ width: `${enemyBar.hpPct}%` }} />
+                {enemyBar.hasShield && (
+                  <div className="hp-bar-shield-fill enemy-armor" style={{ width: `${enemyBar.shieldPct}%` }} />
                 )}
               </div>
-
-              {enemy.archetype === ARCHETYPE_FLURRY && (
-                <span className="flurry-pips" title="Rapid multi-beat flurry">
-                  {Array.from({ length: enemy.flurry_max_beats || 2 }).map((_, idx) => (
-                    <span
-                      key={idx}
-                      className={`flurry-pip ${idx >= (enemy.flurry_beat || 0) ? 'is-live' : 'is-spent'}`}
-                    />
-                  ))}
-                </span>
-              )}
+              <span className="hp-bar-text">
+                <span>{enemyHp} / {enemy.health_full}</span>
+                {enemyShield > 0 && (
+                  <span className="hp-bar-shield-suffix">
+                    {' + '}
+                    <ShieldIcon className="hp-bar-shield-icon" variant="classic" />
+                    {' '}
+                    {enemyShield}
+                  </span>
+                )}
+              </span>
             </div>
 
             <div
@@ -416,6 +364,16 @@ export default function CombatArena({
                     />
                   )}
                 </div>
+
+                {/* Top-Left Archetype Badge Overlay ONLY (no debuffs or burn timers on portrait) */}
+                <span
+                  className="enemy-archetype-overlay"
+                  style={{ '--arch-color': archMeta.color, '--arch-bg': archMeta.bg }}
+                  title={archMeta.shortHint}
+                >
+                  {archMeta.badge}
+                  {enemy.enraged ? ' · P2' : ''}
+                </span>
 
                 {/* Armored Enemy Shield Shatter Plates */}
                 {fx.shieldBreakFx && (
