@@ -247,8 +247,14 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
         show={modals.showUpgradeModal}
         level={gameState.hero.level}
         remainingPicks={modals.pendingUpgrades}
+        hero={gameState.hero}
         upgrades={modals.upgradeOptions}
+        rerollsLeft={modals.levelupRerollsLeft}
+        canReroll={modals.canRerollUpgrades}
         onChoose={actions.handleChooseUpgrade}
+        onPickStart={actions.handleUpgradePickStart}
+        onReroll={actions.handleRerollUpgrades}
+        onRerollStart={actions.handleUpgradeRerollStart}
       />
 
       <ChestRevealOverlay

@@ -10,6 +10,11 @@ import {
   GENDER_FEMALE,
   GENDER_MALE,
   HERO_ARCHETYPES,
+  LEVELUP_EMPOWERED_CHANCE,
+  LEVELUP_EMPOWERED_MILESTONE_INTERVAL,
+  LEVELUP_EMPOWERED_MULT,
+  LEVELUP_HEAL_RATIO,
+  LEVELUP_REROLLS_PER_ACT,
   MAX_CRIT_CHANCE,
   MAX_DAMAGE_REDUCTION,
   MAX_EVADE_CHANCE,
@@ -286,6 +291,25 @@ export function buildMechanicsGuide(sources = {}) {
   ].join(' / ');
   const inputGuardMs = numOr(c ? c.RUN_SUMMARY_INPUT_GUARD_MS : RUN_SUMMARY_INPUT_GUARD_MS, 600);
 
+  const empoweredChancePct = Math.round(
+    numOr(c ? c.LEVELUP_EMPOWERED_CHANCE : LEVELUP_EMPOWERED_CHANCE, 0.15) * 100,
+  );
+  const empoweredInterval = numOr(
+    c ? c.LEVELUP_EMPOWERED_MILESTONE_INTERVAL : LEVELUP_EMPOWERED_MILESTONE_INTERVAL,
+    5,
+  );
+  const empoweredMult = numOr(
+    c ? c.LEVELUP_EMPOWERED_MULT : LEVELUP_EMPOWERED_MULT,
+    2,
+  );
+  const rerollsPerAct = numOr(
+    c ? c.LEVELUP_REROLLS_PER_ACT : LEVELUP_REROLLS_PER_ACT,
+    1,
+  );
+  const levelUpHealPct = Math.round(
+    numOr(c ? c.LEVELUP_HEAL_RATIO : LEVELUP_HEAL_RATIO, 0.2) * 100,
+  );
+
   const fireMeta = enchMap?.[ID_FIRE] || { icon: '🔥', label: 'Fire', accent: '#f97316' };
   const iceMeta = enchMap?.[ID_ICE] || { icon: '❄️', label: 'Ice', accent: '#38bdf8' };
   const lightningMeta = enchMap?.[ID_LIGHTNING] || { icon: '⚡', label: 'Lightning', accent: '#facc15' };
@@ -477,6 +501,13 @@ export function buildMechanicsGuide(sources = {}) {
           title: 'Evade & Stat Caps',
           accent: '#38bdf8',
           summary: `Evade (Parry Agility) caps at ${maxEvadePct}%, Damage Reduction caps at ${maxDrPct}%, and Hero Cooldown floors at ${minAttackSpeedMs}ms.`,
+        },
+        {
+          id: 'levelup-boons',
+          badge: `${empoweredMult}× BOONS`,
+          title: 'Level-Up Boons & Reroll',
+          accent: '#facc15',
+          summary: `Level-ups restore +${levelUpHealPct}% Max HP, grant ${rerollsPerAct} free Act Reroll, and roll ${empoweredChancePct}% Golden ${empoweredMult}× Jackpots (guaranteed every ${empoweredInterval} levels).`,
         },
         {
           id: 'run-flow',

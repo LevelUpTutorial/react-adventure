@@ -1,7 +1,17 @@
 /* Pure progression engine: XP curve, level-up rolls, stat allocation/respec,
  * immutable enemy spawning, weighted encounter picking, and boss/story callbacks. */
 import {
+  ATTACK_SPEED_DECREASE,
   CAUSE_OF_DEATH,
+  CRIT_CHANCE_INCREMENT,
+  CRIT_DAMAGE_INCREMENT,
+  DAMAGE_INCREMENT,
+  EVADE_CHANCE_INCREMENT,
+  LEVELUP_EMPOWERED_CHANCE,
+  LEVELUP_EMPOWERED_MILESTONE_INTERVAL,
+  LEVELUP_EMPOWERED_MULT,
+  LEVELUP_HEAL_RATIO,
+  MAX_CRIT_CHANCE,
   MAX_HEALTH_INCREMENT,
   MAX_LEVEL,
   RUN_OUTCOMES,
@@ -40,42 +50,187 @@ import { CITY_ID, getLocationById } from '../data/locations.js';
 import { computeHeroStats, createActiveRun } from './gameStateFactory.js';
 
 export const UPGRADE_POOL = [
-  { key: UPGRADE_DAMAGE, label: UPGRADE_DAMAGE, shortLabel: 'Attack', delta: '+5' },
+  { key: UPGRADE_DAMAGE, label: UPGRADE_DAMAGE, shortLabel: 'Attack', delta: `+${DAMAGE_INCREMENT}` },
   { key: UPGRADE_MAX_HEALTH, label: UPGRADE_MAX_HEALTH, shortLabel: 'Max HP', delta: `+${MAX_HEALTH_INCREMENT}` },
-  { key: UPGRADE_CRIT_CHANCE, label: UPGRADE_CRIT_CHANCE, shortLabel: 'Crit Chance', delta: '+2%' },
-  { key: UPGRADE_CRIT_DAMAGE, label: UPGRADE_CRIT_DAMAGE, shortLabel: 'Crit Damage', delta: '+10%' },
-  { key: UPGRADE_EVADE_CHANCE, label: UPGRADE_EVADE_CHANCE, shortLabel: 'Parry Agility', delta: '+2%' },
-  { key: UPGRADE_ATTACK_SPEED, label: UPGRADE_ATTACK_SPEED, shortLabel: 'Attack Speed', delta: '-20ms' },
+  { key: UPGRADE_CRIT_CHANCE, label: UPGRADE_CRIT_CHANCE, shortLabel: 'Crit Chance', delta: `+${CRIT_CHANCE_INCREMENT}%` },
+  { key: UPGRADE_CRIT_DAMAGE, label: UPGRADE_CRIT_DAMAGE, shortLabel: 'Crit Damage', delta: `+${CRIT_DAMAGE_INCREMENT}%` },
+  { key: UPGRADE_EVADE_CHANCE, label: UPGRADE_EVADE_CHANCE, shortLabel: 'Parry Agility', delta: `+${EVADE_CHANCE_INCREMENT}%` },
+  { key: UPGRADE_ATTACK_SPEED, label: UPGRADE_ATTACK_SPEED, shortLabel: 'Cooldown', delta: `-${ATTACK_SPEED_DECREASE}ms` },
 ];
+
+export function formatUpgradeDelta(statKey, amount = 1) {
+  const mult = Math.max(1, Math.floor(Number(amount) || 1));
+  switch (statKey) {
+    case UPGRADE_DAMAGE:
+      return `+${DAMAGE_INCREMENT * mult}`;
+    case UPGRADE_MAX_HEALTH:
+      return `+${MAX_HEALTH_INCREMENT * mult}`;
+    case UPGRADE_CRIT_CHANCE:
+      return `+${CRIT_CHANCE_INCREMENT * mult}%`;
+    case UPGRADE_CRIT_DAMAGE:
+      return `+${CRIT_DAMAGE_INCREMENT * mult}%`;
+    case UPGRADE_EVADE_CHANCE:
+      return `+${EVADE_CHANCE_INCREMENT * mult}%`;
+    case UPGRADE_ATTACK_SPEED:
+      return `-${ATTACK_SPEED_DECREASE * mult}ms`;
+    default:
+      return `+${mult}`;
+  }
+}
+
+export function getRemainingUpgrades(hero, statKey) {
+  const limit = UPGRADE_LIMITS[statKey] || 0;
+  const current = hero?.upgradeCounts?.[statKey] || 0;
+  return Math.max(0, limit - current);
+}
+
+export function getEligibleUpgradeCount(hero) {
+  return UPGRADE_POOL.filter((opt) => getRemainingUpgrades(hero, opt.key) > 0).length;
+}
 
 export function calculateXpToLevelUp(currentLevel) {
   return Math.ceil(XP_TO_LEVEL2 * Math.pow(currentLevel, XP_SCALING));
 }
 
-export function rollLevelUpChoices(hero, count = OPTIONS_PER_LEVELUP) {
-  const available = UPGRADE_POOL.filter(
-    (opt) => (hero.upgradeCounts[opt.key] || 0) < UPGRADE_LIMITS[opt.key],
-  );
-  const shuffled = [...available];
-  for (let i = shuffled.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+function assignEmpoweredRolls(hero, pickedPool, levelOverride) {
+  const heroLevel = Number(levelOverride ?? hero?.level ?? 0);
+  const isMilestoneLevel = heroLevel > 0 && heroLevel % LEVELUP_EMPOWERED_MILESTONE_INTERVAL === 0;
+
+  const rolled = pickedPool.map((opt) => {
+    const remaining = getRemainingUpgrades(hero, opt.key);
+    const canEmpower = remaining >= LEVELUP_EMPOWERED_MULT;
+    const isEmpowered = canEmpower && Math.random() < LEVELUP_EMPOWERED_CHANCE;
+    const amount = isEmpowered ? LEVELUP_EMPOWERED_MULT : 1;
+    return {
+      key: opt.key,
+      statKey: opt.key,
+      label: opt.label,
+      shortLabel: opt.shortLabel,
+      delta: formatUpgradeDelta(opt.key, amount),
+      amount,
+      isEmpowered,
+    };
+  });
+
+  if (isMilestoneLevel && !rolled.some((choice) => choice.isEmpowered)) {
+    const eligibleIndices = [];
+    for (let i = 0; i < rolled.length; i += 1) {
+      if (getRemainingUpgrades(hero, rolled[i].statKey) >= LEVELUP_EMPOWERED_MULT) {
+        eligibleIndices.push(i);
+      }
+    }
+    if (eligibleIndices.length > 0) {
+      const pickIndex = Math.min(
+        eligibleIndices.length - 1,
+        Math.floor(Math.random() * eligibleIndices.length),
+      );
+      const chosenIdx = eligibleIndices[pickIndex];
+      const target = rolled[chosenIdx];
+      const amount = LEVELUP_EMPOWERED_MULT;
+      rolled[chosenIdx] = {
+        ...target,
+        amount,
+        isEmpowered: true,
+        delta: formatUpgradeDelta(target.statKey, amount),
+      };
+    }
   }
-  return shuffled.slice(0, count);
+
+  return rolled;
 }
 
-export function applyStatUpgrade(hero, upgradeKey, spendUnspentPoint = false) {
+function shufflePool(items) {
+  const shuffled = [...items];
+  for (let i = shuffled.length - 1; i > 0; i -= 1) {
+    const j = Math.min(i, Math.floor(Math.random() * (i + 1)));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+  return shuffled;
+}
+
+export function rollLevelUpChoices(hero, count = OPTIONS_PER_LEVELUP, options = {}) {
+  const available = UPGRADE_POOL.filter((opt) => getRemainingUpgrades(hero, opt.key) > 0);
+  if (available.length === 0 || count <= 0) return [];
+  const picked = shufflePool(available).slice(0, count);
+  return assignEmpoweredRolls(hero, picked, options.level);
+}
+
+export function getLevelUpRerollsLeft(state) {
+  const raw = state?.activeRun?.levelupRerollsLeft;
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 0;
+  return Math.max(0, Math.floor(raw));
+}
+
+export function canRerollLevelUpChoices(state, count = OPTIONS_PER_LEVELUP) {
+  return getLevelUpRerollsLeft(state) > 0 && getEligibleUpgradeCount(state?.hero) > count;
+}
+
+function getChoiceComboSignature(choices) {
+  return [...(choices || [])]
+    .map((c) => c?.statKey || c?.key)
+    .filter(Boolean)
+    .sort()
+    .join('|');
+}
+
+export function rerollLevelUpChoices(state, currentChoices = [], count = OPTIONS_PER_LEVELUP) {
+  if (!canRerollLevelUpChoices(state, count)) {
+    return { nextState: state, choices: currentChoices, didReroll: false };
+  }
+
+  const prevSignature = getChoiceComboSignature(currentChoices);
+  const prevKeys = new Set((currentChoices || []).map((c) => c?.statKey || c?.key).filter(Boolean));
+
+  let nextChoices = null;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const candidate = rollLevelUpChoices(state.hero, count);
+    if (!prevSignature || getChoiceComboSignature(candidate) !== prevSignature) {
+      nextChoices = candidate;
+      break;
+    }
+  }
+
+  if (!nextChoices) {
+    const available = UPGRADE_POOL.filter((opt) => getRemainingUpgrades(state.hero, opt.key) > 0);
+    const freshEntries = available.filter((opt) => !prevKeys.has(opt.key));
+    const carriedEntries = shufflePool(available.filter((opt) => prevKeys.has(opt.key)));
+    const forcedPool = [freshEntries[0], ...carriedEntries.slice(0, Math.max(0, count - 1))];
+    nextChoices = assignEmpoweredRolls(state.hero, shufflePool(forcedPool));
+  }
+
+  const nextState = {
+    ...state,
+    activeRun: {
+      ...state.activeRun,
+      levelupRerollsLeft: Math.max(0, getLevelUpRerollsLeft(state) - 1),
+    },
+  };
+
+  return {
+    nextState,
+    choices: nextChoices,
+    didReroll: true,
+  };
+}
+
+export function applyStatUpgrade(hero, upgradeKey, spendUnspentPoint = false, amount = 1) {
   const currentCount = hero.upgradeCounts[upgradeKey] || 0;
-  if (currentCount >= UPGRADE_LIMITS[upgradeKey]) return hero;
-  if (spendUnspentPoint && hero.unspent_points <= 0) return hero;
+  const limit = UPGRADE_LIMITS[upgradeKey];
+  if (limit === undefined || currentCount >= limit) return hero;
+
+  const requested = Math.max(1, Math.floor(Number(amount) || 1));
+  const maxByLimit = limit - currentCount;
+  const maxByPoints = spendUnspentPoint ? Math.max(0, hero.unspent_points || 0) : requested;
+  const applied = Math.min(requested, maxByLimit, maxByPoints);
+  if (applied <= 0) return hero;
 
   const prevStats = computeHeroStats(hero);
   const updatedHero = {
     ...hero,
-    unspent_points: spendUnspentPoint ? hero.unspent_points - 1 : hero.unspent_points,
+    unspent_points: spendUnspentPoint ? hero.unspent_points - applied : hero.unspent_points,
     upgradeCounts: {
       ...hero.upgradeCounts,
-      [upgradeKey]: currentCount + 1,
+      [upgradeKey]: currentCount + applied,
     },
   };
 
@@ -85,6 +240,100 @@ export function applyStatUpgrade(hero, upgradeKey, spendUnspentPoint = false) {
     ...updatedHero,
     health: Math.min(stats.health_full, updatedHero.health + hpGain),
     attack_cooldown: Math.min(updatedHero.attack_cooldown, stats.attack_speed),
+  };
+}
+
+export function computeUpgradePreview(hero, choiceOrKey, amountOverride) {
+  const statKey = typeof choiceOrKey === 'string'
+    ? choiceOrKey
+    : (choiceOrKey?.statKey || choiceOrKey?.key);
+  const amount = Math.max(
+    1,
+    Math.floor(Number(amountOverride ?? (typeof choiceOrKey === 'object' ? choiceOrKey?.amount : 1)) || 1),
+  );
+
+  const beforeStats = computeHeroStats(hero);
+  const afterHero = applyStatUpgrade(hero, statKey, false, amount);
+  const afterStats = computeHeroStats(afterHero);
+
+  const currentCount = hero?.upgradeCounts?.[statKey] || 0;
+  const limit = UPGRADE_LIMITS[statKey] || 0;
+  const nextCount = afterHero?.upgradeCounts?.[statKey] || currentCount;
+  const hitsCap = limit > 0 && nextCount >= limit;
+  const capText = hitsCap ? `${currentCount}/${limit} → MAX!` : null;
+
+  let beforeValue = 0;
+  let afterValue = 0;
+  let unit = '';
+  let transitionText = '';
+  let critOverflowGain = 0;
+  let overflowHint = null;
+
+  switch (statKey) {
+    case UPGRADE_DAMAGE:
+      beforeValue = beforeStats.attack;
+      afterValue = afterStats.attack;
+      transitionText = `${beforeValue} → ${afterValue}`;
+      break;
+    case UPGRADE_MAX_HEALTH:
+      beforeValue = beforeStats.health_full;
+      afterValue = afterStats.health_full;
+      transitionText = `${beforeValue} → ${afterValue}`;
+      break;
+    case UPGRADE_CRIT_CHANCE: {
+      beforeValue = beforeStats.crit_chance;
+      afterValue = afterStats.crit_chance;
+      unit = '%';
+      critOverflowGain = Math.round(
+        (afterStats.crit_overflow_damage - beforeStats.crit_overflow_damage) * 100,
+      ) / 100;
+      if (critOverflowGain > 0) {
+        overflowHint = `+${critOverflowGain}% Crit Dmg`;
+      }
+      if (beforeValue >= MAX_CRIT_CHANCE && critOverflowGain > 0) {
+        transitionText = `${beforeStats.crit_damage}% → ${afterStats.crit_damage}%`;
+      } else {
+        transitionText = `${beforeValue}% → ${afterValue}%`;
+      }
+      break;
+    }
+    case UPGRADE_CRIT_DAMAGE:
+      beforeValue = beforeStats.crit_damage;
+      afterValue = afterStats.crit_damage;
+      unit = '%';
+      transitionText = `${beforeValue}% → ${afterValue}%`;
+      break;
+    case UPGRADE_EVADE_CHANCE:
+      beforeValue = beforeStats.evade_chance;
+      afterValue = afterStats.evade_chance;
+      unit = '%';
+      transitionText = `${beforeValue}% → ${afterValue}%`;
+      break;
+    case UPGRADE_ATTACK_SPEED:
+      beforeValue = beforeStats.attack_speed;
+      afterValue = afterStats.attack_speed;
+      unit = 'ms';
+      transitionText = `${beforeValue} → ${afterValue}ms`;
+      break;
+    default:
+      transitionText = '';
+      break;
+  }
+
+  return {
+    statKey,
+    amount,
+    beforeValue,
+    afterValue,
+    unit,
+    currentCount,
+    nextCount,
+    limit,
+    hitsCap,
+    capText,
+    transitionText,
+    critOverflowGain,
+    overflowHint,
   };
 }
 
@@ -128,7 +377,7 @@ export function awardExperience(hero, xpAmount) {
 
   const stats = computeHeroStats(hero);
   // Persistent HP across gauntlet fights: leveling up grants a +20% Max HP second-wind boost instead of erasing attrition
-  const levelUpHeal = levelsGained > 0 ? Math.round(stats.health_full * 0.2 * levelsGained) : 0;
+  const levelUpHeal = levelsGained > 0 ? Math.round(stats.health_full * LEVELUP_HEAL_RATIO * levelsGained) : 0;
   return {
     hero: {
       ...hero,
@@ -423,8 +672,11 @@ export function syncActiveRun(state, { encounterStep, combo } = {}) {
   const meta = ACT_GAUNTLET_META[actId];
   const total = meta?.total || state.gauntlet?.total || GAUNTLET_TOTAL_ENCOUNTERS;
   const baseRun = state.activeRun && state.activeRun.actId === actId
-    ? state.activeRun
-    : createActiveRun(actId, state.gauntlet?.step || 0);
+    ? {
+      ...state.activeRun,
+      levelupRerollsLeft: getLevelUpRerollsLeft(state),
+    }
+    : createActiveRun(actId, state.gauntlet?.step || 0, { levelupRerollsLeft: 0 });
 
   const stepCandidate = encounterStep !== undefined ? encounterStep : (state.gauntlet?.step || 0);
   const nextHighest = Math.min(total, Math.max(baseRun.highestEncounter || 0, stepCandidate || 0));
@@ -451,8 +703,11 @@ export function recordRunEquippedUpgrade(state, item) {
   if (!actId) return state;
 
   const baseRun = state.activeRun && state.activeRun.actId === actId
-    ? state.activeRun
-    : createActiveRun(actId, state.gauntlet?.step || 0);
+    ? {
+      ...state.activeRun,
+      levelupRerollsLeft: getLevelUpRerollsLeft(state),
+    }
+    : createActiveRun(actId, state.gauntlet?.step || 0, { levelupRerollsLeft: 0 });
 
   const nextUpgradesBySlot = {
     ...(baseRun.equippedUpgradesBySlot || {}),

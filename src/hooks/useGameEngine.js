@@ -45,11 +45,14 @@ import {
 import { equipItemOnHero } from '../engine/loot.js';
 import {
   applyStatUpgrade,
+  canRerollLevelUpChoices,
   createActiveEnemy,
   enterAct,
   getActGauntletMeta,
+  getLevelUpRerollsLeft,
   recordRunEquippedUpgrade,
   refundStatUpgrade,
+  rerollLevelUpChoices,
   resolveNextGauntletEncounter,
   retreatWithRunSummary,
   returnToCity,
@@ -89,6 +92,7 @@ import {
   playShieldShatterFeedback,
   playSkillFeedback,
   playUpgradeConfirmFeedback,
+  playUpgradeRerollFeedback,
   resetLowHpPulseCooldown,
   setMusicMuted,
   setSfxMuted,
@@ -178,6 +182,8 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
   const [screenShake, setScreenShake] = useState(null);
   const [timingBanner, setTimingBanner] = useState(null);
 
+  const upgradeOptionsRef = useRef(upgradeOptions);
+  upgradeOptionsRef.current = upgradeOptions;
   const chestRevealRef = useRef(chestReveal);
   chestRevealRef.current = chestReveal;
   const chestAutoOpenTimerRef = useRef(null);
@@ -190,6 +196,8 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
   );
 
   const showUpgradeModal = Boolean(pendingUpgrades > 0 && !activeStory && !isDeathAnimating);
+  const levelupRerollsLeft = getLevelUpRerollsLeft(gameState);
+  const canRerollUpgrades = canRerollLevelUpChoices(gameState);
   const showChestReveal = canDisplayChestReveal({
     chestReveal,
     activeStory,
@@ -1222,7 +1230,13 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
   // Roll level-up choices whenever pendingUpgrades becomes > 0 and no options are open yet
   useEffect(() => {
     if (pendingUpgrades > 0 && upgradeOptions.length === 0) {
-      setUpgradeOptions(rollLevelUpChoices(stateRef.current.hero));
+      const rolled = rollLevelUpChoices(stateRef.current.hero);
+      if (rolled.length > 0) {
+        upgradeOptionsRef.current = rolled;
+        setUpgradeOptions(rolled);
+      } else {
+        setPendingUpgrades(0);
+      }
     }
   }, [pendingUpgrades, upgradeOptions.length]);
 
@@ -1817,23 +1831,58 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     saveGameState(nextState);
   }, [activeStory, commitState]);
 
-  const handleChooseUpgrade = useCallback((upgradeKey) => {
+  const handleUpgradePickStart = useCallback((choice) => {
+    playUpgradeConfirmFeedback({ isEmpowered: Boolean(choice?.isEmpowered) });
+  }, []);
+
+  const handleChooseUpgrade = useCallback((choiceOrKey, { audioPlayed = false } = {}) => {
+    const upgradeKey = typeof choiceOrKey === 'string'
+      ? choiceOrKey
+      : (choiceOrKey?.statKey || choiceOrKey?.key);
+    const amount = typeof choiceOrKey === 'object' ? (choiceOrKey?.amount || 1) : 1;
+    const isEmpowered = typeof choiceOrKey === 'object' ? Boolean(choiceOrKey?.isEmpowered) : false;
+
     const cur = stateRef.current;
-    const updatedHero = applyStatUpgrade(cur.hero, upgradeKey, false);
+    const updatedHero = applyStatUpgrade(cur.hero, upgradeKey, false, amount);
     const nextState = { ...cur, hero: updatedHero };
-    playUpgradeConfirmFeedback();
+    if (!audioPlayed) {
+      playUpgradeConfirmFeedback({ isEmpowered });
+    }
     commitState(nextState);
 
     setPendingUpgrades((prev) => {
       const remaining = Math.max(0, prev - 1);
       if (remaining > 0) {
-        setUpgradeOptions(rollLevelUpChoices(updatedHero));
-      } else {
-        setUpgradeOptions([]);
-        saveGameState(nextState);
+        const nextChoices = rollLevelUpChoices(updatedHero);
+        if (nextChoices.length > 0) {
+          upgradeOptionsRef.current = nextChoices;
+          setUpgradeOptions(nextChoices);
+          return remaining;
+        }
       }
-      return remaining;
+      upgradeOptionsRef.current = [];
+      setUpgradeOptions([]);
+      saveGameState(nextState);
+      return 0;
     });
+  }, [commitState]);
+
+  const handleUpgradeRerollStart = useCallback(() => {
+    playUpgradeRerollFeedback();
+  }, []);
+
+  const handleRerollUpgrades = useCallback(({ audioPlayed = false } = {}) => {
+    const cur = stateRef.current;
+    const { nextState, choices, didReroll } = rerollLevelUpChoices(cur, upgradeOptionsRef.current);
+    if (!didReroll) return false;
+    if (!audioPlayed) {
+      playUpgradeRerollFeedback();
+    }
+    upgradeOptionsRef.current = choices;
+    setUpgradeOptions(choices);
+    commitState(nextState);
+    saveGameState(nextState);
+    return true;
   }, [commitState]);
 
   const handleAllocateStat = useCallback((upgradeKey) => {
@@ -2015,6 +2064,8 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
       pendingUpgrades,
       upgradeOptions,
       showUpgradeModal,
+      levelupRerollsLeft,
+      canRerollUpgrades,
       chestReveal,
       showChestReveal,
       pendingLoot,
@@ -2039,6 +2090,9 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
       handleFinalizeReturnToCity,
       handleCloseStory,
       handleChooseUpgrade,
+      handleUpgradePickStart,
+      handleRerollUpgrades,
+      handleUpgradeRerollStart,
       handleAllocateStat,
       handleRefundStat,
       handleCloseInventory,

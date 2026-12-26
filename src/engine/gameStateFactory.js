@@ -5,6 +5,7 @@ import {
   DEFAULT_NAME,
   DEFAULT_GENDER,
   HERO_ARCHETYPES,
+  LEVELUP_REROLLS_PER_ACT,
   SAVE_COMPATIBILITY,
   XP_TO_LEVEL2,
   MIN_ATTACK_SPEED,
@@ -32,15 +33,23 @@ import { aggregateEquippedAffixes } from '../data/affixes.js';
 import { ACT_ENCOUNTERS, getActGauntletMeta } from '../data/encounters.js';
 import { CITY_ID } from '../data/locations.js';
 
-export function createActiveRun(actId, initialStep = 0) {
+export function createActiveRun(
+  actId,
+  initialStep = 0,
+  { levelupRerollsLeft = LEVELUP_REROLLS_PER_ACT } = {},
+) {
   if (!actId || actId === CITY_ID) return null;
   const total = getActGauntletMeta(actId).total;
   const highestEncounter = Math.min(total, Math.max(0, Number(initialStep) || 0));
+  const rerolls = typeof levelupRerollsLeft === 'number' && Number.isFinite(levelupRerollsLeft)
+    ? Math.max(0, Math.floor(levelupRerollsLeft))
+    : 0;
   return {
     actId,
     highestEncounter,
     peakCombo: 0,
     equippedUpgradesBySlot: {},
+    levelupRerollsLeft: rerolls,
   };
 }
 

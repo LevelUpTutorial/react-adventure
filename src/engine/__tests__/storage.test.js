@@ -18,6 +18,7 @@ import {
   recordRunEquippedUpgrade,
   retreatWithRunSummary,
   returnToCity,
+  rollLevelUpChoices,
   stageRunSummary,
   syncActiveRun,
 } from '@/engine/progression.js';
@@ -205,6 +206,8 @@ describe('storage', () => {
     const cityReset = returnToCity(defeatSummaryState);
 
     const chestState = createChestRevealState(progressed.hero, epicSword);
+    const level5Hero = { ...progressed.hero, level: 5 };
+    const rolledChoices = rollLevelUpChoices(level5Hero);
 
     for (const state of [
       male,
@@ -216,19 +219,22 @@ describe('storage', () => {
       retreatSummaryState,
       cityReset,
       chestState,
+      rolledChoices,
     ]) {
       assertNoNonSerializableArtifacts(state);
       expect(JSON.parse(JSON.stringify(state))).toEqual(state);
     }
   });
 
-  it('migrates legacy v3 saves cleanly on loadGameState (none->Fire, 10->15/20 gauntlet totals, enemy statuses, stat clamps)', () => {
+  it('migrates legacy v3 saves cleanly on loadGameState (none->Fire, 10->15/20 gauntlet totals, missing rerolls->0, enemy statuses, stat clamps)', () => {
     const legacyAct2 = createInitialGameState('Alden', GENDER_MALE, 'act2');
     legacyAct2.hero.current_enchantment = ID_NONE;
     legacyAct2.hero.health = 9999;
     legacyAct2.hero.shield = 9999;
     legacyAct2.hero.attack_cooldown = 9999;
     legacyAct2.gauntlet = { actId: 'act2', step: 6, total: 10 };
+    // Simulate older v3 save where activeRun had no levelupRerollsLeft field
+    delete legacyAct2.activeRun.levelupRerollsLeft;
     legacyAct2.active_enemy = {
       ...createActiveEnemy('WILD_BOAR'),
       burn_ticks: 3,
@@ -244,6 +250,7 @@ describe('storage', () => {
     expect(loaded.hero.shield).toBe(270);
     expect(loaded.hero.attack_cooldown).toBe(1540);
     expect(loaded.gauntlet).toEqual({ actId: 'act2', step: 6, total: 15 });
+    expect(loaded.activeRun.levelupRerollsLeft).toBe(0);
     expect(loaded.active_enemy.burn_stacks).toBe(1);
     expect(loaded.active_enemy.status).toEqual({
       slowed: 600,
@@ -253,7 +260,7 @@ describe('storage', () => {
     });
     assertNoNonSerializableArtifacts(loaded);
 
-    // Preserves Ice/Lightning enchantments, upgrades Act 8 total to 20, and normalizes brittle stacks
+    // Preserves Ice/Lightning enchantments, upgrades Act 8 total to 20, preserves valid rerolls, and normalizes brittle stacks
     const legacyAct8 = createInitialGameState('Lyra', GENDER_FEMALE, 'act8');
     legacyAct8.hero.current_enchantment = ID_ICE;
     legacyAct8.gauntlet = { actId: 'act8', step: 25, total: 10 };
@@ -266,6 +273,7 @@ describe('storage', () => {
     const migratedAct8 = migrateGameState(legacyAct8);
     expect(migratedAct8.hero.current_enchantment).toBe(ID_ICE);
     expect(migratedAct8.gauntlet).toEqual({ actId: 'act8', step: 20, total: 20 });
+    expect(migratedAct8.activeRun.levelupRerollsLeft).toBe(1);
     expect(migratedAct8.active_enemy.burn_stacks).toBe(0);
     expect(migratedAct8.active_enemy.status).toEqual({
       slowed: 400,

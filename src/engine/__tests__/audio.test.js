@@ -782,9 +782,20 @@ describe('procedural Web Audio engine & multi-voice fantasy sequencer (src/engin
     audio.playRunOutcomeFeedback('unknown');
     audio.stopMusic();
 
-    // Level-up & stat upgrade confirmation
+    // Level-up, standard vs Empowered 2x stat upgrade confirmation, and Reroll card-shuffle cue
     audio.playLevelUpFeedback();
+    const oscBeforeStdUpgrade = ctx._oscillators.length;
     audio.playUpgradeConfirmFeedback();
+    const stdUpgradeOscCount = ctx._oscillators.length - oscBeforeStdUpgrade;
+
+    const oscBeforeEmpUpgrade = ctx._oscillators.length;
+    audio.playUpgradeConfirmFeedback({ isEmpowered: true });
+    const empUpgradeOscCount = ctx._oscillators.length - oscBeforeEmpUpgrade;
+    expect(empUpgradeOscCount).toBeGreaterThan(stdUpgradeOscCount);
+
+    const oscBeforeReroll = ctx._oscillators.length;
+    audio.playUpgradeRerollFeedback();
+    expect(ctx._oscillators.length - oscBeforeReroll).toBeGreaterThanOrEqual(3);
 
     // Cached noise buffer allocated only once across all calls
     expect(ctx.createBuffer).toHaveBeenCalledOnce();
@@ -825,6 +836,8 @@ describe('procedural Web Audio engine & multi-voice fantasy sequencer (src/engin
       audio.playRunOutcomeFeedback(RUN_OUTCOMES.VICTORY);
       audio.playLevelUpFeedback();
       audio.playUpgradeConfirmFeedback();
+      audio.playUpgradeConfirmFeedback({ isEmpowered: true });
+      audio.playUpgradeRerollFeedback();
       audio.playLowHpPulse(1000);
       audio.playConfettiFirework();
       audio.stopMusic();

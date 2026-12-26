@@ -53,6 +53,7 @@ describe('createInitialGameState', () => {
       highestEncounter: 0,
       peakCombo: 0,
       equippedUpgradesBySlot: {},
+      levelupRerollsLeft: 1,
     });
     expect(state.lastRunSummary).toBeNull();
     expect(state.pity).toEqual({ item: 0, legendary: 0 });
@@ -110,6 +111,7 @@ describe('createInitialGameState', () => {
       highestEncounter: 0,
       peakCombo: 0,
       equippedUpgradesBySlot: {},
+      levelupRerollsLeft: 1,
     });
 
     const act8 = createInitialGameState('Alden', GENDER_MALE, 'act8');
@@ -121,6 +123,9 @@ describe('createInitialGameState', () => {
     expect(createActiveRun('act2', 25).highestEncounter).toBe(15);
     expect(createActiveRun('act8', 25).highestEncounter).toBe(20);
     expect(createActiveRun('act2', -3).highestEncounter).toBe(0);
+    expect(createActiveRun('act2', 0, { levelupRerollsLeft: 0 }).levelupRerollsLeft).toBe(0);
+    expect(createActiveRun('act2', 0, { levelupRerollsLeft: -5 }).levelupRerollsLeft).toBe(0);
+    expect(createActiveRun('act2', 0, { levelupRerollsLeft: Number.NaN }).levelupRerollsLeft).toBe(0);
   });
 
   it('deep-clones random_encounters so mutating state never mutates static ACT_ENCOUNTERS', () => {

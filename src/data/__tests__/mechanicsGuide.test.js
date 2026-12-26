@@ -7,6 +7,11 @@ import {
   GENDER_FEMALE,
   GENDER_MALE,
   HERO_ARCHETYPES,
+  LEVELUP_EMPOWERED_CHANCE,
+  LEVELUP_EMPOWERED_MILESTONE_INTERVAL,
+  LEVELUP_EMPOWERED_MULT,
+  LEVELUP_HEAL_RATIO,
+  LEVELUP_REROLLS_PER_ACT,
   MAX_CRIT_CHANCE,
   MAX_DAMAGE_REDUCTION,
   MAX_EVADE_CHANCE,
@@ -83,6 +88,7 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
       'affix-caps',
       'crit-overflow',
       'stat-caps',
+      'levelup-boons',
       'run-flow',
     ];
 
@@ -206,6 +212,12 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     expect(statCaps).toContain(`${MAX_DAMAGE_REDUCTION}%`);
     expect(statCaps).toContain(`${MIN_ATTACK_SPEED}ms`);
 
+    const levelupBoons = findItem(tabs, 'levelup-boons').summary;
+    expect(levelupBoons).toContain(`+${Math.round(LEVELUP_HEAL_RATIO * 100)}% Max HP`);
+    expect(levelupBoons).toContain(`${LEVELUP_REROLLS_PER_ACT} free Act Reroll`);
+    expect(levelupBoons).toContain(`${Math.round(LEVELUP_EMPOWERED_CHANCE * 100)}% Golden ${LEVELUP_EMPOWERED_MULT}×`);
+    expect(levelupBoons).toContain(`every ${LEVELUP_EMPOWERED_MILESTONE_INTERVAL} levels`);
+
     const runFlow = findItem(tabs, 'run-flow').summary;
     expect(runFlow).toContain(RUN_OUTCOMES.VICTORY);
     expect(runFlow).toContain(RUN_OUTCOMES.DEFEAT);
@@ -227,7 +239,7 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     expect(findItem(tabs, 'class-vanguard').summary).toContain('520 HP');
   });
 
-  it('reflects mocked module-level constant mutations (Aegis, Affix Caps, Evade Cap, Gauntlets)', async () => {
+  it('reflects mocked module-level constant mutations (Aegis, Affix Caps, Evade Cap, Level-Up Boons, Gauntlets)', async () => {
     vi.resetModules();
     vi.doMock('@/data/constants.js', async (importOriginal) => {
       const orig = await importOriginal();
@@ -238,6 +250,11 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
         MAX_CRIT_CHANCE: 90,
         CRIT_OVERFLOW_TO_DAMAGE_RATIO: 2,
         RUN_SUMMARY_INPUT_GUARD_MS: 800,
+        LEVELUP_EMPOWERED_CHANCE: 0.25,
+        LEVELUP_EMPOWERED_MILESTONE_INTERVAL: 4,
+        LEVELUP_EMPOWERED_MULT: 3,
+        LEVELUP_REROLLS_PER_ACT: 2,
+        LEVELUP_HEAL_RATIO: 0.25,
         AFFIX_CAPS: Object.freeze({
           ...orig.AFFIX_CAPS,
           SKILL_REFUND_COST_RATIO: 0.4,
@@ -269,6 +286,10 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     expect(findItem(tabs, 'crit-overflow').summary).toContain('90%');
     expect(findItem(tabs, 'crit-overflow').summary).toContain('1:2');
     expect(findItem(tabs, 'stat-caps').summary).toContain('65%');
+    expect(findItem(tabs, 'levelup-boons').summary).toContain('+25% Max HP');
+    expect(findItem(tabs, 'levelup-boons').summary).toContain('2 free Act Reroll');
+    expect(findItem(tabs, 'levelup-boons').summary).toContain('25% Golden 3×');
+    expect(findItem(tabs, 'levelup-boons').summary).toContain('every 4 levels');
     expect(findItem(tabs, 'run-flow').summary).toContain('800ms');
     expect(findItem(tabs, 'act-gauntlets').summary).toContain('12 / 18');
     expect(findItem(tabs, 'act-gauntlets').summary).toContain('Act 1: 12 (Mini-Boss 6/12, Boss 12/12)');

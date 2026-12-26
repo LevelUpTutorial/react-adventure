@@ -2,6 +2,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   CAUSE_OF_DEATH,
   GENDER_MALE,
+  LEVELUP_EMPOWERED_CHANCE,
+  LEVELUP_EMPOWERED_MILESTONE_INTERVAL,
+  LEVELUP_EMPOWERED_MULT,
+  LEVELUP_REROLLS_PER_ACT,
   MAX_LEVEL,
   MIN_ENEMY_ATTACK_SPEED,
   OPTIONS_PER_LEVELUP,
@@ -21,7 +25,7 @@ import { ENEMIES } from '@/data/enemies.js';
 import { ARCHETYPE_ARMORED, ARCHETYPE_FLURRY, ENEMY_ARCHETYPE_TIMING } from '@/data/enemyArchetypes.js';
 import { ACT_ENCOUNTERS, ACT_GAUNTLET_META, GAUNTLET_TOTAL_ENCOUNTERS } from '@/data/encounters.js';
 import { CITY_ID } from '@/data/locations.js';
-import { createInitialGameState } from '@/engine/gameStateFactory.js';
+import { computeHeroStats, createInitialGameState } from '@/engine/gameStateFactory.js';
 import {
   ON_CLOSE_STORY_REGISTRY,
   RUN_AFTER_ENEMY_REGISTRY,
@@ -30,15 +34,21 @@ import {
   awardExperience,
   buildRunSummary,
   calculateXpToLevelUp,
+  canRerollLevelUpChoices,
   classifyEnemyStrikeCauseOfDeath,
+  computeUpgradePreview,
   createActiveEnemy,
   createEquippedUpgradeSnapshot,
   enterAct,
+  formatUpgradeDelta,
+  getEligibleUpgradeCount,
+  getLevelUpRerollsLeft,
   isActBossEnemy,
   mergeEncounterLists,
   pickWeightedEncounter,
   recordRunEquippedUpgrade,
   refundStatUpgrade,
+  rerollLevelUpChoices,
   resolveNextGauntletEncounter,
   retreatWithRunSummary,
   returnToCity,
@@ -66,20 +76,106 @@ describe('rollLevelUpChoices', () => {
     vi.restoreAllMocks();
   });
 
-  it('returns OPTIONS_PER_LEVELUP distinct choices by default and respects custom count', () => {
-    Math.random.mockReturnValue(0.2);
+  it('returns OPTIONS_PER_LEVELUP distinct JSON-safe choices with { statKey, amount, isEmpowered } and respects custom count', () => {
+    Math.random.mockReturnValue(0.5);
     const { hero } = createInitialGameState('Alden', GENDER_MALE);
 
     const choices = rollLevelUpChoices(hero);
     expect(choices).toHaveLength(OPTIONS_PER_LEVELUP);
     expect(new Set(choices.map((c) => c.key)).size).toBe(OPTIONS_PER_LEVELUP);
+    for (const c of choices) {
+      expect(c.statKey).toBe(c.key);
+      expect(c.amount).toBe(1);
+      expect(c.isEmpowered).toBe(false);
+    }
+    expect(JSON.parse(JSON.stringify(choices))).toEqual(choices);
 
     const allChoices = rollLevelUpChoices(hero, UPGRADE_POOL.length);
     expect(allChoices).toHaveLength(UPGRADE_POOL.length);
+    expect(rollLevelUpChoices(hero, 0)).toEqual([]);
+  });
+
+  it('rolls Empowered 2x choices independently at LEVELUP_EMPOWERED_CHANCE and doubles delta labels', () => {
+    expect(LEVELUP_EMPOWERED_CHANCE).toBe(0.15);
+    expect(LEVELUP_EMPOWERED_MULT).toBe(2);
+    const { hero } = createInitialGameState('Alden', GENDER_MALE);
+
+    // Low RNG (< 0.15) empowers all eligible pillars
+    Math.random.mockReturnValue(0.05);
+    const empoweredAll = rollLevelUpChoices(hero, UPGRADE_POOL.length);
+    expect(empoweredAll.every((c) => c.isEmpowered && c.amount === 2)).toBe(true);
+    expect(empoweredAll.find((c) => c.statKey === UPGRADE_DAMAGE).delta).toBe('+10');
+    expect(empoweredAll.find((c) => c.statKey === UPGRADE_MAX_HEALTH).delta).toBe('+160');
+    expect(empoweredAll.find((c) => c.statKey === UPGRADE_CRIT_CHANCE).delta).toBe('+4%');
+    expect(empoweredAll.find((c) => c.statKey === UPGRADE_CRIT_DAMAGE).delta).toBe('+20%');
+    expect(empoweredAll.find((c) => c.statKey === UPGRADE_EVADE_CHANCE).delta).toBe('+4%');
+    expect(empoweredAll.find((c) => c.statKey === UPGRADE_ATTACK_SPEED).delta).toBe('-40ms');
+    expect(formatUpgradeDelta('UNKNOWN_KEY', 2)).toBe('+2');
+
+    // High RNG (>= 0.15) on non-milestone level produces zero Empowered pillars
+    Math.random.mockReturnValue(0.95);
+    const normalOnly = rollLevelUpChoices({ ...hero, level: 4 });
+    expect(normalOnly.every((c) => !c.isEmpowered && c.amount === 1)).toBe(true);
+  });
+
+  it('guarantees at least 1 Empowered 2x pillar on every 5th hero level whenever any rolled choice has >= 2 remaining', () => {
+    expect(LEVELUP_EMPOWERED_MILESTONE_INTERVAL).toBe(5);
+    const { hero } = createInitialGameState('Alden', GENDER_MALE);
+
+    // Even when individual Empowered rolls all miss (>= 0.15), level 5/10/15 guarantees at least 1 Empowered pillar
+    Math.random.mockReturnValue(0.99);
+    for (const milestoneLevel of [5, 10, 15, 25]) {
+      const rolled = rollLevelUpChoices({ ...hero, level: milestoneLevel });
+      const empowered = rolled.filter((c) => c.isEmpowered);
+      expect(empowered).toHaveLength(1);
+      expect(empowered[0].amount).toBe(LEVELUP_EMPOWERED_MULT);
+      expect(empowered[0].delta).toBe(formatUpgradeDelta(empowered[0].statKey, 2));
+    }
+
+    // Non-milestone levels do not force an Empowered roll
+    const level6 = rollLevelUpChoices({ ...hero, level: 6 });
+    expect(level6.some((c) => c.isEmpowered)).toBe(false);
+  });
+
+  it('excludes stats with < 2 upgrades remaining from Empowered rolls even on level % 5 === 0', () => {
+    Math.random.mockReturnValue(0.01); // would normally empower every choice
+    const { hero } = createInitialGameState('Alden', GENDER_MALE);
+    const nearCapHero = {
+      ...hero,
+      level: 10, // milestone level
+      upgradeCounts: {
+        [UPGRADE_DAMAGE]: UPGRADE_LIMITS[UPGRADE_DAMAGE], // maxed (0 left)
+        [UPGRADE_MAX_HEALTH]: UPGRADE_LIMITS[UPGRADE_MAX_HEALTH], // maxed (0 left)
+        [UPGRADE_CRIT_CHANCE]: UPGRADE_LIMITS[UPGRADE_CRIT_CHANCE], // maxed (0 left)
+        [UPGRADE_CRIT_DAMAGE]: UPGRADE_LIMITS[UPGRADE_CRIT_DAMAGE] - 1, // 1 left -> ineligible
+        [UPGRADE_EVADE_CHANCE]: UPGRADE_LIMITS[UPGRADE_EVADE_CHANCE] - 1, // 9/10 -> 1 left -> ineligible
+        [UPGRADE_ATTACK_SPEED]: UPGRADE_LIMITS[UPGRADE_ATTACK_SPEED] - 1, // 29/30 -> 1 left -> ineligible
+      },
+    };
+
+    const ineligibleRolled = rollLevelUpChoices(nearCapHero);
+    expect(ineligibleRolled).toHaveLength(3);
+    expect(ineligibleRolled.every((c) => !c.isEmpowered && c.amount === 1)).toBe(true);
+
+    // If 1 of the 3 rolled choices has >= 2 remaining on a milestone level, ONLY that eligible choice is promoted
+    Math.random.mockReturnValue(0.99);
+    const oneEligibleHero = {
+      ...nearCapHero,
+      upgradeCounts: {
+        ...nearCapHero.upgradeCounts,
+        [UPGRADE_ATTACK_SPEED]: UPGRADE_LIMITS[UPGRADE_ATTACK_SPEED] - 2, // 28/30 -> 2 left -> eligible!
+      },
+    };
+    const mixedRolled = rollLevelUpChoices(oneEligibleHero);
+    const empowered = mixedRolled.filter((c) => c.isEmpowered);
+    expect(empowered).toHaveLength(1);
+    expect(empowered[0].statKey).toBe(UPGRADE_ATTACK_SPEED);
+    expect(empowered[0].amount).toBe(2);
+    expect(empowered[0].delta).toBe('-40ms');
   });
 
   it('filters out maxed upgrades and returns empty array when all are maxed', () => {
-    Math.random.mockReturnValue(0);
+    Math.random.mockReturnValue(0.5);
     const { hero } = createInitialGameState('Alden', GENDER_MALE);
     const almostMaxed = {
       ...hero,
@@ -128,8 +224,9 @@ describe('applyStatUpgrade & refundStatUpgrade', () => {
     expect(upAspd.unspent_points).toBe(0);
     expect(upAspd.attack_cooldown).toBe(1520);
 
-    // Attempting to spend with 0 unspent_points is a no-op
+    // Attempting to spend with 0 unspent_points or unknown key is a no-op
     expect(applyStatUpgrade(upAspd, UPGRADE_DAMAGE, true)).toBe(upAspd);
+    expect(applyStatUpgrade(upAspd, 'NO_SUCH_STAT', false)).toBe(upAspd);
 
     // Attempting to exceed UPGRADE_LIMITS is a no-op
     const maxedEvade = {
@@ -138,6 +235,42 @@ describe('applyStatUpgrade & refundStatUpgrade', () => {
       upgradeCounts: { ...hero.upgradeCounts, [UPGRADE_EVADE_CHANCE]: UPGRADE_LIMITS[UPGRADE_EVADE_CHANCE] },
     };
     expect(applyStatUpgrade(maxedEvade, UPGRADE_EVADE_CHANCE, true)).toBe(maxedEvade);
+  });
+
+  it('applies Empowered 2x upgrades cleanly, clamps near cap, and round-trips 100% with City refundStatUpgrade', () => {
+    const { hero } = createInitialGameState('Alden', GENDER_MALE);
+    const damaged = { ...hero, health: 200, unspent_points: 0 };
+
+    // Pick a 2x Empowered Max Health boon -> +2 upgrade points, +160 Max HP & current HP
+    const empHp = applyStatUpgrade(damaged, UPGRADE_MAX_HEALTH, false, LEVELUP_EMPOWERED_MULT);
+    expect(empHp.upgradeCounts[UPGRADE_MAX_HEALTH]).toBe(2);
+    expect(empHp.unspent_points).toBe(0);
+    expect(computeHeroStats(empHp).health_full).toBe(416 + 160);
+    expect(empHp.health).toBe(360);
+
+    // Refund both points in City via refundStatUpgrade -> restores 0 count & yields 2 unspent_points
+    const refundedOnce = refundStatUpgrade(empHp, UPGRADE_MAX_HEALTH);
+    expect(refundedOnce.upgradeCounts[UPGRADE_MAX_HEALTH]).toBe(1);
+    expect(refundedOnce.unspent_points).toBe(1);
+
+    const refundedTwice = refundStatUpgrade(refundedOnce, UPGRADE_MAX_HEALTH);
+    expect(refundedTwice.upgradeCounts[UPGRADE_MAX_HEALTH]).toBe(0);
+    expect(refundedTwice.unspent_points).toBe(2);
+    expect(computeHeroStats(refundedTwice).health_full).toBe(416);
+
+    // Reallocate those 2 unspent points onto Attack Speed in City
+    const reallocated = applyStatUpgrade(refundedTwice, UPGRADE_ATTACK_SPEED, true, 2);
+    expect(reallocated.upgradeCounts[UPGRADE_ATTACK_SPEED]).toBe(2);
+    expect(reallocated.unspent_points).toBe(0);
+    expect(computeHeroStats(reallocated).attack_speed).toBe(1500);
+
+    // Clamps cleanly if amount = 2 is applied at 29/30
+    const nearSpeedCap = {
+      ...hero,
+      upgradeCounts: { ...hero.upgradeCounts, [UPGRADE_ATTACK_SPEED]: UPGRADE_LIMITS[UPGRADE_ATTACK_SPEED] - 1 },
+    };
+    const clamped = applyStatUpgrade(nearSpeedCap, UPGRADE_ATTACK_SPEED, false, 2);
+    expect(clamped.upgradeCounts[UPGRADE_ATTACK_SPEED]).toBe(UPGRADE_LIMITS[UPGRADE_ATTACK_SPEED]);
   });
 
   it('refunds upgrades, increments unspent_points, clamps HP down, and no-ops at 0', () => {
@@ -151,6 +284,175 @@ describe('applyStatUpgrade & refundStatUpgrade', () => {
     expect(refunded.upgradeCounts[UPGRADE_MAX_HEALTH]).toBe(0);
     expect(refunded.unspent_points).toBe(1);
     expect(refunded.health).toBe(416);
+  });
+});
+
+describe('computeUpgradePreview', () => {
+  it('computes exact Current -> New transitions via computeHeroStats for all 6 stats (1x and 2x)', () => {
+    const { hero } = createInitialGameState('Alden', GENDER_MALE);
+
+    expect(computeUpgradePreview(hero, { statKey: UPGRADE_DAMAGE, amount: 1 })).toMatchObject({
+      transitionText: '5 → 10',
+      hitsCap: false,
+      capText: null,
+      overflowHint: null,
+    });
+    expect(computeUpgradePreview(hero, { statKey: UPGRADE_DAMAGE, amount: 2 })).toMatchObject({
+      transitionText: '5 → 15',
+      hitsCap: false,
+    });
+    expect(computeUpgradePreview(hero, { statKey: UPGRADE_MAX_HEALTH, amount: 2 })).toMatchObject({
+      transitionText: '416 → 576',
+      hitsCap: false,
+    });
+    expect(computeUpgradePreview(hero, { statKey: UPGRADE_CRIT_CHANCE, amount: 1 })).toMatchObject({
+      transitionText: '26% → 28%',
+      overflowHint: null,
+    });
+    expect(computeUpgradePreview(hero, { statKey: UPGRADE_CRIT_DAMAGE, amount: 2 })).toMatchObject({
+      transitionText: '175% → 195%',
+    });
+    expect(computeUpgradePreview(hero, { statKey: UPGRADE_EVADE_CHANCE, amount: 1 })).toMatchObject({
+      transitionText: '10% → 12%',
+    });
+    expect(computeUpgradePreview(hero, { statKey: UPGRADE_ATTACK_SPEED, amount: 1 })).toMatchObject({
+      transitionText: '1540 → 1520ms',
+      hitsCap: false,
+    });
+    expect(computeUpgradePreview(hero, 'UNKNOWN_KEY').transitionText).toBe('');
+  });
+
+  it('flags MAX! cap hits and computes Crit Chance overflow -> Crit Damage conversion accurately', () => {
+    const { hero } = createInitialGameState('Alden', GENDER_MALE);
+
+    // 29/30 Cooldown hits cap
+    const nearCdCap = {
+      ...hero,
+      upgradeCounts: { ...hero.upgradeCounts, [UPGRADE_ATTACK_SPEED]: 29 },
+    };
+    const cdCapPreview = computeUpgradePreview(nearCdCap, UPGRADE_ATTACK_SPEED, 1);
+    expect(cdCapPreview.hitsCap).toBe(true);
+    expect(cdCapPreview.capText).toBe('29/30 → MAX!');
+
+    // 28/30 Cooldown + 2x Empowered hits cap
+    const empCdCap = computeUpgradePreview(
+      { ...hero, upgradeCounts: { ...hero.upgradeCounts, [UPGRADE_ATTACK_SPEED]: 28 } },
+      { statKey: UPGRADE_ATTACK_SPEED, amount: 2 },
+    );
+    expect(empCdCap.hitsCap).toBe(true);
+    expect(empCdCap.capText).toBe('28/30 → MAX!');
+
+    // Crit Chance crossing 100% (98% -> 100% + +2% Crit Dmg on 2x Empowered +4%)
+    const crossingCritHero = {
+      ...hero,
+      upgradeCounts: { ...hero.upgradeCounts, [UPGRADE_CRIT_CHANCE]: 36 }, // 26 + 72 = 98%
+    };
+    const crossPreview = computeUpgradePreview(crossingCritHero, { statKey: UPGRADE_CRIT_CHANCE, amount: 2 });
+    expect(crossPreview.transitionText).toBe('98% → 100%');
+    expect(crossPreview.critOverflowGain).toBe(2);
+    expect(crossPreview.overflowHint).toBe('+2% Crit Dmg');
+
+    // Crit Chance already at 100% converts 100% into Crit Damage
+    const overCritHero = {
+      ...hero,
+      upgradeCounts: { ...hero.upgradeCounts, [UPGRADE_CRIT_CHANCE]: 38 }, // 26 + 76 = 102% (+2 overflow)
+    };
+    const overPreview = computeUpgradePreview(overCritHero, { statKey: UPGRADE_CRIT_CHANCE, amount: 2 });
+    expect(overPreview.transitionText).toBe('177% → 181%');
+    expect(overPreview.critOverflowGain).toBe(4);
+    expect(overPreview.overflowHint).toBe('+4% Crit Dmg');
+  });
+});
+
+describe('Act Run levelupRerollsLeft & rerollLevelUpChoices', () => {
+  beforeEach(() => {
+    vi.spyOn(Math, 'random');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('starts at 1 on enterAct, decrements to 0 on reroll, prefers a different combo, blocks when 0, and resets on new run', () => {
+    expect(LEVELUP_REROLLS_PER_ACT).toBe(1);
+    Math.random.mockReturnValue(0.5); // deterministic fixed RNG exercises forced-different combo branch too
+
+    let state = enterAct(createInitialGameState('Alden', GENDER_MALE, 'city'), 'act1');
+    expect(getLevelUpRerollsLeft(state)).toBe(1);
+    expect(canRerollLevelUpChoices(state)).toBe(true);
+    expect(getEligibleUpgradeCount(state.hero)).toBe(UPGRADE_POOL.length);
+
+    const initialChoices = rollLevelUpChoices(state.hero);
+    const initialSig = initialChoices.map((c) => c.statKey).sort().join('|');
+
+    const firstReroll = rerollLevelUpChoices(state, initialChoices);
+    expect(firstReroll.didReroll).toBe(true);
+    expect(firstReroll.choices).toHaveLength(OPTIONS_PER_LEVELUP);
+    expect(getLevelUpRerollsLeft(firstReroll.nextState)).toBe(0);
+    expect(canRerollLevelUpChoices(firstReroll.nextState)).toBe(false);
+    // Combination must differ when > 3 eligible stats exist
+    const rerolledSig = firstReroll.choices.map((c) => c.statKey).sort().join('|');
+    expect(rerolledSig).not.toBe(initialSig);
+    // Reroll never mutates hero stats or upgradeCounts
+    expect(firstReroll.nextState.hero).toBe(state.hero);
+    expect(JSON.parse(JSON.stringify(firstReroll.choices))).toEqual(firstReroll.choices);
+
+    // Second reroll in the same Act run is blocked cleanly
+    const blockedReroll = rerollLevelUpChoices(firstReroll.nextState, firstReroll.choices);
+    expect(blockedReroll.didReroll).toBe(false);
+    expect(blockedReroll.nextState).toBe(firstReroll.nextState);
+    expect(blockedReroll.choices).toBe(firstReroll.choices);
+
+    // Returning to City clears activeRun (0 rerolls), and entering a new Act resets to 1
+    const inCity = returnToCity(firstReroll.nextState);
+    expect(inCity.activeRun).toBeNull();
+    expect(getLevelUpRerollsLeft(inCity)).toBe(0);
+
+    const nextAct = enterAct(inCity, 'act2');
+    expect(getLevelUpRerollsLeft(nextAct)).toBe(1);
+    expect(canRerollLevelUpChoices(nextAct)).toBe(true);
+
+    // Natural fresh-roll path (RNG yields a different combination on attempt 0)
+    Math.random.mockReturnValue(0.95);
+    const naturalReroll = rerollLevelUpChoices(nextAct, initialChoices);
+    expect(naturalReroll.didReroll).toBe(true);
+    expect(getLevelUpRerollsLeft(naturalReroll.nextState)).toBe(0);
+    expect(naturalReroll.choices.map((c) => c.statKey).sort().join('|')).not.toBe(initialSig);
+  });
+
+  it('disables and blocks reroll cleanly when <= 3 eligible upgrades remain or activeRun lacks rerolls', () => {
+    Math.random.mockReturnValue(0.3);
+    const state = enterAct(createInitialGameState('Alden', GENDER_MALE, 'city'), 'act1');
+    const threeEligibleState = {
+      ...state,
+      hero: {
+        ...state.hero,
+        upgradeCounts: {
+          [UPGRADE_DAMAGE]: UPGRADE_LIMITS[UPGRADE_DAMAGE],
+          [UPGRADE_MAX_HEALTH]: UPGRADE_LIMITS[UPGRADE_MAX_HEALTH],
+          [UPGRADE_CRIT_CHANCE]: UPGRADE_LIMITS[UPGRADE_CRIT_CHANCE],
+          [UPGRADE_CRIT_DAMAGE]: 0,
+          [UPGRADE_EVADE_CHANCE]: 0,
+          [UPGRADE_ATTACK_SPEED]: 0,
+        },
+      },
+    };
+
+    expect(getEligibleUpgradeCount(threeEligibleState.hero)).toBe(3);
+    expect(canRerollLevelUpChoices(threeEligibleState)).toBe(false);
+    const currentChoices = rollLevelUpChoices(threeEligibleState.hero);
+    const res = rerollLevelUpChoices(threeEligibleState, currentChoices);
+    expect(res.didReroll).toBe(false);
+    expect(res.nextState).toBe(threeEligibleState);
+    expect(getLevelUpRerollsLeft(res.nextState)).toBe(1);
+
+    // Older hydrated state missing activeRun.levelupRerollsLeft defaults safely to 0
+    const legacyState = {
+      ...state,
+      activeRun: { actId: 'act1', highestEncounter: 2, peakCombo: 4, equippedUpgradesBySlot: {} },
+    };
+    expect(getLevelUpRerollsLeft(legacyState)).toBe(0);
+    expect(canRerollLevelUpChoices(legacyState)).toBe(false);
   });
 });
 
@@ -678,6 +980,7 @@ describe('returnToCity & enterAct', () => {
       highestEncounter: 0,
       peakCombo: 0,
       equippedUpgradesBySlot: {},
+      levelupRerollsLeft: 1,
     });
     expect(entered.lastRunSummary).toBeNull();
     expect(entered.hero.current_enchantment).toBe(ID_FIRE);
@@ -697,6 +1000,7 @@ describe('returnToCity & enterAct', () => {
       highestEncounter: 0,
       peakCombo: 0,
       equippedUpgradesBySlot: {},
+      levelupRerollsLeft: 1,
     });
     expect(unknown.random_encounters.act99).toEqual([]);
   });
@@ -738,7 +1042,7 @@ describe('Unified Run Summary & Run Tracking', () => {
     act8State = syncActiveRun(act8State, { encounterStep: 25, combo: 12 });
     expect(act8State.activeRun.highestEncounter).toBe(20);
 
-    // Handles legacy state without activeRun and no-ops in City
+    // Handles legacy state without activeRun (defaults levelupRerollsLeft safely to 0) and no-ops in City
     const legacy = syncActiveRun(
       { ...createInitialGameState('Alden', GENDER_MALE, 'act2'), activeRun: null, gauntlet: { actId: 'act2', step: 4, total: 15 }, attack_combo: 9 },
     );
@@ -747,6 +1051,7 @@ describe('Unified Run Summary & Run Tracking', () => {
       highestEncounter: 4,
       peakCombo: 9,
       equippedUpgradesBySlot: {},
+      levelupRerollsLeft: 0,
     });
 
     const inCity = createInitialGameState('Alden', GENDER_MALE, 'city');

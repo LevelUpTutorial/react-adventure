@@ -58,6 +58,9 @@ A mobile-first browser active-timing rhythm-RPG built with React and Vite, optim
 7. **Snappy GPU Combat Animations & Interactive Rarity Loot Chests**:
    - **Conflict-Free Mobile VFX**: Directional lunges, impact flashes, knockbacks, Double-Beat echo slashes, Normal vs Tight Parry spark rings, Parry Lockout recoil flashes, Armored shield-plate shatters, normal & dramatic Act Boss death shatters and entrances, archetype telegraph auras, elemental enchantment swap bursts, distinct Combo Skill pulses, escalating `15x/25x/50x` milestone pops & screen-edge auras, Combo Aegis lock/crack flares, a Low-HP (`< 35%`) pulsing screen-edge vignette (easing calmly on defeat/retreat and lifting on victory), and calm Run Summary entrances (celebratory victory shimmer vs subdued defeat/retreat fade) all animate strictly GPU-friendly `transform`/`opacity` on non-blocking overlays while respecting `prefers-reduced-motion`.
    - **Interactive Tap-to-Open Rarity Chests**: Loot drops wait cleanly for enemy death shatter, stories, and Level-Up picks before opening a rarity-matched chest with a `220ms` input guard so finishing-blow taps never skip it. Low-rarity downgrades (`Common`/`Uncommon`) open briskly in `1` tap (or auto-open cleanly), while upgrades and `Rare+` chests require `2–4` escalating taps (`2` for Common/Uncommon upgrades & Rare, `3` for Epic, `4` for Legendary & Perfect Legendary) with intensifying shake, scale anticipation, sparks, rising audio ticks, a `Skip` button, and rarity-scaled open burst + confetti before revealing stats in `LootPopup`.
+8. **3-Pillar Roguelite Level-Up Boons, Golden `2×` Jackpots & Free Act Reroll**:
+   - **Strictly Aligned CSS `subgrid` Boon Pillars**: Level-Up presents 3 color-coded vertical pillars (Crimson Attack, Emerald Max HP, Amber/Solar Crit Chance & Crit Damage, Cyan Parry Agility, Violet Cooldown) with equal widths, equal heights, locked horizontal baselines across Icon, Stat Label, Tabular Delta, and Live `Current → New` Preview (showing exact `computeHeroStats()` jumps, `MAX!` cap highlights, and `+X% Crit Dmg` overflow hints), plus a compact emerald `💚 +20% HP` Second-Wind header badge.
+   - **Golden `2×` Empowered Jackpots & Free Act Reroll**: Every eligible pillar (`>= 2` upgrades left before cap) has a `15%` independent chance to roll **Empowered `2×`** (with at least 1 guaranteed every 5th hero level) — styled with a shimmering gold border, diagonal specular sweep, `2× JACKPOT` micro-badge, doubled stat bonus (100% compatible with City stat respec), and a richer ascending arpeggio chime. Each Act run also grants **1 free Level-Up Reroll (`🎲 Reroll`)** with a crisp shuffle animation and card-shuffle SFX that never consumes a pick.
 
 ## Tech Stack
 
@@ -132,7 +135,7 @@ npm run dev
         ├── ClashTimingBar.jsx           # 60/120fps rAF Clash Bar with Shield micro-bar, status chips & state-morphing lanes
         ├── CombatControls.jsx           # Zero-latency tap/hold Strike, Counter, 1-tap 🔥|❄️|⚡ switcher, City/Skills & XP dock
         ├── SkillsSheet.jsx              # Touch bottom-sheet for spending Combo on active skills
-        ├── UpgradeModal.jsx             # Touch-friendly Level Up 1-of-3 picker
+        ├── UpgradeModal.jsx             # 3-pillar CSS subgrid Level-Up picker with 2× Jackpots, live previews & Act Reroll
         ├── ChestRevealOverlay.jsx       # Interactive tap-to-open rarity chest reveal with mount guard, sparks & Skip
         ├── LootPopup.jsx                # Side-by-side gear & trigger-affix comparison modal
         ├── CharacterInventoryDialog.jsx # 3×3 equipment grid, affix summary, inspector & respec modal

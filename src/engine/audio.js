@@ -2999,8 +2999,42 @@ export function playLevelUpFeedback() {
   vibrate([16, 16, 22, 16, 28]);
 }
 
-export function playUpgradeConfirmFeedback() {
+export function playUpgradeConfirmFeedback({ isEmpowered = false } = {}) {
   const graph = getSfxGraph();
+  if (isEmpowered) {
+    if (graph) {
+      // Richer golden ascending major-9th arpeggio + harmonic shimmer for 2x Empowered jackpot pick
+      const notes = [587.33, 739.99, 880, 1174.66, 1479.98];
+      notes.forEach((freq, idx) => {
+        const startOffset = idx * 0.042;
+        scheduleTone(graph, graph.sfxGain, {
+          freq,
+          startOffset,
+          duration: idx === notes.length - 1 ? 0.3 : 0.16,
+          type: idx % 2 === 0 ? 'triangle' : 'sine',
+          gain: 0.15,
+        });
+      });
+      // Warm harmonic chord swell on top
+      scheduleTone(graph, graph.sfxGain, {
+        freq: 1760,
+        startOffset: 0.14,
+        duration: 0.28,
+        type: 'sine',
+        gain: 0.09,
+      });
+      scheduleNoise(graph, graph.sfxGain, {
+        startOffset: 0.06,
+        duration: 0.13,
+        gain: 0.075,
+        filterType: 'highpass',
+        filterFreq: 5400,
+      });
+    }
+    vibrate([16, 14, 24]);
+    return;
+  }
+
   if (graph) {
     scheduleTone(graph, graph.sfxGain, {
       freq: 587.33,
@@ -3020,6 +3054,35 @@ export function playUpgradeConfirmFeedback() {
     });
   }
   vibrate(12);
+}
+
+/* Level-Up Reroll: crisp 3-beat card-shuffle / dice-tumble tactile cue */
+export function playUpgradeRerollFeedback() {
+  const graph = getSfxGraph();
+  if (graph) {
+    const shuffleFreqs = [440, 554.37, 659.25];
+    shuffleFreqs.forEach((freq, idx) => {
+      const startOffset = idx * 0.036;
+      scheduleNoise(graph, graph.sfxGain, {
+        startOffset,
+        duration: 0.032,
+        gain: 0.085 + idx * 0.015,
+        filterType: 'bandpass',
+        filterFreq: 1500 + idx * 850,
+        filterEndFreq: 950 + idx * 400,
+        filterQ: 2.4,
+      });
+      scheduleTone(graph, graph.sfxGain, {
+        freq,
+        endFreq: freq * 1.12,
+        startOffset: startOffset + 0.008,
+        duration: 0.065,
+        type: 'triangle',
+        gain: 0.09,
+      });
+    });
+  }
+  vibrate([8, 18, 10]);
 }
 
 /* Subtle rate-limited Low-HP (< 35%) double heartbeat pulse */

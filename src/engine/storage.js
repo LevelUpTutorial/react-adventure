@@ -65,9 +65,24 @@ export function migrateGameState(saved) {
     };
   }
 
+  let nextActiveRun = saved.activeRun;
+  if (saved.activeRun && typeof saved.activeRun === 'object') {
+    const rawRerolls = saved.activeRun.levelupRerollsLeft;
+    const normalizedRerolls = typeof rawRerolls === 'number' && Number.isFinite(rawRerolls)
+      ? Math.max(0, Math.floor(rawRerolls))
+      : 0;
+    if (saved.activeRun.levelupRerollsLeft !== normalizedRerolls) {
+      nextActiveRun = {
+        ...saved.activeRun,
+        levelupRerollsLeft: normalizedRerolls,
+      };
+    }
+  }
+
   return {
     ...saved,
     gauntlet: nextGauntlet,
+    activeRun: nextActiveRun,
     hero: clampedHero,
     active_enemy: nextEnemy,
   };
