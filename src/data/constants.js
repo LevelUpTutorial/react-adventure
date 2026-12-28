@@ -113,8 +113,13 @@ export const TIMING = {
   CENTER_MAX_RATIO: 0.48,
   CENTER_SHIFT_MIN: 0.07,
   CENTER_SHIFT_MAX: 0.15,
-  PERFECT_HALF_MS: 48,
+  PERFECT_HALF_MS: 46, // -5% relative from 48ms (92ms vs 96ms total)
+  PERFECT_SPEED_RATIO: 0.057, // -5% relative from 0.06
+  MIN_PERFECT_HALF_MS: 20, // Safe readable floor on mobile
   GOOD_HALF_MS: 135,
+  GOOD_SPEED_RATIO: 0.16,
+  MIN_GOOD_HALF_MS: 36,
+  LIGHTNING_GOOD_ZONE_MULT: 1.05, // +5% relative Good zone width while Lightning is active
   PERFECT_DAMAGE_MULT: 1.35,
   PERFECT_CRIT_BONUS: 15,
   GOOD_DAMAGE_MULT: 1.0,
@@ -129,7 +134,8 @@ export const TIMING = {
   FOLLOWUP_DURATION_MS: 680,
   FOLLOWUP_CENTER_RATIO: 0.34,
   FOLLOWUP_GOOD_HALF_MS: 112,
-  FOLLOWUP_PERFECT_HALF_MS: 46,
+  FOLLOWUP_PERFECT_HALF_MS: 44, // -5% relative from 46ms (88ms vs 92ms total)
+  FOLLOWUP_MIN_PERFECT_HALF_MS: 21,
   FOLLOWUP_PERFECT_MULT: 1.15,
   FOLLOWUP_GOOD_MULT: 0.85,
   // Combo Escalation

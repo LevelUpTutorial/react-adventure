@@ -29,12 +29,13 @@ import {
   triggerChestAutoOpen,
 } from '../engine/chestReveal.js';
 import {
+  advanceEnemyElementalTimers,
   evaluateTiming,
   getEffectiveAttackSpeed,
   getParryWindowMs,
   getTimingWindows,
+  resolveCounterStanceEnd,
   resolveEnemyBurnTick,
-  resolveEnemyChillExpire,
   resolveEnemyStrike,
   resolveHeroParry,
   resolveHeroSkill,
@@ -147,6 +148,9 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
   const enemyArchetypeTimerRef = useRef(0);
   const disruptionRemainingRef = useRef(0);
   const chillRemainingRef = useRef(gameState.active_enemy?.status?.chillRemainingMs || 0);
+  const frostbitRemainingRef = useRef(gameState.active_enemy?.status?.frostbitRemainingMs || 0);
+  const shockedRemainingRef = useRef(gameState.active_enemy?.status?.shockedRemainingMs || 0);
+  const scorchedRemainingRef = useRef(gameState.active_enemy?.status?.scorchedRemainingMs || 0);
   const burnAccumulatorRef = useRef(0);
   const hitstopRemainingRef = useRef(0);
   const encounterDelayRef = useRef(0);
@@ -308,7 +312,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     };
   }, []);
 
-  const syncLiveTimers = useCallback((baseState, { heroCd, enemyCd } = {}) => {
+  const syncLiveTimers = useCallback((baseState, { heroCd, enemyCd, statusOverrides } = {}) => {
     const nextHeroCd = heroCd !== undefined ? heroCd : heroCooldownRef.current;
     const nextEnemyCd = enemyCd !== undefined ? enemyCd : enemyCooldownRef.current;
     return {
@@ -324,6 +328,10 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
           status: {
             ...(baseState.active_enemy.status || {}),
             chillRemainingMs: Math.max(0, chillRemainingRef.current),
+            frostbitRemainingMs: Math.max(0, frostbitRemainingRef.current),
+            shockedRemainingMs: Math.max(0, shockedRemainingRef.current),
+            scorchedRemainingMs: Math.max(0, scorchedRemainingRef.current),
+            ...(statusOverrides || {}),
           },
         }
         : null,
@@ -341,6 +349,9 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     heroCooldownRef.current = nextState.hero.attack_cooldown;
     enemyCooldownRef.current = nextState.active_enemy?.attack_cooldown || 0;
     chillRemainingRef.current = nextState.active_enemy?.status?.chillRemainingMs || 0;
+    frostbitRemainingRef.current = nextState.active_enemy?.status?.frostbitRemainingMs || 0;
+    shockedRemainingRef.current = nextState.active_enemy?.status?.shockedRemainingMs || 0;
+    scorchedRemainingRef.current = nextState.active_enemy?.status?.scorchedRemainingMs || 0;
     setGameState(nextState);
   }, []);
 
@@ -688,8 +699,12 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
           });
         }
 
-        if (ev.appliedBrittle) {
-          pushFloatingText({ target: 'enemy', text: '❄️ BRITTLE +20%!', variant: 'slow', offsetY: -30, duration: 940 });
+        if (ev.appliedFrostbit) {
+          pushFloatingText({ target: 'enemy', text: '❄️ FROSTBIT!', variant: 'slow', offsetY: -30, duration: 940 });
+        } else if (ev.appliedShocked) {
+          pushFloatingText({ target: 'enemy', text: '⚡ SHOCKED!', variant: 'stun', offsetY: -30, duration: 940 });
+        } else if (ev.appliedScorched) {
+          pushFloatingText({ target: 'enemy', text: '🔥 SCORCHED!', variant: 'reflect', offsetY: -30, duration: 940 });
         } else if (ev.appliedStun && !ev.castInterrupted && !ev.heavyInterrupted) {
           pushFloatingText({ target: 'enemy', text: 'STUNNED!', variant: 'stun', offsetY: -26, duration: 850 });
         } else if (ev.stunResisted) {
@@ -697,7 +712,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
         } else if (ev.appliedSlow) {
           pushFloatingText({
             target: 'enemy',
-            text: `❄️ CHILL -${(ev.chillStacks || 1) * 10}%`,
+            text: `❄️ CHILL -${ev.chillSlowPct || (ev.chillStacks || 1) * 5}%`,
             variant: 'slow',
             offsetY: -26,
             duration: 800,
@@ -823,14 +838,18 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
           });
         }
 
-        if (ev.appliedBrittle) {
-          pushFloatingText({ target: 'enemy', text: '❄️ BRITTLE +20%!', variant: 'slow', offsetY: -30, duration: 940 });
+        if (ev.appliedFrostbit) {
+          pushFloatingText({ target: 'enemy', text: '❄️ FROSTBIT!', variant: 'slow', offsetY: -30, duration: 940 });
+        } else if (ev.appliedShocked) {
+          pushFloatingText({ target: 'enemy', text: '⚡ SHOCKED!', variant: 'stun', offsetY: -30, duration: 940 });
+        } else if (ev.appliedScorched) {
+          pushFloatingText({ target: 'enemy', text: '🔥 SCORCHED!', variant: 'reflect', offsetY: -30, duration: 940 });
         } else if (ev.appliedStun) {
           pushFloatingText({ target: 'enemy', text: 'STUNNED!', variant: 'stun', offsetY: -26, duration: 850 });
         } else if (ev.appliedSlow) {
           pushFloatingText({
             target: 'enemy',
-            text: `❄️ CHILL -${(ev.chillStacks || 1) * 10}%`,
+            text: `❄️ CHILL -${ev.chillSlowPct || (ev.chillStacks || 1) * 5}%`,
             variant: 'slow',
             offsetY: -26,
             duration: 800,
@@ -922,14 +941,18 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
             variant: 'perfect-crit',
             duration: 980,
           });
-          if (ev.appliedBrittle) {
-            pushFloatingText({ target: 'enemy', text: '❄️ BRITTLE +20%!', variant: 'slow', offsetY: -30, duration: 940 });
+          if (ev.appliedFrostbit) {
+            pushFloatingText({ target: 'enemy', text: '❄️ FROSTBIT!', variant: 'slow', offsetY: -30, duration: 940 });
+          } else if (ev.appliedShocked) {
+            pushFloatingText({ target: 'enemy', text: '⚡ SHOCKED!', variant: 'stun', offsetY: -30, duration: 940 });
+          } else if (ev.appliedScorched) {
+            pushFloatingText({ target: 'enemy', text: '🔥 SCORCHED!', variant: 'reflect', offsetY: -30, duration: 940 });
           } else if (ev.appliedStun) {
             pushFloatingText({ target: 'enemy', text: 'STUNNED!', variant: 'stun', offsetY: -30, duration: 920 });
           } else if (ev.stunResisted) {
             pushFloatingText({ target: 'enemy', text: 'STUN IMMUNE', variant: 'miss', offsetY: -30, duration: 860 });
           }
-          if (ev.burnSeconds > 0) {
+          if (ev.burnSeconds > 0 && !ev.appliedScorched) {
             pushFloatingText({
               target: 'enemy',
               text: `🔥 BURN ×${ev.appliedBurnStacks || 1}`,
@@ -962,8 +985,8 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
         pushFloatingText({
           target: 'enemy',
           text: `🔥 ${ev.damage}`,
-          tag: ev.brittleBonusApplied
-            ? `BURN ×${ev.burnStacks || 1} · +20%`
+          tag: ev.shockedBonusApplied
+            ? `BURN ×${ev.burnStacks || 1} · +${ev.payoffBonusPct || 40}%`
             : `BURN ×${ev.burnStacks || 1}`,
           variant: 'reflect',
           offsetY: 18,
@@ -1137,6 +1160,9 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
         chargeReadyChimedRef.current = false;
         disruptionRemainingRef.current = 0;
         chillRemainingRef.current = 0;
+        frostbitRemainingRef.current = 0;
+        shockedRemainingRef.current = 0;
+        scorchedRemainingRef.current = 0;
         burnAccumulatorRef.current = 0;
         resetLowHpPulseCooldown();
         playRunOutcomeFeedback(RUN_OUTCOMES.DEFEAT);
@@ -1156,6 +1182,9 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
         chargeReadyChimedRef.current = false;
         disruptionRemainingRef.current = 0;
         chillRemainingRef.current = 0;
+        frostbitRemainingRef.current = 0;
+        shockedRemainingRef.current = 0;
+        scorchedRemainingRef.current = 0;
         burnAccumulatorRef.current = 0;
 
         const isActBossKill = Boolean(ev.actBossDefeated);
@@ -1325,6 +1354,9 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     chargeReadyChimedRef.current = false;
     disruptionRemainingRef.current = 0;
     chillRemainingRef.current = 0;
+    frostbitRemainingRef.current = 0;
+    shockedRemainingRef.current = 0;
+    scorchedRemainingRef.current = 0;
     burnAccumulatorRef.current = 0;
 
     if (rolledEncounter.category === 'combat') {
@@ -1461,13 +1493,51 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
             burnAccumulatorRef.current = 0;
           }
 
-          // Tick active Ice Chill / Brittle duration cleanly without React churn
-          if ((stateRef.current.active_enemy?.status?.chillStacks || 0) > 0 && chillRemainingRef.current > 0) {
-            chillRemainingRef.current -= dt;
-            if (chillRemainingRef.current <= 0) {
-              chillRemainingRef.current = 0;
-              const chillRes = resolveEnemyChillExpire(syncLiveTimers(stateRef.current));
-              commitState(chillRes.nextState);
+          // Tick active Elemental timers (Chill buildup + Frostbit/Shocked/Scorched 6s payoffs)
+          // Commits React state ONLY on expiry or when a payoff countdown integer second ticks (<= 1Hz)
+          const prevChillMs = chillRemainingRef.current;
+          const prevFrostbitMs = frostbitRemainingRef.current;
+          const prevShockedMs = shockedRemainingRef.current;
+          const prevScorchedMs = scorchedRemainingRef.current;
+          if (prevChillMs > 0 || prevFrostbitMs > 0 || prevShockedMs > 0 || prevScorchedMs > 0) {
+            const nextChillMs = prevChillMs > 0 ? Math.max(0, prevChillMs - dt) : 0;
+            const nextFrostbitMs = prevFrostbitMs > 0 ? Math.max(0, prevFrostbitMs - dt) : 0;
+            const nextShockedMs = prevShockedMs > 0 ? Math.max(0, prevShockedMs - dt) : 0;
+            const nextScorchedMs = prevScorchedMs > 0 ? Math.max(0, prevScorchedMs - dt) : 0;
+
+            chillRemainingRef.current = nextChillMs;
+            frostbitRemainingRef.current = nextFrostbitMs;
+            shockedRemainingRef.current = nextShockedMs;
+            scorchedRemainingRef.current = nextScorchedMs;
+
+            const anyExpired = (prevChillMs > 0 && nextChillMs <= 0)
+              || (prevFrostbitMs > 0 && nextFrostbitMs <= 0)
+              || (prevShockedMs > 0 && nextShockedMs <= 0)
+              || (prevScorchedMs > 0 && nextScorchedMs <= 0);
+            const secondTicked = (
+              prevFrostbitMs > 0 && Math.ceil(prevFrostbitMs / 1000) !== Math.ceil(nextFrostbitMs / 1000)
+            ) || (
+              prevShockedMs > 0 && Math.ceil(prevShockedMs / 1000) !== Math.ceil(nextShockedMs / 1000)
+            ) || (
+              prevScorchedMs > 0 && Math.ceil(prevScorchedMs / 1000) !== Math.ceil(nextScorchedMs / 1000)
+            );
+
+            if (anyExpired) {
+              const preExpiryState = syncLiveTimers(stateRef.current, {
+                statusOverrides: {
+                  chillRemainingMs: prevChillMs,
+                  frostbitRemainingMs: prevFrostbitMs,
+                  shockedRemainingMs: prevShockedMs,
+                  scorchedRemainingMs: prevScorchedMs,
+                },
+              });
+              const timerRes = advanceEnemyElementalTimers(preExpiryState, dt);
+              if (timerRes.events.some((ev) => ev.type === 'scorchedExpired')) {
+                burnAccumulatorRef.current = 0;
+              }
+              commitState(timerRes.nextState);
+            } else if (secondTicked) {
+              commitState(syncLiveTimers(stateRef.current));
             }
           }
 
@@ -1485,6 +1555,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
           }
 
           // Tick Enemy Archetype periodic behaviors (Disruptor Cast & Counter-Stance)
+          let heroTimerResetThisFrame = false;
           const liveEnemy = stateRef.current.active_enemy;
           if (liveEnemy && liveEnemy.archetype === ARCHETYPE_DISRUPTOR) {
             enemyArchetypeTimerRef.current -= dt;
@@ -1555,14 +1626,12 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
                 triggerBanner('COUNTER-STANCE!', 'miss', 'HOLD FIRE · BURN & SKILLS PIERCE');
               } else {
                 enemyArchetypeTimerRef.current = ENEMY_ARCHETYPE_TIMING.COUNTER_COOLDOWN_MS;
+                chargeStartRef.current = 0;
+                chargeReadyChimedRef.current = false;
                 const syncedIdle = syncLiveTimers(stateRef.current);
-                commitState({
-                  ...syncedIdle,
-                  active_enemy: {
-                    ...syncedIdle.active_enemy,
-                    stance_state: 'idle',
-                  },
-                });
+                const stanceEndRes = resolveCounterStanceEnd(syncedIdle);
+                commitState(stanceEndRes.nextState);
+                heroTimerResetThisFrame = true;
               }
             }
           }
@@ -1578,9 +1647,11 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
             playLowHpPulse();
           }
 
-          // Advance hero cooldown
-          heroCooldownRef.current -= dt;
-          if (heroCooldownRef.current <= 0) {
+          // Advance hero cooldown (skip decrement on the frame Counter-Stance resets progress to 0)
+          if (!heroTimerResetThisFrame) {
+            heroCooldownRef.current -= dt;
+          }
+          if (!heroTimerResetThisFrame && heroCooldownRef.current <= 0) {
             chargeStartRef.current = 0;
             chargeReadyChimedRef.current = false;
             const synced = syncLiveTimers(stateRef.current, { heroCd: 0 });
@@ -1627,6 +1698,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     const tier = evaluateTiming(liveCooldown, effSpeed, cur.timing_center, {
       isFollowup,
       disruptionType,
+      enchantmentId: cur.hero.current_enchantment,
     });
 
     const synced = syncLiveTimers(cur, { heroCd: liveCooldown });
@@ -1654,6 +1726,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
       const windows = getTimingWindows(effSpeed, cur.timing_center, {
         isFollowup: false,
         disruptionType: cur.disruption?.type || null,
+        enchantmentId: cur.hero.current_enchantment,
       });
       const liveCd = Math.max(0, heroCooldownRef.current);
 
@@ -1770,6 +1843,9 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     chargeReadyChimedRef.current = false;
     disruptionRemainingRef.current = 0;
     chillRemainingRef.current = 0;
+    frostbitRemainingRef.current = 0;
+    shockedRemainingRef.current = 0;
+    scorchedRemainingRef.current = 0;
     burnAccumulatorRef.current = 0;
     setCityConfirmOpen(false);
     setGuideOpen(false);
@@ -1794,6 +1870,9 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     chargeReadyChimedRef.current = false;
     disruptionRemainingRef.current = 0;
     chillRemainingRef.current = 0;
+    frostbitRemainingRef.current = 0;
+    shockedRemainingRef.current = 0;
+    scorchedRemainingRef.current = 0;
     burnAccumulatorRef.current = 0;
     resetLowHpPulseCooldown();
     clearTransientOverlays();
@@ -1813,6 +1892,9 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     chargeReadyChimedRef.current = false;
     disruptionRemainingRef.current = 0;
     chillRemainingRef.current = 0;
+    frostbitRemainingRef.current = 0;
+    shockedRemainingRef.current = 0;
+    scorchedRemainingRef.current = 0;
     burnAccumulatorRef.current = 0;
     resetLowHpPulseCooldown();
     clearTransientOverlays();

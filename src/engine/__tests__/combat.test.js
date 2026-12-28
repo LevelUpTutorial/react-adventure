@@ -39,22 +39,31 @@ import { CITY_ID } from '@/data/locations.js';
 import { createInitialGameState, computeHeroStats } from '@/engine/gameStateFactory.js';
 import { createActiveEnemy, returnToCity } from '@/engine/progression.js';
 import {
+  advanceEnemyElementalTimers,
   applyComboHit,
   applyComboMiss,
+  createCleanEnemyStatus,
   evaluateTiming,
   getComboEscalation,
   getComboMultiplierPercent,
   getCrossedComboMilestone,
   getEffectiveAttackSpeed,
+  getElementalPayoffDamageMult,
   getEnemyChillCooldownMult,
   getEnemyChillSlowPct,
   getHeavySlamWindupMs,
   getParryWindowMs,
   getTimingWindows,
-  isEnemyBrittle,
+  isEnemyFrostbit,
+  isEnemyScorched,
+  isEnemyShocked,
   isEnemyTelegraphChanneling,
+  resolveCounterStanceEnd,
   resolveEnemyBurnTick,
   resolveEnemyChillExpire,
+  resolveEnemyFrostbitExpire,
+  resolveEnemyScorchedExpire,
+  resolveEnemyShockedExpire,
   resolveEnemyStrike,
   resolveFollowupExpire,
   resolveHeroMiss,
@@ -142,16 +151,47 @@ describe('combo escalation & timing helpers', () => {
     expect(rollNextTimingCenter(TIMING.CENTER_MAX_RATIO)).toBe(0.33);
   });
 
-  it('calculates timing windows and evaluates Perfect / Good / Miss boundaries', () => {
+  it('calculates timing windows (-5% global Perfect, +5% Lightning Good) and evaluates Perfect / Good / Miss boundaries', () => {
     const normal = getTimingWindows(1000, 0.3);
     expect(normal).toEqual({
       center: 300,
       goodMin: 165,
       goodMax: 435,
-      perfectMin: 252,
-      perfectMax: 348,
+      perfectMin: 254,
+      perfectMax: 346,
     });
     expect(getTimingWindows(1000, null).center).toBe(Math.round(1000 * TIMING.DEFAULT_CENTER_RATIO));
+
+    // Speed-scaled Perfect zone uses -5% ratio (0.057 -> round(600 * 0.057) = 34ms half vs old 36ms)
+    const fast = getTimingWindows(600, 0.3, { enchantmentId: ID_FIRE });
+    expect(fast).toEqual({
+      center: 180,
+      goodMin: 84,
+      goodMax: 276,
+      perfectMin: 146,
+      perfectMax: 214,
+    });
+
+    // Lightning widens Good zone by +5% relative WITHOUT widening Perfect zone
+    const lightning = getTimingWindows(1000, 0.3, { enchantmentId: ID_LIGHTNING });
+    expect(lightning).toEqual({
+      center: 300,
+      goodMin: 158,
+      goodMax: 442,
+      perfectMin: 254,
+      perfectMax: 346,
+    });
+    expect(lightning.perfectMax - lightning.perfectMin).toBe(normal.perfectMax - normal.perfectMin);
+    expect(lightning.goodMax - lightning.goodMin).toBeGreaterThan(normal.goodMax - normal.goodMin);
+
+    const fastLightning = getTimingWindows(600, 0.3, { enchantmentId: ID_LIGHTNING });
+    expect(fastLightning).toEqual({
+      center: 180,
+      goodMin: 79,
+      goodMax: 281,
+      perfectMin: 146,
+      perfectMax: 214,
+    });
 
     const shrunk = getTimingWindows(1000, 0.3, { disruptionType: 'shrink' });
     expect(shrunk.perfectMax - shrunk.perfectMin).toBeLessThan(normal.perfectMax - normal.perfectMin);
@@ -159,6 +199,18 @@ describe('combo escalation & timing helpers', () => {
 
     const followup = getTimingWindows(TIMING.FOLLOWUP_DURATION_MS, 0.3, { isFollowup: true });
     expect(followup.center).toBe(Math.round(TIMING.FOLLOWUP_DURATION_MS * TIMING.FOLLOWUP_CENTER_RATIO));
+    expect(followup.perfectMax - followup.perfectMin).toBe(TIMING.FOLLOWUP_PERFECT_HALF_MS * 2);
+
+    const followupLightning = getTimingWindows(TIMING.FOLLOWUP_DURATION_MS, 0.3, {
+      isFollowup: true,
+      enchantmentId: ID_LIGHTNING,
+    });
+    expect(followupLightning.goodMax - followupLightning.goodMin).toBeGreaterThan(
+      followup.goodMax - followup.goodMin,
+    );
+    expect(followupLightning.perfectMax - followupLightning.perfectMin).toBe(
+      followup.perfectMax - followup.perfectMin,
+    );
 
     const followupShrink = getTimingWindows(TIMING.FOLLOWUP_DURATION_MS, 0.3, {
       isFollowup: true,
@@ -175,12 +227,20 @@ describe('combo escalation & timing helpers', () => {
     expect(tiny.perfectMin).toBe(10);
     expect(tiny.perfectMax).toBe(50);
 
-    expect(evaluateTiming(252, 1000, 0.3)).toBe('perfect');
-    expect(evaluateTiming(348, 1000, 0.3)).toBe('perfect');
+    // Exact boundaries for normal (Fire/Ice) vs Lightning
+    expect(evaluateTiming(254, 1000, 0.3)).toBe('perfect');
+    expect(evaluateTiming(346, 1000, 0.3)).toBe('perfect');
+    expect(evaluateTiming(253, 1000, 0.3)).toBe('good');
+    expect(evaluateTiming(347, 1000, 0.3)).toBe('good');
     expect(evaluateTiming(165, 1000, 0.3)).toBe('good');
     expect(evaluateTiming(435, 1000, 0.3)).toBe('good');
     expect(evaluateTiming(164, 1000, 0.3)).toBe('miss');
     expect(evaluateTiming(436, 1000, 0.3)).toBe('miss');
+    expect(evaluateTiming(158, 1000, 0.3, { enchantmentId: ID_LIGHTNING })).toBe('good');
+    expect(evaluateTiming(442, 1000, 0.3, { enchantmentId: ID_LIGHTNING })).toBe('good');
+    expect(evaluateTiming(157, 1000, 0.3, { enchantmentId: ID_LIGHTNING })).toBe('miss');
+    expect(evaluateTiming(443, 1000, 0.3, { enchantmentId: ID_LIGHTNING })).toBe('miss');
+    expect(evaluateTiming(253, 1000, 0.3, { enchantmentId: ID_LIGHTNING })).toBe('good');
   });
 
   it('clamps parry window relative to tightened Vanguard/Duelist stats, enemy speed, and MIN_PARRY_WINDOW_MS = 130', () => {
@@ -197,18 +257,40 @@ describe('combo escalation & timing helpers', () => {
     expect(getParryWindowMs({ parry_window_ms: 180 }, 1500, true)).toBe(TIMING.MIN_PARRY_WINDOW_MS);
   });
 
-  it('computes Chill slow %, cooldown multiplier, Brittle flag, Heavy Slam windup, and telegraph channeling helpers', () => {
+  it('computes Chill/Frostbit slow %, payoff flags/multipliers, Heavy Slam windup, and telegraph channeling helpers', () => {
     expect(getEnemyChillSlowPct(null)).toBe(0);
-    expect(getEnemyChillSlowPct({ status: { chillStacks: 2 } })).toBe(20);
-    expect(getEnemyChillSlowPct({ status: { chillStacks: 9 } })).toBe(40);
+    expect(getEnemyChillSlowPct({ status: { chillStacks: 1 } })).toBe(5);
+    expect(getEnemyChillSlowPct({ status: { chillStacks: 2 } })).toBe(10);
+    expect(getEnemyChillSlowPct({ status: { chillStacks: 4 } })).toBe(20);
+    expect(getEnemyChillSlowPct({ status: { chillStacks: 9 } })).toBe(20);
+    expect(getEnemyChillSlowPct({ status: { chillStacks: 5, frostbitRemainingMs: 6000 } })).toBe(25);
 
-    expect(getEnemyChillCooldownMult(0)).toBe(1);
-    expect(getEnemyChillCooldownMult(2)).toBeCloseTo(1.25, 5);
-    expect(getEnemyChillCooldownMult(4)).toBeCloseTo(1 / 0.6, 5);
+    expect(getEnemyChillCooldownMult(0, false)).toBe(1);
+    expect(getEnemyChillCooldownMult(2, false)).toBeCloseTo(1 / 0.9, 5);
+    expect(getEnemyChillCooldownMult(4, false)).toBeCloseTo(1 / 0.8, 5);
+    expect(getEnemyChillCooldownMult(5, true)).toBeCloseTo(1 / 0.75, 5);
 
-    expect(isEnemyBrittle(null)).toBe(false);
-    expect(isEnemyBrittle({ status: { chillStacks: 3 } })).toBe(false);
-    expect(isEnemyBrittle({ status: { chillStacks: 4 } })).toBe(true);
+    expect(isEnemyFrostbit(null)).toBe(false);
+    expect(isEnemyFrostbit({ status: { chillStacks: 4, frostbitRemainingMs: 0 } })).toBe(false);
+    expect(isEnemyFrostbit({ status: { chillStacks: 5, frostbitRemainingMs: 6000 } })).toBe(true);
+    expect(isEnemyShocked(null)).toBe(false);
+    expect(isEnemyShocked({ status: { shockedRemainingMs: 6000 } })).toBe(true);
+    expect(isEnemyScorched(null)).toBe(false);
+    expect(isEnemyScorched({ status: { scorchedRemainingMs: 6000 } })).toBe(true);
+
+    // Elemental payoff multipliers (non-stacking max when both Frostbit & Scorched are active)
+    expect(getElementalPayoffDamageMult(null, ID_LIGHTNING)).toBe(1);
+    expect(getElementalPayoffDamageMult({ status: { frostbitRemainingMs: 5000 } }, ID_LIGHTNING)).toBe(1.45);
+    expect(getElementalPayoffDamageMult({ status: { scorchedRemainingMs: 5000 } }, ID_LIGHTNING)).toBe(1.45);
+    expect(
+      getElementalPayoffDamageMult(
+        { status: { frostbitRemainingMs: 5000, scorchedRemainingMs: 5000 } },
+        ID_LIGHTNING,
+      ),
+    ).toBe(1.45);
+    expect(getElementalPayoffDamageMult({ status: { shockedRemainingMs: 5000 } }, ID_FIRE)).toBe(1.4);
+    expect(getElementalPayoffDamageMult({ status: { shockedRemainingMs: 5000 } }, ID_ICE)).toBe(1);
+    expect(getElementalPayoffDamageMult({ status: { frostbitRemainingMs: 5000 } }, ID_FIRE)).toBe(1);
 
     expect(getHeavySlamWindupMs(920)).toBe(ENEMY_ARCHETYPE_TIMING.ENRAGER_HEAVY_WINDUP_MIN_MS); // 1450ms
     expect(getHeavySlamWindupMs(1400)).toBe(Math.round(1400 * ENEMY_ARCHETYPE_TIMING.ENRAGER_HEAVY_WINDUP_SCALE));
@@ -495,7 +577,7 @@ describe('resolveHeroStrike', () => {
     expect(perfectBreak.events[0].damage).toBe(Math.floor(5 * TIMING.PERFECT_DAMAGE_MULT));
   });
 
-  it('Fire deals 30% HP pierce & 75% shield damage vs Armored, breaks shield cleanly, and stacks Burn up to 5x', () => {
+  it('Fire deals 30% HP pierce & 75% shield damage vs Armored, breaks shield cleanly, builds Burn 1-4x, and triggers 6s Scorched on hit 5', () => {
     Math.random.mockReturnValue(0.99); // no crit
     const state = makeCombatState(GENDER_MALE, 'WILD_BOAR');
     state.hero.current_enchantment = ID_FIRE;
@@ -510,21 +592,29 @@ describe('resolveHeroStrike', () => {
     expect(hit1.events[0].shieldBroken).toBe(false);
     expect(hit1.events[0].damage).toBe(30);
     expect(hit1.events[0].appliedBurnStacks).toBe(1);
+    expect(hit1.events[0].appliedScorched).toBe(false);
     expect(hit1.nextState.active_enemy.shield).toBe(125);
     expect(hit1.nextState.active_enemy.health).toBe(970);
     expect(hit1.nextState.active_enemy.burn_stacks).toBe(1);
     expect(hit1.nextState.active_enemy.burn_ticks).toBe(ENCHANTMENT_RULES.FIRE_BURN_DURATION_SEC);
+    expect(isEnemyScorched(hit1.nextState.active_enemy)).toBe(false);
 
-    // Stack Burn up to max 5 stacks and refresh duration even when ticks decayed
+    // Hits 2-4 build Burn 2 -> 3 -> 4 (4s), hit 5 triggers 6s Scorched (5 stacks, 6s)
     let cur = {
       ...hit1.nextState,
       active_enemy: { ...hit1.nextState.active_enemy, shield: 1000, shield_full: 1000, burn_ticks: 1 },
     };
-    for (let s = 2; s <= 6; s += 1) {
+    for (let s = 2; s <= 5; s += 1) {
       const res = resolveHeroStrike(cur, { timingTier: 'good' });
       cur = res.nextState;
-      expect(cur.active_enemy.burn_stacks).toBe(Math.min(5, s));
-      expect(cur.active_enemy.burn_ticks).toBe(ENCHANTMENT_RULES.FIRE_BURN_DURATION_SEC);
+      expect(cur.active_enemy.burn_stacks).toBe(s);
+      expect(res.events[0].appliedScorched).toBe(s === 5);
+      expect(cur.active_enemy.burn_ticks).toBe(
+        s === 5 ? ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_DURATION_SEC : ENCHANTMENT_RULES.FIRE_BURN_DURATION_SEC,
+      );
+      expect(cur.active_enemy.status.scorchedRemainingMs).toBe(
+        s === 5 ? ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_DURATION_MS : 0,
+      );
     }
 
     // Fire strike that breaks remaining shield deals full unreduced HP damage
@@ -538,7 +628,7 @@ describe('resolveHeroStrike', () => {
     expect(hitBreak.events[0].damage).toBe(100);
   });
 
-  it('Ice ramps Chill (-10% per stack up to 4x = -40% cap), triggers Brittle (+20% dmg from all sources), and expires smoothly', () => {
+  it('Ice ramps Chill (-5% per stack up to 4x = -20%), triggers 6s Frostbit on hit 5 (-25% cap, no freeze, +45% Lightning), and expires smoothly', () => {
     Math.random.mockReturnValue(0.99); // no crit
     let state = makeCombatState(GENDER_MALE, 'WILD_BOAR');
     state.hero.current_enchantment = ID_ICE;
@@ -550,47 +640,61 @@ describe('resolveHeroStrike', () => {
     state.active_enemy.attack_cooldown = 1500;
     state.active_enemy.current_max_cd = 1500;
 
-    // 4 consecutive Ice hits ramp 1 -> 2 -> 3 -> 4 (Brittle)
+    // Hits 1-4 ramp Chill (-5%, -10%, -15%, -20%) with 4s buildup timer
     for (let i = 1; i <= 4; i += 1) {
       const res = resolveHeroStrike(state, { timingTier: 'good' });
       state = res.nextState;
       expect(res.events[0].appliedSlow).toBe(true);
       expect(res.events[0].chillStacks).toBe(i);
-      expect(getEnemyChillSlowPct(state.active_enemy)).toBe(i * 10);
+      expect(getEnemyChillSlowPct(state.active_enemy)).toBe(i * 5);
       expect(state.active_enemy.status.chillRemainingMs).toBe(ENCHANTMENT_RULES.ICE_CHILL_DURATION_MS);
-      expect(res.events[0].appliedBrittle).toBe(i === 4);
-      expect(state.active_enemy.status.brittle).toBe(i === 4);
+      expect(res.events[0].appliedFrostbit).toBe(false);
+      expect(isEnemyFrostbit(state.active_enemy)).toBe(false);
     }
 
-    // At 4 stacks (-40% speed), cooldown multiplier is 1 / 0.6 = 1.667x
-    expect(state.active_enemy.current_max_cd).toBeCloseTo(2500, -1);
+    // At 4 stacks (-20% speed), cooldown multiplier is 1 / 0.8 = 1.25x (1500 -> 1875ms)
+    expect(state.active_enemy.current_max_cd).toBeCloseTo(1875, -1);
 
-    // 5th hit while Brittle: stays capped at 4 stacks, refreshes 4s timer, and deals +20% Brittle damage!
-    const preComboMult = getComboMultiplierPercent(5) / 100; // nextCombo = 5 -> 1.25x
-    const brittleHit = resolveHeroStrike(
-      { ...state, hero: { ...state.hero, current_enchantment: ID_FIRE } }, // swap to Fire to cash in Brittle!
-      { timingTier: 'good' },
-    );
-    expect(brittleHit.events[0].brittleBonusApplied).toBe(true);
-    expect(brittleHit.events[0].damage).toBe(Math.floor(100 * preComboMult * 1.2));
-
-    // Expire Chill -> smoothly rescales enemy cooldown back to unchilled tempo & clears Brittle
-    const expired = resolveEnemyChillExpire(state);
-    expect(expired.events).toEqual([{ type: 'chillExpired' }]);
-    expect(expired.nextState.active_enemy.status).toEqual({
-      slowed: 0,
-      chillStacks: 0,
-      chillRemainingMs: 0,
-      brittle: false,
+    // Expire Chill during buildup -> smoothly rescales enemy cooldown back to unchilled tempo
+    const chillExpired = resolveEnemyChillExpire(state);
+    expect(chillExpired.events).toEqual([{ type: 'chillExpired' }]);
+    expect(chillExpired.nextState.active_enemy.status).toEqual(createCleanEnemyStatus());
+    expect(chillExpired.nextState.active_enemy.current_max_cd).toBeCloseTo(1500, -1);
+    expect(resolveEnemyChillExpire(chillExpired.nextState)).toEqual({
+      nextState: chillExpired.nextState,
+      events: [],
     });
-    expect(expired.nextState.active_enemy.current_max_cd).toBeCloseTo(1500, -1);
-
-    // Calling expire when unchilled or out of combat no-ops
-    expect(resolveEnemyChillExpire(expired.nextState)).toEqual({ nextState: expired.nextState, events: [] });
     expect(resolveEnemyChillExpire(createInitialGameState())).toEqual({
       nextState: createInitialGameState(),
       events: [],
     });
+
+    // Hit 5 triggers 6s Frostbit (-25% slow cap, no hard freeze: enemy cooldown stays finite at 2000ms)
+    const hit5 = resolveHeroStrike(state, { timingTier: 'good' });
+    state = hit5.nextState;
+    expect(hit5.events[0].appliedFrostbit).toBe(true);
+    expect(isEnemyFrostbit(state.active_enemy)).toBe(true);
+    expect(getEnemyChillSlowPct(state.active_enemy)).toBe(25);
+    expect(state.active_enemy.status.frostbitRemainingMs).toBe(ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_DURATION_MS);
+    expect(state.active_enemy.status.chillRemainingMs).toBe(0);
+    expect(state.active_enemy.current_max_cd).toBeCloseTo(2000, -1); // 1500 / 0.75 = 2000ms (never halted)
+    expect(state.active_enemy.attack_cooldown).toBeGreaterThan(0);
+
+    // Swapping to Lightning cashes in Frostbit for +45% damage!
+    const nextComboMult = getComboMultiplierPercent(6) / 100; // nextCombo = 6 -> 1.25x
+    const lightningCashIn = resolveHeroStrike(
+      { ...state, hero: { ...state.hero, current_enchantment: ID_LIGHTNING } },
+      { timingTier: 'good' },
+    );
+    expect(lightningCashIn.events[0].payoffBonusApplied).toBe(true);
+    expect(lightningCashIn.events[0].payoffBonusPct).toBe(45);
+    expect(lightningCashIn.events[0].damage).toBe(Math.floor(100 * nextComboMult * 1.45));
+
+    // Expire Frostbit -> clears chillStacks to 0 & rescales enemy cooldown smoothly back to 1500ms
+    const frostbitExpired = resolveEnemyFrostbitExpire(state);
+    expect(frostbitExpired.events).toEqual([{ type: 'frostbitExpired' }]);
+    expect(frostbitExpired.nextState.active_enemy.status).toEqual(createCleanEnemyStatus());
+    expect(frostbitExpired.nextState.active_enemy.current_max_cd).toBeCloseTo(1500, -1);
   });
 
   it('Lightning triggers guaranteed Telegraph Interrupt + Stun on Heavy Slam and Caster Hex, zero RNG stun on normal hits, and +1 Perfect Combo', () => {
@@ -784,28 +888,41 @@ describe('resolveHeroParry', () => {
     expect(res.nextState.active_enemy.attack_cooldown).toBe(state.active_enemy.attack_speed + 300);
   });
 
-  it('advances Flurry multi-beat cycle (with Chill multiplier and legacy slow), protects freshly primed Heavy Slam on Parry, and can defeat enemy', () => {
-    // Chilled Flurry (2 stacks = -20% speed -> 1.25x gap)
+  it('advances Flurry multi-beat cycle (with Chill/Frostbit multiplier and legacy slow), protects freshly primed Heavy Slam on Parry, and can defeat enemy', () => {
+    // Chilled Flurry (2 stacks = -10% speed -> 1 / 0.9 gap)
     const flurry = makeCombatState(GENDER_FEMALE, 'PLAGUE_CROW');
     flurry.active_enemy.health = 500;
-    flurry.active_enemy.status = { slowed: 0, chillStacks: 2, chillRemainingMs: 4000, brittle: false };
+    flurry.active_enemy.status = { ...createCleanEnemyStatus(), chillStacks: 2, chillRemainingMs: 4000 };
 
     const beat1 = resolveHeroParry(flurry, { inWindow: true });
     expect(beat1.events[0].shieldGained).toBe(0);
     expect(beat1.events[0].flurryRemaining).toBe(1);
     expect(beat1.nextState.active_enemy.flurry_beat).toBe(1);
     expect(beat1.nextState.active_enemy.attack_cooldown).toBe(
-      Math.round(ENEMY_ARCHETYPE_TIMING.FLURRY_GAP_MS * getEnemyChillCooldownMult(2)),
+      Math.round(ENEMY_ARCHETYPE_TIMING.FLURRY_GAP_MS * getEnemyChillCooldownMult(2, false)),
     );
 
     const beat2 = resolveHeroParry(beat1.nextState, { inWindow: true });
     expect(beat2.events[0].flurryRemaining).toBe(0);
     expect(beat2.nextState.active_enemy.flurry_beat).toBe(0);
 
+    // Frostbit Flurry (-25% slow cap -> 1 / 0.75 gap)
+    const frostbitFlurry = makeCombatState(GENDER_FEMALE, 'PLAGUE_CROW');
+    frostbitFlurry.active_enemy.health = 500;
+    frostbitFlurry.active_enemy.status = {
+      ...createCleanEnemyStatus(),
+      chillStacks: 5,
+      frostbitRemainingMs: 5000,
+    };
+    const frostbitBeat = resolveHeroParry(frostbitFlurry, { inWindow: true });
+    expect(frostbitBeat.nextState.active_enemy.attack_cooldown).toBe(
+      Math.round(ENEMY_ARCHETYPE_TIMING.FLURRY_GAP_MS * getEnemyChillCooldownMult(5, true)),
+    );
+
     // Legacy slowed Flurry (0 chillStacks, slowed: 600) still extends gap safely
     const legacyFlurry = makeCombatState(GENDER_FEMALE, 'PLAGUE_CROW');
     legacyFlurry.active_enemy.health = 500;
-    legacyFlurry.active_enemy.status = { slowed: 600, chillStacks: 0, chillRemainingMs: 0, brittle: false };
+    legacyFlurry.active_enemy.status = { ...createCleanEnemyStatus(), slowed: 600 };
     const legacyBeat = resolveHeroParry(legacyFlurry, { inWindow: true });
     expect(legacyBeat.nextState.active_enemy.attack_cooldown).toBe(
       ENEMY_ARCHETYPE_TIMING.FLURRY_GAP_MS + Math.round(600 * ENEMY_ARCHETYPE_TIMING.FLURRY_SLOW_BONUS_RATIO),
@@ -879,7 +996,7 @@ describe('resolveHeroSkill', () => {
     expect(res.nextState.followup_active).toBe(false);
   });
 
-  it('executes ELEMENTAL_BURST across all 4 enchantments (Fire +2 Burn, Ice +2 Chill/Brittle, Lightning Interrupt, Kinetic)', () => {
+  it('executes ELEMENTAL_BURST across all 4 enchantments (Fire +2 Burn, Ice +2 Chill/Frostbit, Lightning +2 Static + Interrupt, Kinetic)', () => {
     const base = makeCombatState(GENDER_MALE, 'DARK_ACOLYTE', {
       attack_combo: 6,
       disruption: { type: 'reverse' },
@@ -897,21 +1014,25 @@ describe('resolveHeroSkill', () => {
     expect(fire.nextState.active_enemy.burn_ticks).toBe(ENCHANTMENT_RULES.FIRE_BURN_DURATION_SEC);
     expect(fire.nextState.active_enemy.burn_stacks).toBe(2);
 
+    // Ice Elemental Surge adds +2 Chill -> from 3 stacks hits 5 and triggers 6s Frostbit
     const ice = resolveHeroSkill(
       {
         ...base,
         hero: { ...base.hero, current_enchantment: ID_ICE },
         active_enemy: {
           ...base.active_enemy,
-          status: { slowed: 0, chillStacks: 2, chillRemainingMs: 2000, brittle: false },
+          status: { ...createCleanEnemyStatus(), chillStacks: 3, chillRemainingMs: 2000 },
         },
       },
       SKILL_ELEMENTAL_BURST,
     );
     expect(ice.events[0].appliedSlow).toBe(true);
-    expect(ice.events[0].chillStacks).toBe(4);
-    expect(ice.events[0].appliedBrittle).toBe(true);
-    expect(ice.nextState.active_enemy.status.brittle).toBe(true);
+    expect(ice.events[0].chillStacks).toBe(5);
+    expect(ice.events[0].appliedFrostbit).toBe(true);
+    expect(isEnemyFrostbit(ice.nextState.active_enemy)).toBe(true);
+    expect(ice.nextState.active_enemy.status.frostbitRemainingMs).toBe(
+      ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_DURATION_MS,
+    );
 
     const lightning = resolveHeroSkill(
       { ...base, hero: { ...base.hero, current_enchantment: ID_LIGHTNING } },
@@ -919,6 +1040,8 @@ describe('resolveHeroSkill', () => {
     );
     expect(lightning.events[0].castInterrupted).toBe(true);
     expect(lightning.events[0].appliedStun).toBe(true);
+    expect(lightning.events[0].staticStacks).toBe(2);
+    expect(lightning.nextState.active_enemy.status.staticStacks).toBe(2);
     expect(lightning.nextState.disruption).toBeNull();
 
     const kinetic = resolveHeroSkill(
@@ -977,7 +1100,7 @@ describe('resolveEnemyBurnTick', () => {
     expect(resolveEnemyBurnTick(combat)).toEqual({ nextState: combat, events: [] });
   });
 
-  it('scales stacking Burn DoT (up to 5x) with Brittle, ignores shields, ticks safely during Counter-Stance, triggers enrage, and defeats enemy', () => {
+  it('scales stacking Burn DoT (up to 5x) with Shocked (+40%), ignores shields, ticks safely during Counter-Stance, triggers enrage, and defeats enemy', () => {
     vi.spyOn(Math, 'random').mockReturnValue(0.99);
 
     // 1. Shield-ignoring Burn ticking safely during active Counter-Stance while hero holds fire
@@ -1000,32 +1123,35 @@ describe('resolveEnemyBurnTick', () => {
       type: 'burnTick',
       damage: expectedBase,
       burnStacks: 5,
-      brittleBonusApplied: false,
+      shockedBonusApplied: false,
+      payoffBonusPct: 0,
       justEnraged: false,
     });
     expect(counterTick.nextState.active_enemy.shield).toBe(250); // ignores shield completely
     expect(counterTick.nextState.active_enemy.health).toBe(1000 - expectedBase);
     expect(counterTick.nextState.hero.health).toBe(counterState.hero.health); // zero reflect!
 
-    // 2. Brittle (+20%) amplifies Burn DoT & final tick clears burn_stacks to 0
-    const brittleBurn = {
+    // 2. Shocked (+40%) amplifies Burn DoT (even if hero swapped to Ice/Lightning!) & final tick clears burn_stacks to 0
+    const shockedBurn = {
       ...counterState,
+      hero: { ...counterState.hero, current_enchantment: ID_LIGHTNING },
       active_enemy: {
         ...counterState.active_enemy,
         burn_ticks: 1,
         burn_stacks: 5,
-        status: { slowed: 600, chillStacks: 4, chillRemainingMs: 3000, brittle: true },
+        status: { ...createCleanEnemyStatus(), staticStacks: 5, shockedRemainingMs: 4200 },
       },
     };
-    const brittleTick = resolveEnemyBurnTick(brittleBurn);
-    expect(brittleTick.events[0].brittleBonusApplied).toBe(true);
-    expect(brittleTick.events[0].damage).toBe(Math.round(
+    const shockedTick = resolveEnemyBurnTick(shockedBurn);
+    expect(shockedTick.events[0].shockedBonusApplied).toBe(true);
+    expect(shockedTick.events[0].payoffBonusPct).toBe(40);
+    expect(shockedTick.events[0].damage).toBe(Math.round(
       ((50 * ENCHANTMENT_RULES.FIRE_BURN_ATK_RATIO_PER_STACK * 5)
         + (1000 * ENCHANTMENT_RULES.FIRE_BURN_MAX_HP_RATIO_PER_STACK * 5))
-      * ENCHANTMENT_RULES.ICE_BRITTLE_DAMAGE_MULT,
+      * ENCHANTMENT_RULES.LIGHTNING_SHOCKED_FIRE_MULT,
     ));
-    expect(brittleTick.nextState.active_enemy.burn_ticks).toBe(0);
-    expect(brittleTick.nextState.active_enemy.burn_stacks).toBe(0);
+    expect(shockedTick.nextState.active_enemy.burn_ticks).toBe(0);
+    expect(shockedTick.nextState.active_enemy.burn_stacks).toBe(0);
 
     // 3. Burn can trigger Enrage and defeat enemy at 0 HP
     const wolf = makeCombatState(GENDER_MALE, 'WILD_WOLF');
@@ -1361,7 +1487,7 @@ describe('audit fixes & balance mechanics regressions', () => {
     expect(res.nextState.shield_charge).toBe(0);
   });
 
-  it('applies ARMOR_DAMAGE_MULT and Brittle +20% to COMBO_LIGHTNING on Armored enemies', () => {
+  it('applies ARMOR_DAMAGE_MULT and non-stacking Frostbit/Scorched +45% to COMBO_LIGHTNING on Armored enemies', () => {
     Math.random.mockReturnValue(0.99);
     let state = makeCombatState(GENDER_MALE, 'WILD_BOAR', { attack_combo: 2 });
     state = withAffixes(state, [{ id: AFFIX_COMBO_LIGHTNING, value: 200 }]);
@@ -1383,18 +1509,36 @@ describe('audit fixes & balance mechanics regressions', () => {
     expect(brokenHit.events[0].shieldBroken).toBe(true);
     expect(brokenHit.events[0].lightningBoltDmg).toBe(40);
 
-    // Brittle (+20%) amplifies Combo Lightning bolt (40 -> 48)
-    const brittleBroken = resolveHeroStrike(
+    // Frostbit (+45%) amplifies Combo Lightning bolt (40 -> 58)
+    const frostbitBroken = resolveHeroStrike(
       {
         ...state,
         active_enemy: {
           ...state.active_enemy,
-          status: { slowed: 500, chillStacks: 4, chillRemainingMs: 4000, brittle: true },
+          status: { ...createCleanEnemyStatus(), chillStacks: 5, frostbitRemainingMs: 5000 },
         },
       },
       { timingTier: 'good', isHeavy: true },
     );
-    expect(brittleBroken.events[0].lightningBoltDmg).toBe(48);
+    expect(frostbitBroken.events[0].lightningBoltDmg).toBe(58);
+
+    // Overlapping Frostbit + Scorched applies +45% ONCE (non-stacking max -> still 58, never 84)
+    const dualPayoffBroken = resolveHeroStrike(
+      {
+        ...state,
+        active_enemy: {
+          ...state.active_enemy,
+          status: {
+            ...createCleanEnemyStatus(),
+            chillStacks: 5,
+            frostbitRemainingMs: 5000,
+            scorchedRemainingMs: 4500,
+          },
+        },
+      },
+      { timingTier: 'good', isHeavy: true },
+    );
+    expect(dualPayoffBroken.events[0].lightningBoltDmg).toBe(58);
   });
 
   it('enforces anti-stunlock rules (1-cycle immunity, 0.5x DR delay, 3-stun cap) on Lightning Telegraph Interrupts and Shatter Stun', () => {
@@ -1709,6 +1853,350 @@ describe('Run Summary combat tracking & causeOfDeath specificity', () => {
     expect(hit50.events[0].shieldJustCharged).toBe(true);
     expect(hit50.nextState.combo_shield).toBe(true);
     expect(hit50.nextState.shield_charge).toBe(0);
+  });
+});
+
+describe('5-hit Elemental Rotation & Payoffs (Frostbit, Shocked, Scorched)', () => {
+  beforeEach(() => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.99);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('enforces strictly 1 hit = 1 stack on BOTH Good and Perfect strikes across Ice, Lightning, and Fire', () => {
+    const setupEnemy = (enchantmentId) => {
+      const s = makeCombatState(GENDER_MALE, 'WILD_BOAR');
+      s.hero.current_enchantment = enchantmentId;
+      s.hero.sword = { ...s.hero.sword, itemStats: { attack: 45, bonus_damage: 0, attack_speed: 0 } };
+      s.active_enemy.health = 10000;
+      s.active_enemy.health_full = 10000;
+      s.active_enemy.shield = 0;
+      return s;
+    };
+
+    // Alternate Perfect and Good hits -> strictly +1 stack per hit (never +2 on Perfect)
+    const tiers = ['perfect', 'good', 'perfect', 'good', 'perfect'];
+
+    // Ice: Chill 1 -> 2 -> 3 -> 4 -> Frostbit (5)
+    let iceState = setupEnemy(ID_ICE);
+    tiers.forEach((tier, idx) => {
+      const res = resolveHeroStrike(iceState, { timingTier: tier });
+      iceState = res.nextState;
+      expect(iceState.active_enemy.status.chillStacks).toBe(idx + 1);
+      expect(getEnemyChillSlowPct(iceState.active_enemy)).toBe((idx + 1) * 5);
+      expect(isEnemyFrostbit(iceState.active_enemy)).toBe(idx === 4);
+    });
+
+    // Lightning: Static 1 -> 2 -> 3 -> 4 -> Shocked (5)
+    let boltState = setupEnemy(ID_LIGHTNING);
+    tiers.forEach((tier, idx) => {
+      const res = resolveHeroStrike(boltState, { timingTier: tier });
+      boltState = res.nextState;
+      expect(boltState.active_enemy.status.staticStacks).toBe(idx + 1);
+      expect(res.events[0].appliedShocked).toBe(idx === 4);
+      expect(isEnemyShocked(boltState.active_enemy)).toBe(idx === 4);
+    });
+
+    // Fire: Burn 1 -> 2 -> 3 -> 4 -> Scorched (5)
+    let fireState = setupEnemy(ID_FIRE);
+    tiers.forEach((tier, idx) => {
+      const res = resolveHeroStrike(fireState, { timingTier: tier });
+      fireState = res.nextState;
+      expect(fireState.active_enemy.burn_stacks).toBe(idx + 1);
+      expect(res.events[0].appliedScorched).toBe(idx === 4);
+      expect(isEnemyScorched(fireState.active_enemy)).toBe(idx === 4);
+    });
+  });
+
+  it('enforces non-refreshable 6000ms payoff windows and cleanly resets stacks back to 0 on expiry', () => {
+    const base = makeCombatState(GENDER_MALE, 'WILD_BOAR');
+    base.hero.sword = { ...base.hero.sword, itemStats: { attack: 45, bonus_damage: 0, attack_speed: 0 } };
+    base.active_enemy.health = 10000;
+    base.active_enemy.health_full = 10000;
+    base.active_enemy.shield = 0;
+    base.active_enemy.attack_speed = 1600;
+    base.active_enemy.attack_cooldown = 1600;
+    base.active_enemy.current_max_cd = 1600;
+
+    // Trigger Frostbit (6000ms), advance 2500ms -> 3500ms left
+    let iceState = { ...base, hero: { ...base.hero, current_enchantment: ID_ICE } };
+    for (let i = 0; i < 5; i += 1) {
+      iceState = resolveHeroStrike(iceState, { timingTier: 'good' }).nextState;
+    }
+    expect(iceState.active_enemy.status.frostbitRemainingMs).toBe(6000);
+    iceState = advanceEnemyElementalTimers(iceState, 2500).nextState;
+    expect(iceState.active_enemy.status.frostbitRemainingMs).toBe(3500);
+
+    // Extra Ice Good, Perfect, and Elemental Surge hits do NOT refresh the 6s Frostbit window
+    const extraIceGood = resolveHeroStrike(iceState, { timingTier: 'good' });
+    expect(extraIceGood.events[0].appliedFrostbit).toBe(false);
+    expect(extraIceGood.nextState.active_enemy.status.frostbitRemainingMs).toBe(3500);
+    const extraIcePerfect = resolveHeroStrike(extraIceGood.nextState, { timingTier: 'perfect' });
+    expect(extraIcePerfect.nextState.active_enemy.status.frostbitRemainingMs).toBe(3500);
+    const extraIceSkill = resolveHeroSkill(
+      { ...extraIcePerfect.nextState, attack_combo: 6 },
+      SKILL_ELEMENTAL_BURST,
+    );
+    expect(extraIceSkill.nextState.active_enemy.status.frostbitRemainingMs).toBe(3500);
+
+    // Advance remaining 3500ms -> Frostbit expires cleanly, stacks reset to 0, slow clears
+    const iceExpired = advanceEnemyElementalTimers(extraIceSkill.nextState, 3500);
+    expect(iceExpired.events).toEqual([{ type: 'frostbitExpired' }]);
+    expect(iceExpired.nextState.active_enemy.status.frostbitRemainingMs).toBe(0);
+    expect(iceExpired.nextState.active_enemy.status.chillStacks).toBe(0);
+    expect(getEnemyChillSlowPct(iceExpired.nextState.active_enemy)).toBe(0);
+    expect(iceExpired.nextState.active_enemy.current_max_cd).toBeCloseTo(1600, -1);
+
+    // Trigger Shocked (6000ms), advance 2200ms -> extra Lightning hit does NOT refresh, expiry resets staticStacks to 0
+    let boltState = { ...base, hero: { ...base.hero, current_enchantment: ID_LIGHTNING } };
+    for (let i = 0; i < 5; i += 1) {
+      boltState = resolveHeroStrike(boltState, { timingTier: 'good' }).nextState;
+    }
+    expect(boltState.active_enemy.status.shockedRemainingMs).toBe(6000);
+    boltState = advanceEnemyElementalTimers(boltState, 2200).nextState;
+    expect(boltState.active_enemy.status.shockedRemainingMs).toBe(3800);
+    const extraBolt = resolveHeroStrike(boltState, { timingTier: 'perfect' });
+    expect(extraBolt.events[0].appliedShocked).toBe(false);
+    expect(extraBolt.nextState.active_enemy.status.shockedRemainingMs).toBe(3800);
+    const boltExpired = advanceEnemyElementalTimers(extraBolt.nextState, 3800);
+    expect(boltExpired.events).toEqual([{ type: 'shockedExpired' }]);
+    expect(boltExpired.nextState.active_enemy.status.shockedRemainingMs).toBe(0);
+    expect(boltExpired.nextState.active_enemy.status.staticStacks).toBe(0);
+
+    // Trigger Scorched (6000ms), advance 3000ms -> extra Fire hit does NOT refresh, expiry resets Burn stacks/ticks to 0
+    let fireState = { ...base, hero: { ...base.hero, current_enchantment: ID_FIRE } };
+    for (let i = 0; i < 5; i += 1) {
+      fireState = resolveHeroStrike(fireState, { timingTier: 'good' }).nextState;
+    }
+    expect(fireState.active_enemy.status.scorchedRemainingMs).toBe(6000);
+    fireState = advanceEnemyElementalTimers(fireState, 3000).nextState;
+    expect(fireState.active_enemy.status.scorchedRemainingMs).toBe(3000);
+    const extraFire = resolveHeroStrike(fireState, { timingTier: 'good' });
+    expect(extraFire.events[0].appliedScorched).toBe(false);
+    expect(extraFire.nextState.active_enemy.status.scorchedRemainingMs).toBe(3000);
+    const fireExpired = advanceEnemyElementalTimers(extraFire.nextState, 3000);
+    expect(fireExpired.events).toEqual([{ type: 'scorchedExpired' }]);
+    expect(fireExpired.nextState.active_enemy.status.scorchedRemainingMs).toBe(0);
+    expect(fireExpired.nextState.active_enemy.burn_stacks).toBe(0);
+    expect(fireExpired.nextState.active_enemy.burn_ticks).toBe(0);
+
+    // No-op guards for expiry helpers and timer advancement
+    const idle = createInitialGameState();
+    expect(resolveEnemyFrostbitExpire(idle)).toEqual({ nextState: idle, events: [] });
+    expect(resolveEnemyShockedExpire(idle)).toEqual({ nextState: idle, events: [] });
+    expect(resolveEnemyScorchedExpire(idle)).toEqual({ nextState: idle, events: [] });
+    expect(resolveEnemyFrostbitExpire(base)).toEqual({ nextState: base, events: [] });
+    expect(resolveEnemyShockedExpire(base)).toEqual({ nextState: base, events: [] });
+    expect(resolveEnemyScorchedExpire(base)).toEqual({ nextState: base, events: [] });
+    expect(advanceEnemyElementalTimers(base, 0)).toEqual({ nextState: base, events: [] });
+    expect(advanceEnemyElementalTimers(base, 1000)).toEqual({ nextState: base, events: [] });
+  });
+
+  it('applies non-stacking +45% Lightning on Frostbit/Scorched overlap and +40% Fire strikes + Burn DoT on Shocked', () => {
+    const base = makeCombatState(GENDER_MALE, 'WILD_BOAR');
+    base.hero.sword = { ...base.hero.sword, itemStats: { attack: 95, bonus_damage: 0, attack_speed: 0 } }; // total atk = 100
+    base.active_enemy.health = 10000;
+    base.active_enemy.health_full = 10000;
+    base.active_enemy.shield = 0;
+
+    // 1. Scorched alone -> +45% Lightning strike
+    const scorchedOnly = {
+      ...base,
+      hero: { ...base.hero, current_enchantment: ID_LIGHTNING },
+      active_enemy: {
+        ...base.active_enemy,
+        burn_stacks: 5,
+        burn_ticks: 6,
+        status: { ...createCleanEnemyStatus(), scorchedRemainingMs: 5000 },
+      },
+    };
+    const scorchedLightning = resolveHeroStrike(scorchedOnly, { timingTier: 'good' });
+    expect(scorchedLightning.events[0].payoffBonusApplied).toBe(true);
+    expect(scorchedLightning.events[0].payoffBonusPct).toBe(45);
+    expect(scorchedLightning.events[0].damage).toBe(145);
+
+    // 2. Both Frostbit AND Scorched overlapping -> +45% Lightning applied ONCE (still 145, NOT 210)
+    const dualOverlap = {
+      ...scorchedOnly,
+      active_enemy: {
+        ...scorchedOnly.active_enemy,
+        status: {
+          ...createCleanEnemyStatus(),
+          chillStacks: 5,
+          frostbitRemainingMs: 4500,
+          scorchedRemainingMs: 5000,
+        },
+      },
+    };
+    const dualLightning = resolveHeroStrike(dualOverlap, { timingTier: 'good' });
+    expect(dualLightning.events[0].payoffBonusApplied).toBe(true);
+    expect(dualLightning.events[0].payoffBonusPct).toBe(45);
+    expect(dualLightning.events[0].damage).toBe(145);
+
+    // Parry Riposte with Lightning also applies non-stacking +45% once (100 * 1.3 * 1.45 = 188)
+    const dualParry = resolveHeroParry(dualOverlap, { inWindow: true });
+    expect(dualParry.events[0].payoffBonusApplied).toBe(true);
+    expect(dualParry.events[0].payoffBonusPct).toBe(45);
+    expect(dualParry.events[0].damage).toBe(Math.floor(100 * TIMING.COUNTER_DAMAGE_MULT * 1.45));
+
+    // 3. Shocked -> +40% direct Fire strike AND +40% Fire Burn DoT tick
+    const shockedFire = {
+      ...base,
+      hero: { ...base.hero, current_enchantment: ID_FIRE },
+      active_enemy: {
+        ...base.active_enemy,
+        status: { ...createCleanEnemyStatus(), staticStacks: 5, shockedRemainingMs: 5500 },
+      },
+    };
+    const fireHit = resolveHeroStrike(shockedFire, { timingTier: 'good' });
+    expect(fireHit.events[0].payoffBonusApplied).toBe(true);
+    expect(fireHit.events[0].payoffBonusPct).toBe(40);
+    expect(fireHit.events[0].damage).toBe(140);
+
+    const burnTick = resolveEnemyBurnTick(fireHit.nextState);
+    const expectedRawBurn = (100 * ENCHANTMENT_RULES.FIRE_BURN_ATK_RATIO_PER_STACK)
+      + (10000 * ENCHANTMENT_RULES.FIRE_BURN_MAX_HP_RATIO_PER_STACK);
+    expect(burnTick.events[0].shockedBonusApplied).toBe(true);
+    expect(burnTick.events[0].damage).toBe(Math.round(expectedRawBurn * 1.4));
+  });
+
+  it('expires multiple simultaneous timers in one advanceEnemyElementalTimers call', () => {
+    const base = makeCombatState(GENDER_MALE, 'WILD_BOAR');
+    base.active_enemy.health = 5000;
+    base.active_enemy.attack_speed = 1500;
+    base.active_enemy.attack_cooldown = 1500;
+    base.active_enemy.current_max_cd = 2000;
+    base.active_enemy.burn_stacks = 5;
+    base.active_enemy.burn_ticks = 2;
+    base.active_enemy.status = {
+      slowed: 500,
+      chillStacks: 5,
+      chillRemainingMs: 0,
+      frostbitRemainingMs: 100,
+      staticStacks: 5,
+      shockedRemainingMs: 100,
+      scorchedRemainingMs: 100,
+    };
+
+    const res = advanceEnemyElementalTimers(base, 150);
+    expect(res.events.map((e) => e.type)).toEqual([
+      'frostbitExpired',
+      'shockedExpired',
+      'scorchedExpired',
+    ]);
+    expect(res.nextState.active_enemy.status).toEqual(createCleanEnemyStatus());
+    expect(res.nextState.active_enemy.burn_stacks).toBe(0);
+    expect(res.nextState.active_enemy.burn_ticks).toBe(0);
+
+    // Also covers Chill buildup expiration inside advanceEnemyElementalTimers
+    const chillState = {
+      ...base,
+      active_enemy: {
+        ...base.active_enemy,
+        current_max_cd: 1875,
+        status: { ...createCleanEnemyStatus(), chillStacks: 4, chillRemainingMs: 100 },
+      },
+    };
+    const chillRes = advanceEnemyElementalTimers(chillState, 120);
+    expect(chillRes.events).toEqual([{ type: 'chillExpired' }]);
+    expect(chillRes.nextState.active_enemy.status.chillStacks).toBe(0);
+  });
+});
+
+describe('Counter-Stance expiry strike timer reset', () => {
+  beforeEach(() => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('resets Vanguard strike progress cleanly to far left (0) when Counter-Stance ends with cursor past the Good zone, preserving Combo', () => {
+    const state = makeCombatState(GENDER_MALE, 'BANDIT_CAPTAIN', {
+      attack_combo: 12,
+      timing_center: 0.3,
+    });
+    state.active_enemy.archetype = ARCHETYPE_COUNTER;
+    state.active_enemy.stance_state = 'active';
+    // Simulate cursor stranded past goodMin (just 12ms before clash center!) when Counter-Stance expires
+    const stats = computeHeroStats(state.hero);
+    const effectiveSpeed = getEffectiveAttackSpeed(stats.attack_speed, 12, false);
+    const windows = getTimingWindows(effectiveSpeed, 0.3, { enchantmentId: state.hero.current_enchantment });
+    expect(12).toBeLessThan(windows.goodMin);
+    state.hero.attack_cooldown = 12;
+
+    const { nextState, events } = resolveCounterStanceEnd(state);
+    expect(events).toEqual([{ type: 'counterStanceEnded' }]);
+    expect(nextState.active_enemy.stance_state).toBe('idle');
+    // Progress = 1 - cooldown/effectiveSpeed === 0 (exact far left)
+    expect(nextState.hero.attack_cooldown).toBe(effectiveSpeed);
+    expect(nextState.attack_combo).toBe(12);
+    expect(nextState.followup_active).toBe(false);
+  });
+
+  it('clears stale Duelist Double-Beat follow-up and resets to full primary strike progress (0) on Counter-Stance expiry', () => {
+    const state = makeCombatState(GENDER_FEMALE, 'BANDIT_CAPTAIN', {
+      attack_combo: 18,
+      followup_active: true,
+      timing_center: TIMING.FOLLOWUP_CENTER_RATIO,
+    });
+    state.active_enemy.archetype = ARCHETYPE_COUNTER;
+    state.active_enemy.stance_state = 'active';
+    state.hero.attack_cooldown = 15; // stranded past follow-up Good zone
+
+    const stats = computeHeroStats(state.hero);
+    const primaryEffectiveSpeed = getEffectiveAttackSpeed(stats.attack_speed, 18, false);
+    const { nextState, events } = resolveCounterStanceEnd(state);
+
+    expect(events).toEqual([{ type: 'counterStanceEnded' }]);
+    expect(nextState.active_enemy.stance_state).toBe('idle');
+    expect(nextState.followup_active).toBe(false);
+    expect(nextState.hero.attack_cooldown).toBe(primaryEffectiveSpeed);
+    expect(nextState.attack_combo).toBe(18);
+  });
+
+  it('resets strike progress to far left when Counter-Stance is broken by skills or a stunning parry, and no-ops when inactive', () => {
+    const idle = createInitialGameState();
+    expect(resolveCounterStanceEnd(idle)).toEqual({ nextState: idle, events: [] });
+
+    const notActive = makeCombatState(GENDER_MALE, 'BANDIT_CAPTAIN');
+    notActive.active_enemy.stance_state = 'warn';
+    expect(resolveCounterStanceEnd(notActive)).toEqual({ nextState: notActive, events: [] });
+
+    // Breaking Counter-Stance via SHATTER_STUN resets hero strike timer to full effectiveSpeed
+    const skillState = makeCombatState(GENDER_MALE, 'BANDIT_CAPTAIN', { attack_combo: 10 });
+    skillState.active_enemy.stance_state = 'active';
+    skillState.active_enemy.health = 500;
+    skillState.hero.attack_cooldown = 10;
+    const skillRes = resolveHeroSkill(skillState, SKILL_SHATTER_STUN);
+    expect(skillRes.nextState.active_enemy.stance_state).toBe('idle');
+    const skillStats = computeHeroStats(skillRes.nextState.hero);
+    expect(skillRes.nextState.hero.attack_cooldown).toBe(
+      getEffectiveAttackSpeed(skillStats.attack_speed, skillRes.nextState.attack_combo, false),
+    );
+
+    // Clearing active Counter-Stance via a Lightning Parry Interrupt also resets hero strike timer to far left
+    const parryState = makeCombatState(GENDER_FEMALE, 'DARK_ACOLYTE', {
+      attack_combo: 7,
+      followup_active: true,
+    });
+    parryState.hero.current_enchantment = ID_LIGHTNING;
+    parryState.active_enemy.archetype = ARCHETYPE_DISRUPTOR;
+    parryState.active_enemy.casting = true;
+    parryState.active_enemy.stance_state = 'active';
+    parryState.active_enemy.health = 500;
+    parryState.hero.attack_cooldown = 18;
+    const parryRes = resolveHeroParry(parryState, { inWindow: true });
+    expect(parryRes.events[0].appliedStun).toBe(true);
+    expect(parryRes.nextState.active_enemy.stance_state).toBe('idle');
+    expect(parryRes.nextState.followup_active).toBe(false);
+    const parryStats = computeHeroStats(parryRes.nextState.hero);
+    expect(parryRes.nextState.hero.attack_cooldown).toBe(
+      getEffectiveAttackSpeed(parryStats.attack_speed, parryRes.nextState.attack_combo, false),
+    );
   });
 });
 

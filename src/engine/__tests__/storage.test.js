@@ -159,13 +159,16 @@ describe('storage', () => {
       ...createInitialGameState('Alden', GENDER_MALE, 'act1'),
       active_enemy: {
         ...createActiveEnemy('A1B2_THE_CULT_INFILTRATOR'),
-        burn_ticks: 4,
-        burn_stacks: 3,
+        burn_ticks: 6,
+        burn_stacks: 5,
         status: {
-          slowed: 800,
-          chillStacks: 4,
-          chillRemainingMs: 3600,
-          brittle: true,
+          slowed: 500,
+          chillStacks: 5,
+          chillRemainingMs: 0,
+          frostbitRemainingMs: 5400,
+          staticStacks: 3,
+          shockedRemainingMs: 0,
+          scorchedRemainingMs: 4200,
         },
       },
     };
@@ -226,7 +229,7 @@ describe('storage', () => {
     }
   });
 
-  it('migrates legacy v3 saves cleanly on loadGameState (none->Fire, 10->15/20 gauntlet totals, missing rerolls->0, enemy statuses, stat clamps)', () => {
+  it('migrates legacy v3 saves cleanly on loadGameState (none->Fire, 10->15/20 gauntlet totals, missing rerolls->0, brittle->Frostbit, stat clamps)', () => {
     const legacyAct2 = createInitialGameState('Alden', GENDER_MALE, 'act2');
     legacyAct2.hero.current_enchantment = ID_NONE;
     legacyAct2.hero.health = 9999;
@@ -256,11 +259,15 @@ describe('storage', () => {
       slowed: 600,
       chillStacks: 0,
       chillRemainingMs: 0,
-      brittle: false,
+      frostbitRemainingMs: 0,
+      staticStacks: 0,
+      shockedRemainingMs: 0,
+      scorchedRemainingMs: 0,
     });
+    expect('brittle' in loaded.active_enemy.status).toBe(false);
     assertNoNonSerializableArtifacts(loaded);
 
-    // Preserves Ice/Lightning enchantments, upgrades Act 8 total to 20, preserves valid rerolls, and normalizes brittle stacks
+    // Preserves Ice enchantment, upgrades Act 8 total to 20, preserves valid rerolls, and migrates legacy brittle: true -> Frostbit cleanly
     const legacyAct8 = createInitialGameState('Lyra', GENDER_FEMALE, 'act8');
     legacyAct8.hero.current_enchantment = ID_ICE;
     legacyAct8.gauntlet = { actId: 'act8', step: 25, total: 10 };
@@ -268,7 +275,7 @@ describe('storage', () => {
       ...createActiveEnemy('WILD_WOLF'),
       burn_ticks: 0,
       burn_stacks: 3,
-      status: { slowed: 400, chillStacks: 6, chillRemainingMs: 3000 },
+      status: { slowed: 400, chillStacks: 6, chillRemainingMs: 3000, brittle: true },
     };
     const migratedAct8 = migrateGameState(legacyAct8);
     expect(migratedAct8.hero.current_enchantment).toBe(ID_ICE);
@@ -277,9 +284,41 @@ describe('storage', () => {
     expect(migratedAct8.active_enemy.burn_stacks).toBe(0);
     expect(migratedAct8.active_enemy.status).toEqual({
       slowed: 400,
+      chillStacks: 5,
+      chillRemainingMs: 0,
+      frostbitRemainingMs: 3000,
+      staticStacks: 0,
+      shockedRemainingMs: 0,
+      scorchedRemainingMs: 0,
+    });
+    expect('brittle' in migratedAct8.active_enemy.status).toBe(false);
+
+    // Clamps non-brittle Chill buildup stacks to 4 and clamps Shocked/Scorched timers safely to 6000ms
+    const payoffSave = createInitialGameState('Lyra', GENDER_FEMALE, 'act3');
+    payoffSave.active_enemy = {
+      ...createActiveEnemy('WILD_WOLF'),
+      burn_ticks: 0,
+      burn_stacks: 2,
+      status: {
+        slowed: 200,
+        chillStacks: 7,
+        chillRemainingMs: 2500,
+        staticStacks: 2,
+        shockedRemainingMs: 9999,
+        scorchedRemainingMs: 8500,
+      },
+    };
+    const migratedPayoff = migrateGameState(payoffSave);
+    expect(migratedPayoff.active_enemy.burn_stacks).toBe(5);
+    expect(migratedPayoff.active_enemy.burn_ticks).toBe(6);
+    expect(migratedPayoff.active_enemy.status).toEqual({
+      slowed: 200,
       chillStacks: 4,
-      chillRemainingMs: 3000,
-      brittle: true,
+      chillRemainingMs: 2500,
+      frostbitRemainingMs: 0,
+      staticStacks: 5,
+      shockedRemainingMs: 6000,
+      scorchedRemainingMs: 6000,
     });
 
     // Preserves Lightning enchantment & leaves incompatible saves untouched

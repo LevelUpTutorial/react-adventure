@@ -16,6 +16,7 @@ export default function ClashTimingBar({
   heroAttackSpeedRef,
   attackSpeed,
   timingCenter,
+  enchantmentId = null,
   isFollowup,
   disruptionType,
   isActive,
@@ -36,8 +37,11 @@ export default function ClashTimingBar({
   enemyShield = 0,
   burnTicks = 0,
   burnStacks = 0,
+  scorchedRemainingMs = 0,
   chillStacks = 0,
-  isBrittle = false,
+  frostbitRemainingMs = 0,
+  staticStacks = 0,
+  shockedRemainingMs = 0,
   stanceState = 'idle',
   isHeavySlam = false,
   isCasterChanneling = false,
@@ -61,8 +65,8 @@ export default function ClashTimingBar({
   const wasChargingRef = useRef(false);
 
   const windows = useMemo(
-    () => getTimingWindows(attackSpeed, timingCenter, { isFollowup, disruptionType }),
-    [attackSpeed, disruptionType, isFollowup, timingCenter],
+    () => getTimingWindows(attackSpeed, timingCenter, { isFollowup, disruptionType, enchantmentId }),
+    [attackSpeed, disruptionType, enchantmentId, isFollowup, timingCenter],
   );
 
   /* Hero cooldown counts down from attackSpeed -> 0.
@@ -92,6 +96,7 @@ export default function ClashTimingBar({
   const flurryRemaining = isFlurry ? Math.max(1, flurryMaxBeats - flurryBeat) : 1;
   const isCounterActive = stanceState === 'active';
   const isCounterWarn = stanceState === 'warn';
+  const isFrostbit = frostbitRemainingMs > 0;
 
   const { heroBadges, enemyBadges } = useMemo(
     () => buildMirroredStatusBadges({
@@ -104,9 +109,12 @@ export default function ClashTimingBar({
       enemyShield,
       enemyBurnStacks: burnStacks,
       enemyBurnTicks: burnTicks,
+      enemyScorchedRemainingMs: scorchedRemainingMs,
       enemyChillStacks: chillStacks,
       enemyIsSlowed: isEnemySlowed,
-      enemyIsBrittle: isBrittle,
+      enemyFrostbitRemainingMs: frostbitRemainingMs,
+      enemyStaticStacks: staticStacks,
+      enemyShockedRemainingMs: shockedRemainingMs,
       enemyStanceState: stanceState,
       enemyIsFlurry: isFlurry,
       enemyFlurryRemaining: flurryRemaining,
@@ -123,9 +131,12 @@ export default function ClashTimingBar({
       enemyShield,
       burnStacks,
       burnTicks,
+      scorchedRemainingMs,
       chillStacks,
       isEnemySlowed,
-      isBrittle,
+      frostbitRemainingMs,
+      staticStacks,
+      shockedRemainingMs,
       stanceState,
       isFlurry,
       flurryRemaining,
@@ -298,7 +309,7 @@ export default function ClashTimingBar({
     isFollowup ? 'is-followup' : '',
     disruptionType ? 'is-disrupted' : '',
     isEnemySlowed || chillStacks > 0 ? 'is-enemy-slowed' : '',
-    isBrittle ? 'is-enemy-brittle' : '',
+    isFrostbit ? 'is-enemy-frostbit' : '',
     isParryTight ? 'is-parry-tight' : '',
     isCounterActive ? 'is-counter-stance' : '',
     isCounterWarn ? 'is-counter-warn' : '',
@@ -321,7 +332,7 @@ export default function ClashTimingBar({
               {badge.hasShieldIcon && (
                 <ShieldIcon className="clash-chip-shield-icon" variant="blue" />
               )}
-              <span>{badge.text}</span>
+              <span className="clash-chip-text">{badge.text}</span>
             </span>
           ))}
         </div>
@@ -336,7 +347,7 @@ export default function ClashTimingBar({
               {badge.hasShieldIcon && (
                 <ShieldIcon className="clash-chip-shield-icon" variant="blue" />
               )}
-              <span>{badge.text}</span>
+              <span className="clash-chip-text">{badge.text}</span>
             </span>
           ))}
         </div>
@@ -451,6 +462,7 @@ ClashTimingBar.propTypes = {
   heroAttackSpeedRef: PropTypes.shape({ current: PropTypes.number }),
   attackSpeed: PropTypes.number.isRequired,
   timingCenter: PropTypes.number,
+  enchantmentId: PropTypes.string,
   isFollowup: PropTypes.bool,
   disruptionType: PropTypes.string,
   isActive: PropTypes.bool.isRequired,
@@ -471,8 +483,11 @@ ClashTimingBar.propTypes = {
   enemyShield: PropTypes.number,
   burnTicks: PropTypes.number,
   burnStacks: PropTypes.number,
+  scorchedRemainingMs: PropTypes.number,
   chillStacks: PropTypes.number,
-  isBrittle: PropTypes.bool,
+  frostbitRemainingMs: PropTypes.number,
+  staticStacks: PropTypes.number,
+  shockedRemainingMs: PropTypes.number,
   stanceState: PropTypes.string,
   isHeavySlam: PropTypes.bool,
   isCasterChanneling: PropTypes.bool,

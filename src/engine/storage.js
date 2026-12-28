@@ -40,18 +40,56 @@ export function migrateGameState(saved) {
   let nextEnemy = saved.active_enemy;
   if (saved.active_enemy) {
     const prevStatus = saved.active_enemy.status || {};
-    const chillStacks = Math.min(
-      ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS,
-      Math.max(0, prevStatus.chillStacks || 0),
+    const maxPayoffMs = ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_DURATION_MS;
+    const rawChillRemainingMs = Math.min(
+      ENCHANTMENT_RULES.ICE_CHILL_DURATION_MS,
+      Math.max(0, prevStatus.chillRemainingMs || 0),
     );
-    const chillRemainingMs = Math.max(0, prevStatus.chillRemainingMs || 0);
-    const burnTicks = Math.max(0, saved.active_enemy.burn_ticks || 0);
-    const burnStacks = burnTicks > 0
-      ? Math.min(
-        ENCHANTMENT_RULES.FIRE_BURN_MAX_STACKS,
+
+    // Seamless v3 migration: convert legacy brittle saves cleanly into Frostbit without wiping saves
+    let frostbitRemainingMs = Math.min(maxPayoffMs, Math.max(0, prevStatus.frostbitRemainingMs || 0));
+    if (
+      frostbitRemainingMs <= 0
+      && prevStatus.brittle === true
+      && rawChillRemainingMs > 0
+    ) {
+      frostbitRemainingMs = Math.min(maxPayoffMs, rawChillRemainingMs);
+    }
+
+    let chillStacks = 0;
+    let chillRemainingMs = 0;
+    if (frostbitRemainingMs > 0) {
+      chillStacks = ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_TRIGGER_STACKS;
+      chillRemainingMs = 0;
+    } else if (rawChillRemainingMs > 0) {
+      chillStacks = Math.min(
+        ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS,
+        Math.max(0, prevStatus.chillStacks || 0),
+      );
+      chillRemainingMs = chillStacks > 0 ? rawChillRemainingMs : 0;
+    }
+
+    const shockedRemainingMs = Math.min(maxPayoffMs, Math.max(0, prevStatus.shockedRemainingMs || 0));
+    const staticStacks = shockedRemainingMs > 0
+      ? ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_TRIGGER_STACKS
+      : Math.min(
+        ENCHANTMENT_RULES.LIGHTNING_STATIC_MAX_STACKS,
+        Math.max(0, prevStatus.staticStacks || 0),
+      );
+
+    const scorchedRemainingMs = Math.min(maxPayoffMs, Math.max(0, prevStatus.scorchedRemainingMs || 0));
+    let burnTicks = Math.max(0, saved.active_enemy.burn_ticks || 0);
+    let burnStacks = 0;
+    if (scorchedRemainingMs > 0) {
+      burnStacks = ENCHANTMENT_RULES.FIRE_BURN_MAX_STACKS;
+      burnTicks = Math.max(1, burnTicks || Math.ceil(scorchedRemainingMs / 1000));
+    } else if (burnTicks > 0) {
+      burnStacks = Math.min(
+        ENCHANTMENT_RULES.ELEMENTAL_BUILDUP_MAX_STACKS,
         Math.max(1, saved.active_enemy.burn_stacks || 1),
-      )
-      : 0;
+      );
+    }
+
     nextEnemy = {
       ...saved.active_enemy,
       burn_ticks: burnTicks,
@@ -60,7 +98,10 @@ export function migrateGameState(saved) {
         slowed: Math.max(0, prevStatus.slowed || 0),
         chillStacks,
         chillRemainingMs,
-        brittle: chillStacks >= ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS && chillRemainingMs > 0,
+        frostbitRemainingMs,
+        staticStacks,
+        shockedRemainingMs,
+        scorchedRemainingMs,
       },
     };
   }

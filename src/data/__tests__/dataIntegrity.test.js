@@ -253,22 +253,43 @@ describe('src/data helpers', () => {
     expect(normalizeCombatEnchantment(ID_NONE)).toBe(DEFAULT_ENCHANTMENT);
     expect(normalizeCombatEnchantment(null)).toBe(DEFAULT_ENCHANTMENT);
 
-    // Verify passive/RNG crutches removed & tactical roles configured
+    // Verify passive/RNG crutches removed & 5-hit Elemental Rotation roles configured
+    expect(ENCHANTMENT_RULES.ELEMENTAL_BUILDUP_MAX_STACKS).toBe(4);
+    expect(ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_TRIGGER_STACKS).toBe(5);
+    expect(ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_DURATION_MS).toBe(6000);
+    expect(ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_DURATION_SEC).toBe(6);
+
     expect(ENCHANTMENTS[ID_FIRE].critDamage).toBe(0);
     expect(ENCHANTMENTS[ID_FIRE].reflectDamage).toBe(0);
     expect(ENCHANTMENTS[ID_FIRE].shieldPierceHpRatio).toBe(ENCHANTMENT_RULES.FIRE_SHIELD_PIERCE_HP_RATIO);
     expect(ENCHANTMENTS[ID_FIRE].shieldDamageRatio).toBe(ENCHANTMENT_RULES.FIRE_SHIELD_DAMAGE_RATIO);
     expect(ENCHANTMENTS[ID_FIRE].burnMaxStacks).toBe(5);
+    expect(ENCHANTMENTS[ID_FIRE].scorchedLightningMult).toBe(1.45);
 
     expect(ENCHANTMENTS[ID_ICE].evadeChance).toBe(0);
     expect(ENCHANTMENTS[ID_ICE].chillMaxStacks).toBe(4);
-    expect(ENCHANTMENTS[ID_ICE].chillSlowPctPerStack).toBe(10);
-    expect(ENCHANTMENTS[ID_ICE].brittleDamageMult).toBe(1.2);
+    expect(ENCHANTMENTS[ID_ICE].chillSlowPctPerStack).toBe(5);
+    expect(ENCHANTMENTS[ID_ICE].frostbitSlowPct).toBe(25);
+    expect(ENCHANTMENTS[ID_ICE].frostbitLightningMult).toBe(1.45);
+    expect(ENCHANTMENTS[ID_ICE].brittleDamageMult).toBeUndefined();
 
     expect(ENCHANTMENTS[ID_LIGHTNING].attackSpeedBonus).toBe(150);
     expect(ENCHANTMENTS[ID_LIGHTNING].stunChance).toBe(0);
     expect(ENCHANTMENTS[ID_LIGHTNING].interruptsTelegraphs).toBe(true);
     expect(ENCHANTMENTS[ID_LIGHTNING].perfectComboBonus).toBe(1);
+    expect(ENCHANTMENTS[ID_LIGHTNING].staticMaxStacks).toBe(4);
+    expect(ENCHANTMENTS[ID_LIGHTNING].shockedFireMult).toBe(1.4);
+    expect(ENCHANTMENTS[ID_LIGHTNING].payoffId).toBe('shocked');
+    expect(ENCHANTMENTS[ID_FIRE].payoffId).toBe('scorched');
+    expect(ENCHANTMENTS[ID_ICE].payoffId).toBe('frostbit');
+    expect(ENCHANTMENTS[ID_LIGHTNING].payoffTriggerStacks).toBe(5);
+    expect(ENCHANTMENTS[ID_LIGHTNING].payoffDurationMs).toBe(6000);
+
+    // Verify timing zone rebalance constants (-5% global Perfect, +5% Lightning Good)
+    expect(TIMING.PERFECT_HALF_MS).toBe(46);
+    expect(TIMING.PERFECT_SPEED_RATIO).toBe(0.057);
+    expect(TIMING.FOLLOWUP_PERFECT_HALF_MS).toBe(44);
+    expect(TIMING.LIGHTNING_GOOD_ZONE_MULT).toBe(1.05);
   });
 
   it('getSkillEnchantmentNote returns bonus notes for Elemental Surge only', () => {

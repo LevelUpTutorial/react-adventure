@@ -422,9 +422,6 @@ export default function CombatArena({
                 {enemy.stance_state === 'warn' && (
                   <span className="enemy-state-overlay is-warn">👁 STANCE READY…</span>
                 )}
-                {enemy.stance_state === 'active' && (
-                  <span className="enemy-state-overlay is-counter">⚠ HOLD FIRE!</span>
-                )}
                 {enemy.casting && (
                   <span className="enemy-state-overlay is-casting">
                     {isStunImmune ? '🔮 CASTING HEX…' : '🔮 HEX · ⚡ STUN!'}

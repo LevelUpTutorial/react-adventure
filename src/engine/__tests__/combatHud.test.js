@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { ID_FIRE, ID_ICE, ID_LIGHTNING } from '@/data/enchantments.js';
 import {
   STATUS_BADGE_PRIORITY,
   buildMirroredStatusBadges,
   computeDualBarSegments,
+  getReadyPayoffElements,
 } from '../combatHud.js';
 
 describe('computeDualBarSegments', () => {
@@ -35,6 +37,79 @@ describe('computeDualBarSegments', () => {
   });
 });
 
+describe('getReadyPayoffElements', () => {
+  it('shows corner pip ONLY on inactive element button matching active 6s payoff and hides once equipped', () => {
+    const empty = { status: { frostbitRemainingMs: 0, scorchedRemainingMs: 0, shockedRemainingMs: 0 } };
+    expect(getReadyPayoffElements(null, ID_FIRE)).toEqual({
+      [ID_FIRE]: false,
+      [ID_ICE]: false,
+      [ID_LIGHTNING]: false,
+    });
+    expect(getReadyPayoffElements(empty, ID_FIRE)).toEqual({
+      [ID_FIRE]: false,
+      [ID_ICE]: false,
+      [ID_LIGHTNING]: false,
+    });
+
+    // Frostbit active -> Lightning pip shown while Ice or Fire equipped, hidden once Lightning equipped
+    const frostbitEnemy = { status: { frostbitRemainingMs: 5000, scorchedRemainingMs: 0, shockedRemainingMs: 0 } };
+    expect(getReadyPayoffElements(frostbitEnemy, ID_ICE)).toEqual({
+      [ID_FIRE]: false,
+      [ID_ICE]: false,
+      [ID_LIGHTNING]: true,
+    });
+    expect(getReadyPayoffElements(frostbitEnemy, ID_FIRE)).toEqual({
+      [ID_FIRE]: false,
+      [ID_ICE]: false,
+      [ID_LIGHTNING]: true,
+    });
+    expect(getReadyPayoffElements(frostbitEnemy, ID_LIGHTNING)).toEqual({
+      [ID_FIRE]: false,
+      [ID_ICE]: false,
+      [ID_LIGHTNING]: false,
+    });
+
+    // Scorched active -> Lightning pip shown while Fire equipped, hidden once Lightning equipped
+    const scorchedEnemy = { status: { frostbitRemainingMs: 0, scorchedRemainingMs: 4200, shockedRemainingMs: 0 } };
+    expect(getReadyPayoffElements(scorchedEnemy, ID_FIRE)).toEqual({
+      [ID_FIRE]: false,
+      [ID_ICE]: false,
+      [ID_LIGHTNING]: true,
+    });
+    expect(getReadyPayoffElements(scorchedEnemy, ID_LIGHTNING)).toEqual({
+      [ID_FIRE]: false,
+      [ID_ICE]: false,
+      [ID_LIGHTNING]: false,
+    });
+
+    // Shocked active -> Fire pip shown while Lightning or Ice equipped, hidden once Fire equipped
+    const shockedEnemy = { status: { frostbitRemainingMs: 0, scorchedRemainingMs: 0, shockedRemainingMs: 3100 } };
+    expect(getReadyPayoffElements(shockedEnemy, ID_LIGHTNING)).toEqual({
+      [ID_FIRE]: true,
+      [ID_ICE]: false,
+      [ID_LIGHTNING]: false,
+    });
+    expect(getReadyPayoffElements(shockedEnemy, ID_ICE)).toEqual({
+      [ID_FIRE]: true,
+      [ID_ICE]: false,
+      [ID_LIGHTNING]: false,
+    });
+    expect(getReadyPayoffElements(shockedEnemy, ID_FIRE)).toEqual({
+      [ID_FIRE]: false,
+      [ID_ICE]: false,
+      [ID_LIGHTNING]: false,
+    });
+
+    // Overlapping Frostbit + Shocked while Ice equipped -> both Fire and Lightning inactive pips active
+    const dualEnemy = { status: { frostbitRemainingMs: 2000, scorchedRemainingMs: 0, shockedRemainingMs: 4000 } };
+    expect(getReadyPayoffElements(dualEnemy, ID_ICE)).toEqual({
+      [ID_FIRE]: true,
+      [ID_ICE]: false,
+      [ID_LIGHTNING]: true,
+    });
+  });
+});
+
 describe('buildMirroredStatusBadges', () => {
   it('mirrors shared statuses around the center axis using STATUS_BADGE_PRIORITY', () => {
     const { heroBadges, enemyBadges } = buildMirroredStatusBadges({
@@ -54,6 +129,8 @@ describe('buildMirroredStatusBadges', () => {
     // Enemy reads center -> right: [armor, burn, slow]
     expect(enemyBadges.map((b) => b.type)).toEqual(['armor', 'burn', 'slow']);
     expect(heroBadges.map((b) => b.type).reverse()).toEqual(enemyBadges.map((b) => b.type));
+    expect(enemyBadges.find((b) => b.type === 'slow').text).toBe('❄️ CHILL -10%');
+    expect(enemyBadges.find((b) => b.type === 'burn').text).toBe('🔥 BURN ×4');
   });
 
   it('uses identical blue armor chip styling and numeric-only text without the word ARMOR on both sides', () => {
@@ -74,17 +151,19 @@ describe('buildMirroredStatusBadges', () => {
     expect(enemyBadges[0].text.toUpperCase()).not.toContain('ARMOR');
   });
 
-  it('orders secondary hero and enemy tactical statuses consistently outward from core statuses', () => {
+  it('visually distinguishes 6s payoffs (SCORCHED, FROSTBIT, SHOCKED) ahead of 1-4 buildup chips with zero arrows', () => {
     const { heroBadges, enemyBadges } = buildMirroredStatusBadges({
       heroShield: 120,
       heroAegis: true,
       heroDisruption: 'shrink',
       enemyShield: 200,
-      enemyBurnStacks: 3,
-      enemyBurnTicks: 2,
-      enemyChillStacks: 4,
-      enemyIsSlowed: true,
-      enemyIsBrittle: true,
+      enemyBurnStacks: 5,
+      enemyBurnTicks: 5,
+      enemyScorchedRemainingMs: 5200,
+      enemyChillStacks: 5,
+      enemyFrostbitRemainingMs: 3900,
+      enemyStaticStacks: 3,
+      enemyShockedRemainingMs: 0,
       enemyStanceState: 'active',
       enemyIsFlurry: true,
       enemyFlurryRemaining: 2,
@@ -93,13 +172,53 @@ describe('buildMirroredStatusBadges', () => {
     });
 
     expect(heroBadges.map((b) => b.type)).toEqual(['hex', 'aegis', 'armor']);
-    expect(enemyBadges.map((b) => b.type)).toEqual(['armor', 'burn', 'slow', 'stance', 'flurry', 'immune']);
-    expect(enemyBadges.find((b) => b.type === 'slow').variant).toBe('chip-brittle');
-    expect(enemyBadges.find((b) => b.type === 'burn').text).toBe('🔥 BURN ×3 2s');
+    expect(enemyBadges.map((b) => b.type)).toEqual([
+      'armor',
+      'scorched',
+      'frostbit',
+      'static',
+      'stance',
+      'flurry',
+      'immune',
+    ]);
 
-    // Every emitted badge type exists in canonical STATUS_BADGE_PRIORITY
-    for (const badge of [...heroBadges, ...enemyBadges]) {
+    const scorched = enemyBadges.find((b) => b.type === 'scorched');
+    expect(scorched.isPayoff).toBe(true);
+    expect(scorched.variant).toContain('chip-payoff');
+    expect(scorched.variant).toContain('chip-scorched');
+    expect(scorched.text).toBe('🔥 SCORCHED 6s');
+
+    const frostbit = enemyBadges.find((b) => b.type === 'frostbit');
+    expect(frostbit.isPayoff).toBe(true);
+    expect(frostbit.variant).toContain('chip-payoff');
+    expect(frostbit.variant).toContain('chip-frostbit');
+    expect(frostbit.text).toBe('❄️ FROSTBIT 4s');
+
+    const staticChip = enemyBadges.find((b) => b.type === 'static');
+    expect(staticChip.isPayoff).toBe(false);
+    expect(staticChip.variant).toBe('chip-static');
+    expect(staticChip.text).toBe('⚡ STATIC ×3');
+
+    // Shocked payoff replaces Static buildup and shows countdown without any arrow
+    const { enemyBadges: shockedBadges } = buildMirroredStatusBadges({
+      enemyStaticStacks: 5,
+      enemyShockedRemainingMs: 2400,
+      enemyBurnStacks: 2,
+      enemyBurnTicks: 3,
+      enemyChillStacks: 3,
+    });
+    expect(shockedBadges.map((b) => b.type)).toEqual(['shocked', 'burn', 'slow']);
+    expect(shockedBadges[0].isPayoff).toBe(true);
+    expect(shockedBadges[0].variant).toContain('chip-shocked');
+    expect(shockedBadges[0].text).toBe('⚡ SHOCKED 3s');
+    expect(shockedBadges[1].text).toBe('🔥 BURN ×2');
+    expect(shockedBadges[2].text).toBe('❄️ CHILL -15%');
+
+    // Every emitted badge type exists in canonical STATUS_BADGE_PRIORITY and contains NO arrow cue
+    for (const badge of [...heroBadges, ...enemyBadges, ...shockedBadges]) {
       expect(STATUS_BADGE_PRIORITY).toContain(badge.type);
+      expect(badge.text).not.toContain('→');
+      expect(badge.text).not.toContain('->');
     }
   });
 

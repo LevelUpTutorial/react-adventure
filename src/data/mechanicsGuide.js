@@ -188,7 +188,8 @@ export function buildMechanicsGuide(sources = {}) {
 
   // --- Rhythm & Classes constants ---
   const goodHalfMs = numOr(timing?.GOOD_HALF_MS, 135);
-  const perfectHalfMs = numOr(timing?.PERFECT_HALF_MS, 48);
+  const perfectHalfMs = numOr(timing?.PERFECT_HALF_MS, 46);
+  const lightningGoodBonusPct = Math.round((numOr(timing?.LIGHTNING_GOOD_ZONE_MULT, 1.05) - 1) * 100);
   const perfectDmgPct = Math.round((numOr(timing?.PERFECT_DAMAGE_MULT, 1.35) - 1) * 100);
   const perfectCritBonus = numOr(timing?.PERFECT_CRIT_BONUS, 15);
 
@@ -229,17 +230,24 @@ export function buildMechanicsGuide(sources = {}) {
     .join(' | ') || '🔥 | ❄️ | ⚡';
   const defaultEnchLabel = enchMap?.[defaultEnchId]?.label || defaultEnchId || 'Fire';
 
+  const buildupMax = numOr(enchRules?.ELEMENTAL_BUILDUP_MAX_STACKS, 4);
+  const payoffTrigger = numOr(enchRules?.ELEMENTAL_PAYOFF_TRIGGER_STACKS, 5);
+  const payoffSec = formatMsToSec(numOr(enchRules?.ELEMENTAL_PAYOFF_DURATION_MS, 6000));
+
   const firePiercePct = Math.round(numOr(enchRules?.FIRE_SHIELD_PIERCE_HP_RATIO, 0.3) * 100);
   const fireShieldPct = Math.round(numOr(enchRules?.FIRE_SHIELD_DAMAGE_RATIO, 0.75) * 100);
-  const fireBurnMax = numOr(enchRules?.FIRE_BURN_MAX_STACKS, 5);
   const fireBurnSec = numOr(enchRules?.FIRE_BURN_DURATION_SEC, 4);
+  const scorchedLightningPct = Math.round((numOr(enchRules?.FIRE_SCORCHED_LIGHTNING_MULT, 1.45) - 1) * 100);
 
-  const iceSlowPerStack = numOr(enchRules?.ICE_CHILL_SLOW_PCT_PER_STACK, 10);
+  const iceSlowPerStack = numOr(enchRules?.ICE_CHILL_SLOW_PCT_PER_STACK, 5);
   const iceMaxStacks = numOr(enchRules?.ICE_CHILL_MAX_STACKS, 4);
-  const iceMaxSlowPct = iceSlowPerStack * iceMaxStacks;
+  const iceBuildupMaxSlowPct = iceSlowPerStack * iceMaxStacks;
   const iceChillSec = formatMsToSec(numOr(enchRules?.ICE_CHILL_DURATION_MS, 4000));
-  const iceBrittlePct = Math.round((numOr(enchRules?.ICE_BRITTLE_DAMAGE_MULT, 1.2) - 1) * 100);
+  const iceFrostbitSlowPct = numOr(enchRules?.ICE_FROSTBIT_SLOW_PCT, 25);
+  const frostbitLightningPct = Math.round((numOr(enchRules?.ICE_FROSTBIT_LIGHTNING_MULT, 1.45) - 1) * 100);
 
+  const staticMax = numOr(enchRules?.LIGHTNING_STATIC_MAX_STACKS, 4);
+  const shockedFirePct = Math.round((numOr(enchRules?.LIGHTNING_SHOCKED_FIRE_MULT, 1.4) - 1) * 100);
   const lightningCdMs = numOr(enchRules?.LIGHTNING_ATTACK_SPEED_BONUS_MS, 150);
   const lightningPerfectCombo = numOr(enchRules?.LIGHTNING_PERFECT_COMBO_BONUS, 1);
   const interruptStunMs = numOr(stunRules?.INTERRUPT_STUN_BONUS_MS, 750);
@@ -325,7 +333,7 @@ export function buildMechanicsGuide(sources = {}) {
           badge: 'STRIKE',
           title: 'Sweet Spots',
           accent: '#facc15',
-          summary: `Tap STRIKE in Good (±${goodHalfMs}ms) or Perfect (±${perfectHalfMs}ms) for +${perfectDmgPct}% damage and +${perfectCritBonus}% Crit as the zone shifts.`,
+          summary: `Tap STRIKE in Good (±${goodHalfMs}ms, +${lightningGoodBonusPct}% on Lightning) or Perfect (±${perfectHalfMs}ms) for +${perfectDmgPct}% damage and +${perfectCritBonus}% Crit as the zone shifts.`,
         },
         {
           id: 'combo-escalation',
@@ -378,31 +386,31 @@ export function buildMechanicsGuide(sources = {}) {
       items: [
         {
           id: 'enchant-swap',
-          badge: '1-TAP',
-          title: 'Live Element Swap',
+          badge: `${payoffTrigger}-HIT ROTATE`,
+          title: 'Live Element Rotation',
           accent: '#94a3b8',
-          summary: `Tap ${enchantStrip} (or Q/W/E) mid-fight to switch elements without pausing or resetting your Strike bar (starts on ${defaultEnchLabel}).`,
+          summary: `Tap ${enchantStrip} (or Q/W/E) mid-fight without pausing (starts on ${defaultEnchLabel}) to build 1 stack/hit into ${payoffTrigger}-hit (${payoffSec}) non-refreshable payoffs that reset stacks on expiry.`,
         },
         {
           id: 'enchant-fire',
           badge: `${fireMeta.icon} ${fireMeta.label.toUpperCase()}`,
-          title: 'Fire (Anti-Shield)',
+          title: 'Fire (Burn → Scorched)',
           accent: fireMeta.accent || '#f97316',
-          summary: `Pierces ${firePiercePct}% HP and deals ${fireShieldPct}% shield damage on armored foes, stacking Burn up to ${fireBurnMax}× (${fireBurnSec}s) that ignores shields.`,
+          summary: `Pierces ${firePiercePct}% HP and deals ${fireShieldPct}% shield damage, stacking Burn (1–${buildupMax}×, ${fireBurnSec}s) until hit ${payoffTrigger} triggers ${payoffSec} Scorched (full Burn DoT and +${scorchedLightningPct}% Lightning damage).`,
         },
         {
           id: 'enchant-ice',
           badge: `${iceMeta.icon} ${iceMeta.label.toUpperCase()}`,
-          title: 'Ice (Anti-Flurry)',
+          title: 'Ice (Chill → Frostbit)',
           accent: iceMeta.accent || '#38bdf8',
-          summary: `Stacks Chill (-${iceSlowPerStack}% speed/hit, max -${iceMaxSlowPct}% for ${iceChillSec}) and triggers Brittle (+${iceBrittlePct}% all damage) at ${iceMaxStacks}×.`,
+          summary: `Stacks Chill (-${iceSlowPerStack}% speed/hit, max -${iceBuildupMaxSlowPct}% for ${iceChillSec}) until hit ${payoffTrigger} triggers ${payoffSec} Frostbit (-${iceFrostbitSlowPct}% max slow, no freeze, and +${frostbitLightningPct}% Lightning damage).`,
         },
         {
           id: 'enchant-lightning',
           badge: `${lightningMeta.icon} ${lightningMeta.label.toUpperCase()}`,
-          title: 'Lightning (Interrupt)',
+          title: 'Lightning (Static → Shocked)',
           accent: lightningMeta.accent || '#facc15',
-          summary: `Interrupts and stuns channeling Heavy Slams or Hexes (+${interruptStunMs}ms), trims cooldown by -${lightningCdMs}ms, and adds +${lightningPerfectCombo} Combo on Perfect hits.`,
+          summary: `Stacks Static (1–${staticMax}×) until hit ${payoffTrigger} triggers ${payoffSec} Shocked (+${shockedFirePct}% Fire/Burn damage), interrupts Heavy/Hex (+${interruptStunMs}ms), trims -${lightningCdMs}ms CD, widens Good +${lightningGoodBonusPct}%, and adds +${lightningPerfectCombo} Perfect Combo.`,
         },
         {
           id: 'combo-skills',
@@ -437,7 +445,7 @@ export function buildMechanicsGuide(sources = {}) {
           badge: enemyMeta?.[ARCHETYPE_FLURRY]?.badge || '⚔ FLURRY',
           title: 'Flurry',
           accent: enemyMeta?.[ARCHETYPE_FLURRY]?.color || '#38bdf8',
-          summary: `Unleashes rapid multi-beat bursts (${flurryGapMs}ms gap) needing chained Parries, slowed up to -${iceMaxSlowPct}% by Ice Chill.`,
+          summary: `Unleashes rapid multi-beat bursts (${flurryGapMs}ms gap) needing chained Parries, slowed up to -${iceFrostbitSlowPct}% by Ice Chill/Frostbit.`,
         },
         {
           id: 'archetype-disruptor',
@@ -451,7 +459,7 @@ export function buildMechanicsGuide(sources = {}) {
           badge: enemyMeta?.[ARCHETYPE_COUNTER]?.badge || '👁 COUNTER',
           title: 'Counter-Stance',
           accent: enemyMeta?.[ARCHETYPE_COUNTER]?.color || '#fb7185',
-          summary: `Enters a ${counterActiveSec} reflective stance that punishes STRIKE taps; hold fire while Burn ticks or pierce with Skills.`,
+          summary: `Enters a ${counterActiveSec} reflective stance punishing STRIKE taps; hold fire while Burn/Skills pierce, and your Strike timer resets cleanly to the left when stance ends.`,
         },
         {
           id: 'archetype-enrager',

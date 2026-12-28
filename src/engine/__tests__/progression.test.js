@@ -539,7 +539,10 @@ describe('createActiveEnemy', () => {
       slowed: 0,
       chillStacks: 0,
       chillRemainingMs: 0,
-      brittle: false,
+      frostbitRemainingMs: 0,
+      staticStacks: 0,
+      shockedRemainingMs: 0,
+      scorchedRemainingMs: 0,
     });
     expect(spawned.stance_state).toBe('idle');
     expect(spawned.enraged).toBe(false);

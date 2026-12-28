@@ -479,7 +479,10 @@ export function createActiveEnemy(enemyId) {
       slowed: 0,
       chillStacks: 0,
       chillRemainingMs: 0,
-      brittle: false,
+      frostbitRemainingMs: 0,
+      staticStacks: 0,
+      shockedRemainingMs: 0,
+      scorchedRemainingMs: 0,
     },
   };
 }

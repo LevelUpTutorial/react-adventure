@@ -10,7 +10,8 @@ import { STUN_RULES } from '../data/constants.js';
 import { COMBAT_ENCHANTMENT_LIST, getEnchantment, normalizeCombatEnchantment } from '../data/enchantments.js';
 import { ARCHETYPE_FLURRY, ENEMY_ARCHETYPE_TIMING } from '../data/enemyArchetypes.js';
 import { SKILL_LIST } from '../data/skills.js';
-import { getComboEscalation, getEnemyChillCooldownMult, isEnemyBrittle } from '../engine/combat.js';
+import { getComboEscalation, getEnemyChillCooldownMult, isEnemyFrostbit } from '../engine/combat.js';
+import { getReadyPayoffElements } from '../engine/combatHud.js';
 import ClashTimingBar from './ClashTimingBar.jsx';
 import ShieldIcon from './ShieldIcon.jsx';
 
@@ -65,8 +66,13 @@ export default function CombatControls({
     ? (enemy.current_max_cd || (enemy.attack_speed + (enemy.status?.slowed || 0)))
     : 1200;
   const chillStacks = enemy?.status?.chillStacks || 0;
-  const isEnemySlowed = Boolean(enemy && (chillStacks > 0 || (enemy.status?.slowed || 0) > 0));
-  const isBrittle = isEnemyBrittle(enemy);
+  const frostbitRemainingMs = enemy?.status?.frostbitRemainingMs || 0;
+  const staticStacks = enemy?.status?.staticStacks || 0;
+  const shockedRemainingMs = enemy?.status?.shockedRemainingMs || 0;
+  const scorchedRemainingMs = enemy?.status?.scorchedRemainingMs || 0;
+  const isFrostbit = isEnemyFrostbit(enemy);
+  const isEnemySlowed = Boolean(enemy && (chillStacks > 0 || isFrostbit || (enemy.status?.slowed || 0) > 0));
+  const readyPayoffElements = getReadyPayoffElements(enemy, activeEnchantId);
   const isParryTight = Boolean(gameState.parry_tight_active);
   const heroShield = Math.round(Math.max(0, gameState.hero.shield || 0));
   const heroBurnTicks = gameState.hero.burn_ticks || 0;
@@ -83,7 +89,7 @@ export default function CombatControls({
   );
   const isFlurry = enemy?.archetype === ARCHETYPE_FLURRY;
   const flurryGapMs = Math.round(
-    ENEMY_ARCHETYPE_TIMING.FLURRY_GAP_MS * getEnemyChillCooldownMult(chillStacks),
+    ENEMY_ARCHETYPE_TIMING.FLURRY_GAP_MS * getEnemyChillCooldownMult(chillStacks, isFrostbit),
   );
 
   const milestoneId = comboMilestoneFx?.id || 0;
@@ -174,12 +180,13 @@ export default function CombatControls({
 
   return (
     <div className="combat-dock" onContextMenu={(e) => e.preventDefault()}>
-      {/* 1. Mirrored Status Badge Row + Split Rounded Clash Timing Bar */}
+      {/* 1. Mirrored Status Badge Row + Split Clash Timing Bar */}
       <ClashTimingBar
         heroCooldownRef={heroCooldownRef}
         heroAttackSpeedRef={heroAttackSpeedRef}
         attackSpeed={effectiveAttackSpeed}
         timingCenter={gameState.timing_center}
+        enchantmentId={activeEnchantId}
         isFollowup={isFollowup}
         disruptionType={disruptionType}
         isActive={isCombatActive}
@@ -200,8 +207,11 @@ export default function CombatControls({
         enemyShield={enemyShield}
         burnTicks={burnTicks}
         burnStacks={burnStacks}
+        scorchedRemainingMs={scorchedRemainingMs}
         chillStacks={chillStacks}
-        isBrittle={isBrittle}
+        frostbitRemainingMs={frostbitRemainingMs}
+        staticStacks={staticStacks}
+        shockedRemainingMs={shockedRemainingMs}
         stanceState={enemy?.stance_state || 'idle'}
         isHeavySlam={Boolean(enemy?.heavy_attack_next)}
         isCasterChanneling={Boolean(enemy?.casting)}
@@ -223,6 +233,7 @@ export default function CombatControls({
         >
           {COMBAT_ENCHANTMENT_LIST.map((item) => {
             const isSelected = ench.id === item.id;
+            const showPayoffPip = !isSelected && Boolean(readyPayoffElements[item.id]);
             return (
               <button
                 key={item.id}
@@ -244,6 +255,9 @@ export default function CombatControls({
                 onContextMenu={(e) => e.preventDefault()}
               >
                 <span className="enchant-seg-icon" aria-hidden="true">{item.icon}</span>
+                {showPayoffPip && (
+                  <span className="enchant-payoff-pip" aria-hidden="true" />
+                )}
               </button>
             );
           })}

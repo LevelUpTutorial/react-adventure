@@ -1,8 +1,8 @@
 /* Pure active-timing combat engine.
  * Handles dynamic shifting Perfect / Good / Miss sweet spots, 5x Combo Escalation,
  * Active Parry & Riposte Counter-Attacks, Vanguard Heavy Charge & Parry Shield,
- * Duelist Double-Beat follow-ups, all 5 Enemy Archetypes, reworked Fire/Ice/Lightning
- * tactical counters (Shield Pierce + 5x Burn, 4x Chill + Brittle, Telegraph Interrupts),
+ * Duelist Double-Beat follow-ups, all 5 Enemy Archetypes, 5-hit Elemental Rotation
+ * (Chill -> Frostbit, Static -> Shocked, Burn -> Scorched with 6s non-refreshable payoffs),
  * Combo-Spending Skills, Trigger-Based Gear Affixes, and 50-hit Combo Aegis. */
 import {
   CAUSE_OF_DEATH,
@@ -95,15 +95,19 @@ export function rollNextTimingCenter(prevCenter = TIMING.DEFAULT_CENTER_RATIO) {
 export function getTimingWindows(
   attackSpeed,
   centerRatio = TIMING.DEFAULT_CENTER_RATIO,
-  { isFollowup = false, disruptionType = null } = {},
+  { isFollowup = false, disruptionType = null, enchantmentId = null } = {},
 ) {
   const shrinkPerfect = disruptionType === 'shrink' ? 0.58 : 1;
   const shrinkGood = disruptionType === 'shrink' ? 0.78 : 1;
+  const goodZoneMult = enchantmentId === ID_LIGHTNING ? TIMING.LIGHTNING_GOOD_ZONE_MULT : 1;
 
   if (isFollowup) {
     const center = Math.round(attackSpeed * TIMING.FOLLOWUP_CENTER_RATIO);
-    const goodHalf = Math.round(TIMING.FOLLOWUP_GOOD_HALF_MS * shrinkGood);
-    const perfectHalf = Math.max(22, Math.round(TIMING.FOLLOWUP_PERFECT_HALF_MS * shrinkPerfect));
+    const goodHalf = Math.round(TIMING.FOLLOWUP_GOOD_HALF_MS * goodZoneMult * shrinkGood);
+    const perfectHalf = Math.max(
+      TIMING.FOLLOWUP_MIN_PERFECT_HALF_MS,
+      Math.round(TIMING.FOLLOWUP_PERFECT_HALF_MS * shrinkPerfect),
+    );
     const goodMin = Math.max(0, center - goodHalf);
     const goodMax = Math.min(attackSpeed, center + goodHalf);
     const perfectMin = Math.max(goodMin, center - perfectHalf);
@@ -116,10 +120,16 @@ export function getTimingWindows(
     Math.max(TIMING.CENTER_MIN_RATIO, centerRatio ?? TIMING.DEFAULT_CENTER_RATIO),
   );
   const center = Math.round(attackSpeed * clampedRatio);
-  const rawGoodHalf = Math.min(TIMING.GOOD_HALF_MS, Math.round(attackSpeed * 0.16));
-  const rawPerfectHalf = Math.min(TIMING.PERFECT_HALF_MS, Math.round(attackSpeed * 0.06));
-  const goodHalf = Math.max(36, Math.round(rawGoodHalf * shrinkGood));
-  const perfectHalf = Math.max(20, Math.round(rawPerfectHalf * shrinkPerfect));
+  const rawGoodHalf = Math.min(
+    Math.round(TIMING.GOOD_HALF_MS * goodZoneMult),
+    Math.round(attackSpeed * TIMING.GOOD_SPEED_RATIO * goodZoneMult),
+  );
+  const rawPerfectHalf = Math.min(
+    TIMING.PERFECT_HALF_MS,
+    Math.round(attackSpeed * TIMING.PERFECT_SPEED_RATIO),
+  );
+  const goodHalf = Math.max(TIMING.MIN_GOOD_HALF_MS, Math.round(rawGoodHalf * shrinkGood));
+  const perfectHalf = Math.max(TIMING.MIN_PERFECT_HALF_MS, Math.round(rawPerfectHalf * shrinkPerfect));
 
   const goodMin = Math.max(0, center - goodHalf);
   const goodMax = Math.min(attackSpeed, center + goodHalf);
@@ -217,28 +227,82 @@ export function applyComboMiss(state) {
   };
 }
 
+export function createCleanEnemyStatus() {
+  return {
+    slowed: 0,
+    chillStacks: 0,
+    chillRemainingMs: 0,
+    frostbitRemainingMs: 0,
+    staticStacks: 0,
+    shockedRemainingMs: 0,
+    scorchedRemainingMs: 0,
+  };
+}
+
+function normalizeEnemyStatus(prevStatus) {
+  const s = prevStatus || {};
+  return {
+    slowed: Math.max(0, s.slowed || 0),
+    chillStacks: Math.max(0, s.chillStacks || 0),
+    chillRemainingMs: Math.max(0, s.chillRemainingMs || 0),
+    frostbitRemainingMs: Math.max(0, s.frostbitRemainingMs || 0),
+    staticStacks: Math.max(0, s.staticStacks || 0),
+    shockedRemainingMs: Math.max(0, s.shockedRemainingMs || 0),
+    scorchedRemainingMs: Math.max(0, s.scorchedRemainingMs || 0),
+  };
+}
+
+export function isEnemyFrostbit(enemy) {
+  return Boolean(enemy && (enemy.status?.frostbitRemainingMs || 0) > 0);
+}
+
+export function isEnemyShocked(enemy) {
+  return Boolean(enemy && (enemy.status?.shockedRemainingMs || 0) > 0);
+}
+
+export function isEnemyScorched(enemy) {
+  return Boolean(enemy && (enemy.status?.scorchedRemainingMs || 0) > 0);
+}
+
 export function getEnemyChillSlowPct(enemy) {
+  if (!enemy) return 0;
+  if (isEnemyFrostbit(enemy)) {
+    return ENCHANTMENT_RULES.ICE_FROSTBIT_SLOW_PCT;
+  }
   const stacks = Math.min(
     ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS,
-    Math.max(0, enemy?.status?.chillStacks || 0),
+    Math.max(0, enemy.status?.chillStacks || 0),
   );
   return stacks * ENCHANTMENT_RULES.ICE_CHILL_SLOW_PCT_PER_STACK;
 }
 
-export function getEnemyChillCooldownMult(chillStacks = 0) {
-  const clamped = Math.min(
-    ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS,
-    Math.max(0, chillStacks || 0),
-  );
-  const slowFraction = (clamped * ENCHANTMENT_RULES.ICE_CHILL_SLOW_PCT_PER_STACK) / 100;
+export function getEnemyChillCooldownMult(chillStacks = 0, isFrostbit = false) {
+  const slowPct = isFrostbit
+    ? ENCHANTMENT_RULES.ICE_FROSTBIT_SLOW_PCT
+    : Math.min(
+      ENCHANTMENT_RULES.ICE_FROSTBIT_SLOW_PCT,
+      Math.max(0, chillStacks || 0) * ENCHANTMENT_RULES.ICE_CHILL_SLOW_PCT_PER_STACK,
+    );
+  const slowFraction = slowPct / 100;
   return 1 / (1 - slowFraction);
 }
 
-export function isEnemyBrittle(enemy) {
-  return Boolean(
-    enemy
-    && (enemy.status?.chillStacks || 0) >= ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS,
-  );
+export function getElementalPayoffDamageMult(enemy, damageElement) {
+  if (!enemy) return 1;
+  if (damageElement === ID_LIGHTNING) {
+    let mult = 1;
+    if (isEnemyFrostbit(enemy)) {
+      mult = Math.max(mult, ENCHANTMENT_RULES.ICE_FROSTBIT_LIGHTNING_MULT);
+    }
+    if (isEnemyScorched(enemy)) {
+      mult = Math.max(mult, ENCHANTMENT_RULES.FIRE_SCORCHED_LIGHTNING_MULT);
+    }
+    return mult;
+  }
+  if (damageElement === ID_FIRE && isEnemyShocked(enemy)) {
+    return ENCHANTMENT_RULES.LIGHTNING_SHOCKED_FIRE_MULT;
+  }
+  return 1;
 }
 
 export function getHeavySlamWindupMs(attackSpeed) {
@@ -263,19 +327,16 @@ export function isEnemyTelegraphChanneling(enemy) {
 
 export function resolveEnemyChillExpire(state) {
   const enemy = state.active_enemy;
-  if (!enemy || !state.hero.isInCombat) {
+  if (!enemy || !state.hero.isInCombat || isEnemyFrostbit(enemy)) {
     return { nextState: state, events: [] };
   }
-  const prevStacks = Math.min(
-    ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS,
-    Math.max(0, enemy.status?.chillStacks || 0),
-  );
-  const prevRemaining = enemy.status?.chillRemainingMs || 0;
-  if (prevStacks <= 0 && prevRemaining <= 0) {
+  const prevStatus = normalizeEnemyStatus(enemy.status);
+  const prevStacks = Math.min(ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS, prevStatus.chillStacks);
+  if (prevStacks <= 0 && prevStatus.chillRemainingMs <= 0) {
     return { nextState: state, events: [] };
   }
 
-  const prevMult = getEnemyChillCooldownMult(prevStacks);
+  const prevMult = getEnemyChillCooldownMult(prevStacks, false);
   const unchilledMax = Math.max(200, Math.round((enemy.current_max_cd || enemy.attack_speed) / prevMult));
   const unchilledCd = Math.max(
     1,
@@ -290,10 +351,10 @@ export function resolveEnemyChillExpire(state) {
         attack_cooldown: unchilledCd,
         current_max_cd: unchilledMax,
         status: {
+          ...prevStatus,
           slowed: 0,
           chillStacks: 0,
           chillRemainingMs: 0,
-          brittle: false,
         },
       },
     },
@@ -301,13 +362,174 @@ export function resolveEnemyChillExpire(state) {
   };
 }
 
-function advanceEnemySwingCycle(enemy, { forceFullReset = false } = {}) {
-  const chillStacks = Math.min(
-    ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS,
-    Math.max(0, enemy.status?.chillStacks || 0),
+export function resolveEnemyFrostbitExpire(state) {
+  const enemy = state.active_enemy;
+  if (!enemy || !state.hero.isInCombat) {
+    return { nextState: state, events: [] };
+  }
+  const prevStatus = normalizeEnemyStatus(enemy.status);
+  const wasFrostbit = prevStatus.frostbitRemainingMs > 0
+    || prevStatus.chillStacks >= ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_TRIGGER_STACKS;
+  if (!wasFrostbit) {
+    return { nextState: state, events: [] };
+  }
+
+  const prevMult = getEnemyChillCooldownMult(ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_TRIGGER_STACKS, true);
+  const unchilledMax = Math.max(200, Math.round((enemy.current_max_cd || enemy.attack_speed) / prevMult));
+  const unchilledCd = Math.max(
+    1,
+    Math.min(unchilledMax, Math.round((enemy.attack_cooldown || 0) / prevMult)),
   );
-  const chillMult = getEnemyChillCooldownMult(chillStacks);
-  const legacySlow = chillStacks === 0 ? (enemy.status?.slowed || 0) : 0;
+
+  return {
+    nextState: {
+      ...state,
+      active_enemy: {
+        ...enemy,
+        attack_cooldown: unchilledCd,
+        current_max_cd: unchilledMax,
+        status: {
+          ...prevStatus,
+          slowed: 0,
+          chillStacks: 0,
+          chillRemainingMs: 0,
+          frostbitRemainingMs: 0,
+        },
+      },
+    },
+    events: [{ type: 'frostbitExpired' }],
+  };
+}
+
+export function resolveEnemyShockedExpire(state) {
+  const enemy = state.active_enemy;
+  if (!enemy || !state.hero.isInCombat) {
+    return { nextState: state, events: [] };
+  }
+  const prevStatus = normalizeEnemyStatus(enemy.status);
+  const wasShocked = prevStatus.shockedRemainingMs > 0
+    || prevStatus.staticStacks >= ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_TRIGGER_STACKS;
+  if (!wasShocked) {
+    return { nextState: state, events: [] };
+  }
+
+  return {
+    nextState: {
+      ...state,
+      active_enemy: {
+        ...enemy,
+        status: {
+          ...prevStatus,
+          staticStacks: 0,
+          shockedRemainingMs: 0,
+        },
+      },
+    },
+    events: [{ type: 'shockedExpired' }],
+  };
+}
+
+export function resolveEnemyScorchedExpire(state) {
+  const enemy = state.active_enemy;
+  if (!enemy || !state.hero.isInCombat) {
+    return { nextState: state, events: [] };
+  }
+  const prevStatus = normalizeEnemyStatus(enemy.status);
+  const wasScorched = prevStatus.scorchedRemainingMs > 0;
+  if (!wasScorched) {
+    return { nextState: state, events: [] };
+  }
+
+  return {
+    nextState: {
+      ...state,
+      active_enemy: {
+        ...enemy,
+        burn_ticks: 0,
+        burn_stacks: 0,
+        status: {
+          ...prevStatus,
+          scorchedRemainingMs: 0,
+        },
+      },
+    },
+    events: [{ type: 'scorchedExpired' }],
+  };
+}
+
+export function advanceEnemyElementalTimers(state, dtMs) {
+  const enemy = state.active_enemy;
+  if (!enemy || !state.hero.isInCombat || !(dtMs > 0)) {
+    return { nextState: state, events: [] };
+  }
+
+  const prevStatus = normalizeEnemyStatus(enemy.status);
+  const chillActive = prevStatus.frostbitRemainingMs <= 0
+    && prevStatus.chillStacks > 0
+    && prevStatus.chillRemainingMs > 0;
+  const frostbitActive = prevStatus.frostbitRemainingMs > 0;
+  const shockedActive = prevStatus.shockedRemainingMs > 0;
+  const scorchedActive = prevStatus.scorchedRemainingMs > 0;
+
+  if (!chillActive && !frostbitActive && !shockedActive && !scorchedActive) {
+    return { nextState: state, events: [] };
+  }
+
+  const nextChillMs = chillActive ? Math.max(0, prevStatus.chillRemainingMs - dtMs) : prevStatus.chillRemainingMs;
+  const nextFrostbitMs = frostbitActive ? Math.max(0, prevStatus.frostbitRemainingMs - dtMs) : 0;
+  const nextShockedMs = shockedActive ? Math.max(0, prevStatus.shockedRemainingMs - dtMs) : 0;
+  const nextScorchedMs = scorchedActive ? Math.max(0, prevStatus.scorchedRemainingMs - dtMs) : 0;
+
+  let curState = {
+    ...state,
+    active_enemy: {
+      ...enemy,
+      status: {
+        ...prevStatus,
+        chillRemainingMs: chillActive && nextChillMs === 0 ? prevStatus.chillRemainingMs : nextChillMs,
+        frostbitRemainingMs: frostbitActive && nextFrostbitMs === 0 ? prevStatus.frostbitRemainingMs : nextFrostbitMs,
+        shockedRemainingMs: shockedActive && nextShockedMs === 0 ? prevStatus.shockedRemainingMs : nextShockedMs,
+        scorchedRemainingMs: scorchedActive && nextScorchedMs === 0 ? prevStatus.scorchedRemainingMs : nextScorchedMs,
+      },
+    },
+  };
+  const events = [];
+
+  if (chillActive && nextChillMs <= 0) {
+    const res = resolveEnemyChillExpire(curState);
+    curState = res.nextState;
+    events.push(...res.events);
+  }
+  if (frostbitActive && nextFrostbitMs <= 0) {
+    const res = resolveEnemyFrostbitExpire(curState);
+    curState = res.nextState;
+    events.push(...res.events);
+  }
+  if (shockedActive && nextShockedMs <= 0) {
+    const res = resolveEnemyShockedExpire(curState);
+    curState = res.nextState;
+    events.push(...res.events);
+  }
+  if (scorchedActive && nextScorchedMs <= 0) {
+    const res = resolveEnemyScorchedExpire(curState);
+    curState = res.nextState;
+    events.push(...res.events);
+  }
+
+  return { nextState: curState, events };
+}
+
+function advanceEnemySwingCycle(enemy, { forceFullReset = false } = {}) {
+  const frostbit = isEnemyFrostbit(enemy);
+  const chillStacks = frostbit
+    ? ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_TRIGGER_STACKS
+    : Math.min(
+      ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS,
+      Math.max(0, enemy.status?.chillStacks || 0),
+    );
+  const hasIceSlow = frostbit || chillStacks > 0;
+  const chillMult = getEnemyChillCooldownMult(chillStacks, frostbit);
+  const legacySlow = !hasIceSlow ? (enemy.status?.slowed || 0) : 0;
 
   if (
     !forceFullReset
@@ -315,7 +537,7 @@ function advanceEnemySwingCycle(enemy, { forceFullReset = false } = {}) {
     && (enemy.flurry_beat || 0) + 1 < (enemy.flurry_max_beats || 2)
   ) {
     const nextBeat = (enemy.flurry_beat || 0) + 1;
-    const flurryGap = chillStacks > 0
+    const flurryGap = hasIceSlow
       ? Math.round(ENEMY_ARCHETYPE_TIMING.FLURRY_GAP_MS * chillMult)
       : ENEMY_ARCHETYPE_TIMING.FLURRY_GAP_MS
         + Math.round(legacySlow * ENEMY_ARCHETYPE_TIMING.FLURRY_SLOW_BONUS_RATIO);
@@ -333,7 +555,7 @@ function advanceEnemySwingCycle(enemy, { forceFullReset = false } = {}) {
   const baseCd = toggleHeavy
     ? getHeavySlamWindupMs(enemy.attack_speed)
     : enemy.attack_speed;
-  const fullCd = chillStacks > 0
+  const fullCd = hasIceSlow
     ? Math.round(baseCd * chillMult)
     : baseCd + legacySlow;
   const nextStunImmune = Math.max(0, (enemy.stun_immune_cycles || 0) - 1);
@@ -360,12 +582,15 @@ function checkEnemyEnrage(enemy) {
       Math.round(enemy.attack_speed * ENEMY_ARCHETYPE_TIMING.ENRAGER_SPEED_MULT),
     );
     const heavyBase = getHeavySlamWindupMs(fasterSpeed);
-    const chillStacks = Math.min(
-      ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS,
-      Math.max(0, enemy.status?.chillStacks || 0),
-    );
-    const nextMax = chillStacks > 0
-      ? Math.round(heavyBase * getEnemyChillCooldownMult(chillStacks))
+    const frostbit = isEnemyFrostbit(enemy);
+    const chillStacks = frostbit
+      ? ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_TRIGGER_STACKS
+      : Math.min(
+        ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS,
+        Math.max(0, enemy.status?.chillStacks || 0),
+      );
+    const nextMax = (frostbit || chillStacks > 0)
+      ? Math.round(heavyBase * getEnemyChillCooldownMult(chillStacks, frostbit))
       : heavyBase + (enemy.status?.slowed || 0);
     return {
       enemy: {
@@ -406,12 +631,7 @@ function resolveEnemyDefeat(state, events) {
         casting: false,
         heavy_attack_next: false,
         stance_state: 'idle',
-        status: {
-          slowed: 0,
-          chillStacks: 0,
-          chillRemainingMs: 0,
-          brittle: false,
-        },
+        status: createCleanEnemyStatus(),
       },
       hero: {
         ...heroAfterXp,
@@ -475,6 +695,37 @@ export function resolveFollowupExpire(state) {
     },
   };
   return { nextState, events: [] };
+}
+
+/* Counter-Stance expiry/clear resets hero strike progress cleanly to far left (progress = 0 -> full
+ * effectiveAttackSpeed), clears any stale Duelist follow-up window, and preserves Combo so the cursor
+ * is never stranded past the Good zone on expiry. */
+export function resolveCounterStanceEnd(state) {
+  const enemy = state.active_enemy;
+  if (!enemy || !state.hero.isInCombat || enemy.stance_state !== 'active') {
+    return { nextState: state, events: [] };
+  }
+  const stats = computeHeroStats(state.hero);
+  const effectiveSpeed = getEffectiveAttackSpeed(stats.attack_speed, state.attack_combo, false);
+  const nextTimingCenter = state.followup_active
+    ? rollNextTimingCenter(state.timing_center)
+    : state.timing_center;
+  return {
+    nextState: {
+      ...state,
+      followup_active: false,
+      timing_center: nextTimingCenter,
+      active_enemy: {
+        ...enemy,
+        stance_state: 'idle',
+      },
+      hero: {
+        ...state.hero,
+        attack_cooldown: effectiveSpeed,
+      },
+    },
+    events: [{ type: 'counterStanceEnded' }],
+  };
 }
 
 /* Holding fire while an enemy is in reflective Counter-Stance preserves Combo cleanly. */
@@ -615,18 +866,22 @@ function applyHeroAttackDamageAndEffects({
   applyEnchantmentOnHit = true,
   allowHeavyInterrupt = true,
   extraChillStacks = 0,
+  extraStaticStacks = 0,
   burnSeconds = 0,
   burnStacksBonus = 0,
   staggerMs = 0,
   lightningBoltDmg = 0,
   hasActiveDisruption = false,
 }) {
-  const brittleActive = isEnemyBrittle(enemyState);
-  const brittleMult = brittleActive ? ENCHANTMENT_RULES.ICE_BRITTLE_DAMAGE_MULT : 1;
+  const payoffMult = applyEnchantmentOnHit
+    ? getElementalPayoffDamageMult(enemyState, ench.id)
+    : 1;
+  const payoffBonusApplied = payoffMult > 1;
+  const payoffBonusPct = payoffBonusApplied ? Math.round((payoffMult - 1) * 100) : 0;
 
   const comboPct = getComboMultiplierPercent(combo);
   const bonusDmgMult = 1 + stats.bonus_damage / 100;
-  const baseDamage = stats.attack * bonusDmgMult * (comboPct / 100) * timingMult * brittleMult;
+  const baseDamage = stats.attack * bonusDmgMult * (comboPct / 100) * timingMult * payoffMult;
 
   const effectiveCritChance = forceCrit ? 100 : Math.min(100, stats.crit_chance + bonusCrit);
   const isCrit = forceCrit || Math.random() * 100 < effectiveCritChance;
@@ -636,19 +891,15 @@ function applyHeroAttackDamageAndEffects({
   );
   let finalDamage = unreducedDamage;
 
-  const prevStatus = enemyState.status || {};
   let enemy = {
     ...enemyState,
-    status: {
-      slowed: prevStatus.slowed || 0,
-      chillStacks: prevStatus.chillStacks || 0,
-      chillRemainingMs: prevStatus.chillRemainingMs || 0,
-      brittle: Boolean(prevStatus.brittle),
-    },
+    status: normalizeEnemyStatus(enemyState.status),
   };
 
   let appliedSlow = false;
-  let appliedBrittle = false;
+  let appliedFrostbit = false;
+  let appliedShocked = false;
+  let appliedScorched = false;
   let appliedBurnStacks = 0;
   let appliedStun = false;
   let stunResisted = false;
@@ -697,19 +948,41 @@ function applyHeroAttackDamageAndEffects({
     }
   }
 
-  // Fire Stacking Burn DoT (up to 5 stacks, refreshes duration on hit; also supports Parry Burn affix)
+  // Fire Rotation: Burn 1-4 buildup -> 5th hit triggers 6s non-refreshable Scorched (+45% Lightning dmg + full Burn DoT)
+  const wasScorched = isEnemyScorched(enemy);
   const fireBurnGain = applyEnchantmentOnHit && ench.burnMaxStacks > 0
-    ? Math.max(1, burnStacksBonus)
+    ? (burnStacksBonus > 0 ? burnStacksBonus : 1)
     : (burnSeconds > 0 ? Math.max(1, burnStacksBonus) : 0);
   if (fireBurnGain > 0) {
-    const maxBurnStacks = ENCHANTMENT_RULES.FIRE_BURN_MAX_STACKS;
-    const baseBurnSec = applyEnchantmentOnHit && ench.burnDurationSec > 0
-      ? ench.burnDurationSec
-      : 0;
-    const targetTicks = Math.max(enemy.burn_ticks || 0, burnSeconds, baseBurnSec);
-    enemy.burn_stacks = Math.min(maxBurnStacks, (enemy.burn_stacks || 0) + fireBurnGain);
-    enemy.burn_ticks = targetTicks;
-    appliedBurnStacks = enemy.burn_stacks;
+    if (wasScorched) {
+      // Non-refreshable while active: preserve remaining Scorched window & full Burn strength
+      enemy.burn_stacks = ENCHANTMENT_RULES.FIRE_BURN_MAX_STACKS;
+    } else {
+      const prevBurnStacks = (enemy.burn_ticks || 0) > 0
+        ? Math.min(ENCHANTMENT_RULES.ELEMENTAL_BUILDUP_MAX_STACKS, Math.max(0, enemy.burn_stacks || 0))
+        : 0;
+      const nextBurnStacks = Math.min(
+        ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_TRIGGER_STACKS,
+        prevBurnStacks + fireBurnGain,
+      );
+      if (nextBurnStacks >= ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_TRIGGER_STACKS) {
+        enemy.burn_stacks = ENCHANTMENT_RULES.FIRE_BURN_MAX_STACKS;
+        enemy.burn_ticks = Math.max(
+          enemy.burn_ticks || 0,
+          burnSeconds,
+          ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_DURATION_SEC,
+        );
+        enemy.status.scorchedRemainingMs = ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_DURATION_MS;
+        appliedScorched = true;
+      } else {
+        const baseBurnSec = applyEnchantmentOnHit && ench.burnDurationSec > 0
+          ? ench.burnDurationSec
+          : 0;
+        enemy.burn_stacks = nextBurnStacks;
+        enemy.burn_ticks = Math.max(enemy.burn_ticks || 0, burnSeconds, baseBurnSec);
+      }
+      appliedBurnStacks = enemy.burn_stacks;
+    }
   }
 
   if (staggerMs > 0) {
@@ -717,18 +990,19 @@ function applyHeroAttackDamageAndEffects({
     enemy.current_max_cd = Math.max(enemy.current_max_cd || enemy.attack_speed, enemy.attack_cooldown);
   }
 
-  // Ice Ramping Chill (-10% speed per stack up to 4 stacks = -40% cap, 4s refreshed on Ice hit) & Brittle (+20% dmg at 4x)
+  // Ice Rotation: Chill 1-4 (-5%/stack up to -20%, 4s) -> 5th hit triggers 6s non-refreshable Frostbit (-25% slow cap, +45% Lightning dmg)
+  const wasFrostbit = isEnemyFrostbit(enemy);
   const chillGain = extraChillStacks > 0
     ? extraChillStacks
     : (applyEnchantmentOnHit && ench.chillMaxStacks > 0 ? 1 : 0);
-  if (chillGain > 0) {
-    const maxChill = ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS;
-    const prevStacks = Math.min(maxChill, Math.max(0, enemy.status.chillStacks || 0));
-    const nextStacks = Math.min(maxChill, prevStacks + chillGain);
-    const prevMult = getEnemyChillCooldownMult(prevStacks);
-    const nextMult = getEnemyChillCooldownMult(nextStacks);
+  if (chillGain > 0 && !wasFrostbit) {
+    const prevStacks = Math.min(ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS, Math.max(0, enemy.status.chillStacks || 0));
+    const nextStacks = Math.min(ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_TRIGGER_STACKS, prevStacks + chillGain);
+    const triggeredFrostbit = nextStacks >= ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_TRIGGER_STACKS;
+    const prevMult = getEnemyChillCooldownMult(prevStacks, false);
+    const nextMult = getEnemyChillCooldownMult(nextStacks, triggeredFrostbit);
 
-    if (nextStacks > prevStacks) {
+    if (nextMult > prevMult) {
       const ratio = nextMult / prevMult;
       enemy.attack_cooldown = Math.round(enemy.attack_cooldown * ratio);
       enemy.current_max_cd = Math.round((enemy.current_max_cd || enemy.attack_speed) * ratio);
@@ -736,10 +1010,35 @@ function applyHeroAttackDamageAndEffects({
     }
 
     enemy.status.chillStacks = nextStacks;
-    enemy.status.chillRemainingMs = ENCHANTMENT_RULES.ICE_CHILL_DURATION_MS;
-    enemy.status.brittle = nextStacks >= maxChill;
     enemy.status.slowed = Math.max(0, Math.round(enemy.attack_speed * (nextMult - 1)));
-    appliedBrittle = !brittleActive && enemy.status.brittle;
+    if (triggeredFrostbit) {
+      enemy.status.chillRemainingMs = 0;
+      enemy.status.frostbitRemainingMs = ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_DURATION_MS;
+      appliedFrostbit = true;
+    } else {
+      enemy.status.chillRemainingMs = ENCHANTMENT_RULES.ICE_CHILL_DURATION_MS;
+    }
+  }
+
+  // Lightning Rotation: Static 1-4 -> 5th hit triggers 6s non-refreshable Shocked (+40% Fire strike & Burn DoT dmg)
+  const wasShocked = isEnemyShocked(enemy);
+  const staticGain = extraStaticStacks > 0
+    ? extraStaticStacks
+    : (applyEnchantmentOnHit && ench.staticMaxStacks > 0 ? 1 : 0);
+  if (staticGain > 0 && !wasShocked) {
+    const prevStatic = Math.min(
+      ENCHANTMENT_RULES.LIGHTNING_STATIC_MAX_STACKS,
+      Math.max(0, enemy.status.staticStacks || 0),
+    );
+    const nextStatic = Math.min(
+      ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_TRIGGER_STACKS,
+      prevStatic + staticGain,
+    );
+    enemy.status.staticStacks = nextStatic;
+    if (nextStatic >= ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_TRIGGER_STACKS) {
+      enemy.status.shockedRemainingMs = ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_DURATION_MS;
+      appliedShocked = true;
+    }
   }
 
   // Lightning Reactive Telegraph Interrupt + Anti-Stunlock:
@@ -761,7 +1060,7 @@ function applyHeroAttackDamageAndEffects({
   if (stunRequested && canBeStunned) {
     const drMult = Math.pow(STUN_RULES.DR_DURATION_MULT_PER_STUN, stunCount);
     const baseBonus = forceStun ? STUN_RULES.SKILL_STUN_BONUS_MS : STUN_RULES.INTERRUPT_STUN_BONUS_MS;
-    const chillMult = getEnemyChillCooldownMult(enemy.status.chillStacks || 0);
+    const chillMult = getEnemyChillCooldownMult(enemy.status.chillStacks || 0, isEnemyFrostbit(enemy));
     const resetCd = Math.round(enemy.attack_speed * chillMult) + Math.round(baseBonus * drMult);
 
     enemy.flurry_beat = 0;
@@ -789,9 +1088,10 @@ function applyHeroAttackDamageAndEffects({
     castInterrupted = true;
   }
 
-  // Armored shield mitigates Combo Lightning bolt if shield is still active; Brittle amplifies it +20%
+  // Armored shield mitigates Combo Lightning bolt if shield is still active; Frostbit/Scorched amplify it +45% (non-stacking)
+  const lightningPayoffMult = getElementalPayoffDamageMult(enemyState, ID_LIGHTNING);
   const scaledLightningBolt = lightningBoltDmg > 0
-    ? Math.max(1, Math.round(lightningBoltDmg * brittleMult))
+    ? Math.max(1, Math.round(lightningBoltDmg * lightningPayoffMult))
     : 0;
   const effectiveLightningDmg = (
     scaledLightningBolt > 0
@@ -814,9 +1114,14 @@ function applyHeroAttackDamageAndEffects({
     lightningBoltDmg: effectiveLightningDmg,
     isCrit,
     appliedSlow,
-    appliedBrittle,
-    brittleBonusApplied: brittleActive,
+    appliedFrostbit,
+    appliedShocked,
+    appliedScorched,
+    payoffBonusApplied,
+    payoffBonusPct,
     chillStacks: enemy.status.chillStacks || 0,
+    chillSlowPct: getEnemyChillSlowPct(enemy),
+    staticStacks: enemy.status.staticStacks || 0,
     appliedBurnStacks,
     appliedStun,
     stunResisted,
@@ -883,9 +1188,14 @@ export function resolveHeroStrike(state, { timingTier, isHeavy = false }) {
     lightningBoltDmg,
     isCrit,
     appliedSlow,
-    appliedBrittle,
-    brittleBonusApplied,
+    appliedFrostbit,
+    appliedShocked,
+    appliedScorched,
+    payoffBonusApplied,
+    payoffBonusPct,
     chillStacks,
+    chillSlowPct,
+    staticStacks,
     appliedBurnStacks,
     appliedStun,
     stunResisted,
@@ -995,9 +1305,14 @@ export function resolveHeroStrike(state, { timingTier, isHeavy = false }) {
       tierUp: comboResult.tierUp,
       comboMilestone: comboResult.comboMilestone,
       appliedSlow,
-      appliedBrittle,
-      brittleBonusApplied,
+      appliedFrostbit,
+      appliedShocked,
+      appliedScorched,
+      payoffBonusApplied,
+      payoffBonusPct,
       chillStacks,
+      chillSlowPct,
+      staticStacks,
       appliedBurnStacks,
       appliedStun,
       shieldJustCharged: comboResult.shieldJustCharged,
@@ -1045,9 +1360,14 @@ export function resolveHeroParry(state, { inWindow }) {
     lightningBoltDmg,
     isCrit,
     appliedSlow,
-    appliedBrittle,
-    brittleBonusApplied,
+    appliedFrostbit,
+    appliedShocked,
+    appliedScorched,
+    payoffBonusApplied,
+    payoffBonusPct,
     chillStacks,
+    chillSlowPct,
+    staticStacks,
     appliedBurnStacks,
     appliedStun,
     stunResisted,
@@ -1081,11 +1401,17 @@ export function resolveHeroParry(state, { inWindow }) {
   const nextShield = Math.min(stats.shield_max, prevShield + stats.parry_shield_gain);
   const shieldGained = Math.max(0, nextShield - prevShield);
 
+  const counterStanceCleared = state.active_enemy.stance_state === 'active'
+    && enemy.stance_state !== 'active';
+  const nextFollowup = counterStanceCleared ? false : Boolean(state.followup_active);
   const effectiveSpeed = getEffectiveAttackSpeed(
     stats.attack_speed,
     comboResult.nextCombo,
-    Boolean(state.followup_active),
+    nextFollowup,
   );
+  const nextHeroCooldown = counterStanceCleared
+    ? effectiveSpeed
+    : Math.min(state.hero.attack_cooldown, effectiveSpeed);
 
   // Two-state Parry: successful parry transitions Normal -> Tight (and stays Tight on consecutive parries)
   const nextState = syncActiveRun(
@@ -1096,12 +1422,13 @@ export function resolveHeroParry(state, { inWindow }) {
       combo_shield: comboResult.comboShield,
       shield_charge: comboResult.shieldCharge,
       parry_tight_active: true,
+      followup_active: nextFollowup,
       disruption: castInterrupted ? null : state.disruption,
       active_enemy: enemy,
       hero: {
         ...state.hero,
         shield: nextShield,
-        attack_cooldown: Math.min(state.hero.attack_cooldown, effectiveSpeed),
+        attack_cooldown: nextHeroCooldown,
       },
     },
     { combo: comboResult.nextCombo },
@@ -1132,9 +1459,14 @@ export function resolveHeroParry(state, { inWindow }) {
       stunResisted,
       justEnraged,
       appliedSlow,
-      appliedBrittle,
-      brittleBonusApplied,
+      appliedFrostbit,
+      appliedShocked,
+      appliedScorched,
+      payoffBonusApplied,
+      payoffBonusPct,
       chillStacks,
+      chillSlowPct,
+      staticStacks,
       appliedStun,
       shieldJustCharged: comboResult.shieldJustCharged,
     },
@@ -1213,6 +1545,7 @@ export function resolveHeroSkill(state, skillId) {
   let forceStun = false;
   let applyEnchantmentOnHit = false;
   let extraChillStacks = 0;
+  let extraStaticStacks = 0;
   let burnSeconds = 0;
   let burnStacksBonus = 0;
   let clearHexAndCast = false;
@@ -1228,6 +1561,7 @@ export function resolveHeroSkill(state, skillId) {
       extraChillStacks = 2;
     } else if (ench.id === ID_LIGHTNING) {
       timingMult = 2.8 * 1.25;
+      extraStaticStacks = 2;
       clearHexAndCast = true;
     } else {
       timingMult = 3.2;
@@ -1250,9 +1584,14 @@ export function resolveHeroSkill(state, skillId) {
     finalDamage,
     isCrit,
     appliedSlow,
-    appliedBrittle,
-    brittleBonusApplied,
+    appliedFrostbit,
+    appliedShocked,
+    appliedScorched,
+    payoffBonusApplied,
+    payoffBonusPct,
     chillStacks,
+    chillSlowPct,
+    staticStacks,
     appliedBurnStacks,
     appliedStun,
     stunResisted,
@@ -1273,6 +1612,7 @@ export function resolveHeroSkill(state, skillId) {
     forceStun,
     applyEnchantmentOnHit,
     extraChillStacks,
+    extraStaticStacks,
     burnSeconds,
     burnStacksBonus,
     hasActiveDisruption: Boolean(state.disruption),
@@ -1342,9 +1682,14 @@ export function resolveHeroSkill(state, skillId) {
       appliedStun,
       stunResisted,
       appliedSlow,
-      appliedBrittle,
-      brittleBonusApplied,
+      appliedFrostbit,
+      appliedShocked,
+      appliedScorched,
+      payoffBonusApplied,
+      payoffBonusPct,
       chillStacks,
+      chillSlowPct,
+      staticStacks,
       burnSeconds,
       appliedBurnStacks,
       castInterrupted: hexCleared && (Boolean(state.disruption) || Boolean(state.active_enemy.casting)),
@@ -1364,8 +1709,8 @@ export function resolveHeroSkill(state, skillId) {
   return { nextState, events };
 }
 
-/* 1-second Burn DoT tick applied by Fire strikes (up to 5 stacks), Parry Burn affix,
- * or Fire Elemental Surge. Ignores shields, scales with stacks + Brittle, and ticks safely during Counter-Stance. */
+/* 1-second Burn DoT tick applied by Fire strikes (1-4 buildup, 5 during Scorched), Parry Burn affix,
+ * or Fire Elemental Surge. Ignores shields, scales with stacks + Shocked (+40%), and ticks safely during Counter-Stance. */
 export function resolveEnemyBurnTick(state) {
   const enemy = state.active_enemy;
   if (!enemy || !state.hero.isInCombat || (enemy.burn_ticks || 0) <= 0) {
@@ -1373,12 +1718,15 @@ export function resolveEnemyBurnTick(state) {
   }
 
   const stats = computeHeroStats(state.hero);
-  const stacks = Math.min(
-    ENCHANTMENT_RULES.FIRE_BURN_MAX_STACKS,
-    Math.max(1, enemy.burn_stacks || 1),
-  );
-  const brittleActive = isEnemyBrittle(enemy);
-  const brittleMult = brittleActive ? ENCHANTMENT_RULES.ICE_BRITTLE_DAMAGE_MULT : 1;
+  const scorchedActive = isEnemyScorched(enemy);
+  const stacks = scorchedActive
+    ? ENCHANTMENT_RULES.FIRE_BURN_MAX_STACKS
+    : Math.min(
+      ENCHANTMENT_RULES.FIRE_BURN_MAX_STACKS,
+      Math.max(1, enemy.burn_stacks || 1),
+    );
+  const shockedActive = isEnemyShocked(enemy);
+  const shockedMult = shockedActive ? ENCHANTMENT_RULES.LIGHTNING_SHOCKED_FIRE_MULT : 1;
 
   const atkPart = stats.attack
     * (1 + stats.bonus_damage / 100)
@@ -1387,13 +1735,13 @@ export function resolveEnemyBurnTick(state) {
   const hpPart = (enemy.health_full || 0)
     * ENCHANTMENT_RULES.FIRE_BURN_MAX_HP_RATIO_PER_STACK
     * stacks;
-  const burnDamage = Math.max(2, Math.round((atkPart + hpPart) * brittleMult));
+  const burnDamage = Math.max(2, Math.round((atkPart + hpPart) * shockedMult));
 
-  const nextTicks = enemy.burn_ticks - 1;
+  const nextTicks = Math.max(0, enemy.burn_ticks - 1);
   let updatedEnemy = {
     ...enemy,
     burn_ticks: nextTicks,
-    burn_stacks: nextTicks > 0 ? stacks : 0,
+    burn_stacks: (nextTicks > 0 || scorchedActive) ? stacks : 0,
     health: Math.max(0, enemy.health - burnDamage),
   };
 
@@ -1410,7 +1758,8 @@ export function resolveEnemyBurnTick(state) {
       type: 'burnTick',
       damage: burnDamage,
       burnStacks: stacks,
-      brittleBonusApplied: brittleActive,
+      shockedBonusApplied: shockedActive,
+      payoffBonusPct: shockedActive ? Math.round((shockedMult - 1) * 100) : 0,
       justEnraged: enrageCheck.justEnraged,
     },
   ];

@@ -1210,7 +1210,7 @@
 
 .enemy-state-overlay {
   position: absolute;
-  bottom: 8px;
+  bottom: 44px;
   left: 50%;
   transform: translateX(-50%);
   padding: 3px 9px;
@@ -1227,13 +1227,6 @@
   background: rgba(136, 19, 55, 0.88);
   border: 1px solid #fda4af;
   color: #ffe4e6;
-}
-
-.enemy-state-overlay.is-counter {
-  background: linear-gradient(135deg, #be123c, #881337);
-  border: 1px solid #fecdd3;
-  color: #ffffff;
-  box-shadow: 0 0 16px rgba(244, 63, 94, 0.9);
 }
 
 .enemy-state-overlay.is-casting {
@@ -1367,23 +1360,27 @@
   width: 100%;
 }
 
-/* Split Two-Half Mirrored Status Badge Row anchored to center axis */
+/* Split Two-Half Mirrored Status Badge Row locked to a single horizontal row (never shifts Clash Bar) */
 .clash-status-rail {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 10px;
+  gap: 6px;
   align-items: center;
+  height: 22px;
   min-height: 22px;
+  max-height: 22px;
   width: 100%;
+  overflow: hidden;
 }
 
 .clash-status-half {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
+  flex-wrap: nowrap;
+  gap: 3px;
   min-width: 0;
-  min-height: 20px;
+  height: 22px;
+  overflow: hidden;
 }
 
 .clash-status-half.is-hero {
@@ -1397,58 +1394,102 @@
 .clash-chip {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 2px 6px;
+  gap: 2px;
+  padding: 1px 5px;
   border-radius: 999px;
-  font-size: 0.58rem;
-  font-weight: 900;
-  letter-spacing: 0.03em;
+  font-size: 0.53rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
   line-height: 1.2;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   border: 1px solid transparent;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+
+.clash-chip-text {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Identical blue color coding for both Hero & Enemy Armor/Shield numeric badges */
 .clash-chip.chip-armor {
+  flex-shrink: 0;
   background: rgba(15, 29, 54, 0.94);
   border-color: rgba(96, 165, 250, 0.58);
   color: #bfdbfe;
+  font-weight: 900;
   box-shadow: inset 0 1px 0 rgba(147, 197, 253, 0.14);
 }
 
 .clash-chip-shield-icon {
-  width: 10px;
-  height: 11px;
+  width: 9px;
+  height: 10px;
   display: block;
   flex-shrink: 0;
   color: #60a5fa;
 }
 
+/* 1-4 Stack Buildup Chips (compact, muted slate/tinted pill, no glow) */
 .clash-chip.chip-burn {
-  background: rgba(124, 45, 18, 0.62);
-  border-color: rgba(251, 146, 60, 0.72);
-  color: #fed7aa;
+  background: rgba(124, 45, 18, 0.44);
+  border-color: rgba(251, 146, 60, 0.52);
+  color: #fdba74;
 }
 
 .clash-chip.chip-slow,
 .clash-chip.chip-chill {
-  background: rgba(12, 74, 110, 0.52);
-  border-color: rgba(125, 211, 252, 0.72);
-  color: #e0f2fe;
+  background: rgba(12, 74, 110, 0.44);
+  border-color: rgba(125, 211, 252, 0.52);
+  color: #bae6fd;
 }
 
-.clash-chip.chip-brittle {
-  background: linear-gradient(90deg, rgba(14, 165, 233, 0.42), rgba(168, 85, 247, 0.46));
+.clash-chip.chip-static {
+  background: rgba(113, 63, 18, 0.42);
+  border-color: rgba(250, 204, 21, 0.5);
+  color: #fde68a;
+}
+
+/* 5-Stack 6s Payoff Chips (high-contrast gradient + crisp bright border + subtle glow) */
+.clash-chip.chip-payoff {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  color: #ffffff;
+}
+
+.clash-chip.chip-frostbit {
+  background: linear-gradient(90deg, rgba(2, 132, 199, 0.78), rgba(56, 189, 248, 0.62));
   border-color: #7dd3fc;
-  color: #f8fafc;
-  box-shadow: 0 0 8px rgba(56, 189, 248, 0.55);
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.5);
+}
+
+.clash-chip.chip-shocked {
+  background: linear-gradient(90deg, rgba(202, 138, 4, 0.84), rgba(250, 204, 21, 0.64));
+  border-color: #fef08a;
+  color: #fffbeb;
+  box-shadow: 0 0 8px rgba(250, 204, 21, 0.52);
+}
+
+.clash-chip.chip-scorched {
+  background: linear-gradient(90deg, rgba(194, 65, 12, 0.86), rgba(249, 115, 22, 0.66));
+  border-color: #fdba74;
+  box-shadow: 0 0 8px rgba(249, 115, 22, 0.52);
 }
 
 .clash-chip.chip-aegis {
+  flex-shrink: 0;
   background: rgba(113, 63, 18, 0.56);
   border-color: rgba(250, 204, 21, 0.8);
   color: #fef08a;
+  font-weight: 900;
   box-shadow: 0 0 8px rgba(250, 204, 21, 0.35);
 }
 
@@ -1459,9 +1500,11 @@
 }
 
 .clash-chip.chip-counter {
-  background: rgba(136, 19, 55, 0.62);
+  flex-shrink: 0;
+  background: rgba(136, 19, 55, 0.66);
   border-color: #f472b6;
   color: #fce7f3;
+  font-weight: 900;
   box-shadow: 0 0 8px rgba(236, 72, 153, 0.48);
 }
 
@@ -1596,7 +1639,7 @@
   );
 }
 
-.clash-bar.is-enemy-brittle .clash-lane-parry {
+.clash-bar.is-enemy-frostbit .clash-lane-parry {
   border-color: rgba(125, 211, 252, 0.78);
 }
 
@@ -2029,6 +2072,7 @@
 }
 
 .enchant-seg-btn {
+  position: relative;
   min-width: 38px;
   min-height: 40px;
   padding: 0;
@@ -2054,6 +2098,31 @@
   line-height: 1;
   filter: grayscale(0.45) opacity(0.76);
   transition: transform 0.12s ease, filter 0.12s ease;
+}
+
+/* Tiny pulsing corner pip rendered ONLY on inactive buttons whose matching 6s payoff is active */
+.enchant-payoff-pip {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--seg-accent, var(--gold));
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: enchant-pip-pulse 1.3s ease-in-out infinite;
+}
+
+@keyframes enchant-pip-pulse {
+  0%, 100% {
+    opacity: 0.52;
+    transform: scale(0.88);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
 }
 
 .enchant-seg-btn.is-active .enchant-seg-icon {
@@ -5878,8 +5947,8 @@
     gap: 2px;
   }
   .clash-chip {
-    font-size: 0.54rem;
-    padding: 1px 5px;
+    font-size: 0.5rem;
+    padding: 1px 4px;
   }
   .clash-lane-label {
     font-size: 0.62rem;
@@ -6054,6 +6123,7 @@
   .clash-marker-parry.is-heavy-orb .clash-marker-orb,
   .clash-hex-sweep,
   .clash-counter-sheen,
+  .enchant-payoff-pip,
   .upgrade-backdrop,
   .upgrade-header::after,
   .upgrade-second-wind,

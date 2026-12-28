@@ -98,7 +98,7 @@ export default function MechanicsGuideModal({ show, isInCombat, onClose }) {
               className="guide-search-input"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Filter (e.g. parry, burn, brittle, cap)..."
+              placeholder="Filter (e.g. parry, burn, frostbit, cap)..."
               aria-label="Filter mechanics"
             />
             {searchQuery && (

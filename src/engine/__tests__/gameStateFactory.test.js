@@ -160,6 +160,7 @@ describe('computeHeroStats', () => {
       evade_chance: 10,
       parry_window_ms: 265,
       attack_speed: 1540,
+      good_zone_mult: 1,
       damage_reduction: 0,
       bonus_damage: 0,
       reflect_damage: 0,
@@ -174,6 +175,9 @@ describe('computeHeroStats', () => {
         parryStaggerMs: 0,
       },
     });
+
+    expect(computeHeroStats({ ...hero, current_enchantment: ID_LIGHTNING }).good_zone_mult).toBe(1.05);
+    expect(computeHeroStats({ ...hero, current_enchantment: ID_ICE }).good_zone_mult).toBe(1);
   });
 
   it('computes base Duelist stats accurately with tightened timing and 1.6x HP', () => {

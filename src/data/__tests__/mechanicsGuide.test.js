@@ -120,6 +120,7 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
 
     const strike = findItem(tabs, 'strike-timing').summary;
     expect(strike).toContain(`±${TIMING.GOOD_HALF_MS}ms`);
+    expect(strike).toContain(`+${Math.round((TIMING.LIGHTNING_GOOD_ZONE_MULT - 1) * 100)}% on Lightning`);
     expect(strike).toContain(`±${TIMING.PERFECT_HALF_MS}ms`);
     expect(strike).toContain(`+${Math.round((TIMING.PERFECT_DAMAGE_MULT - 1) * 100)}%`);
     expect(strike).toContain(`+${TIMING.PERFECT_CRIT_BONUS}%`);
@@ -150,21 +151,35 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     expect(duelist).toContain(`${HERO_ARCHETYPES[GENDER_FEMALE].base_health} HP`);
     expect(duelist).toContain(`${TIMING.FOLLOWUP_DURATION_MS}ms`);
 
+    const swap = findItem(tabs, 'enchant-swap').summary;
+    expect(swap).toContain(`${ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_TRIGGER_STACKS}-hit`);
+    expect(swap).toContain(`${ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_DURATION_SEC}s`);
+    expect(swap).toMatch(/non-refreshable/i);
+
     const fire = findItem(tabs, 'enchant-fire').summary;
     expect(fire).toContain(`${Math.round(ENCHANTMENT_RULES.FIRE_SHIELD_PIERCE_HP_RATIO * 100)}%`);
     expect(fire).toContain(`${Math.round(ENCHANTMENT_RULES.FIRE_SHIELD_DAMAGE_RATIO * 100)}%`);
-    expect(fire).toContain(`${ENCHANTMENT_RULES.FIRE_BURN_MAX_STACKS}×`);
+    expect(fire).toContain(`1–${ENCHANTMENT_RULES.ELEMENTAL_BUILDUP_MAX_STACKS}×`);
     expect(fire).toContain(`${ENCHANTMENT_RULES.FIRE_BURN_DURATION_SEC}s`);
+    expect(fire).toContain(`${ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_DURATION_SEC}s Scorched`);
+    expect(fire).toContain(`+${Math.round((ENCHANTMENT_RULES.FIRE_SCORCHED_LIGHTNING_MULT - 1) * 100)}% Lightning`);
 
     const ice = findItem(tabs, 'enchant-ice').summary;
     expect(ice).toContain(`-${ENCHANTMENT_RULES.ICE_CHILL_SLOW_PCT_PER_STACK}%`);
     expect(ice).toContain(
       `-${ENCHANTMENT_RULES.ICE_CHILL_SLOW_PCT_PER_STACK * ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS}%`,
     );
-    expect(ice).toContain(`+${Math.round((ENCHANTMENT_RULES.ICE_BRITTLE_DAMAGE_MULT - 1) * 100)}%`);
+    expect(ice).toContain(`${ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_DURATION_SEC}s Frostbit`);
+    expect(ice).toContain(`-${ENCHANTMENT_RULES.ICE_FROSTBIT_SLOW_PCT}%`);
+    expect(ice).toContain(`+${Math.round((ENCHANTMENT_RULES.ICE_FROSTBIT_LIGHTNING_MULT - 1) * 100)}% Lightning`);
+    expect(ice.toLowerCase()).not.toContain('brittle');
 
     const lightning = findItem(tabs, 'enchant-lightning').summary;
+    expect(lightning).toContain(`1–${ENCHANTMENT_RULES.LIGHTNING_STATIC_MAX_STACKS}×`);
+    expect(lightning).toContain(`${ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_DURATION_SEC}s Shocked`);
+    expect(lightning).toContain(`+${Math.round((ENCHANTMENT_RULES.LIGHTNING_SHOCKED_FIRE_MULT - 1) * 100)}% Fire/Burn`);
     expect(lightning).toContain(`-${ENCHANTMENT_RULES.LIGHTNING_ATTACK_SPEED_BONUS_MS}ms`);
+    expect(lightning).toContain(`+${Math.round((TIMING.LIGHTNING_GOOD_ZONE_MULT - 1) * 100)}%`);
     expect(lightning).toContain(`+${ENCHANTMENT_RULES.LIGHTNING_PERFECT_COMBO_BONUS}`);
     expect(lightning).toContain(`+${STUN_RULES.INTERRUPT_STUN_BONUS_MS}ms`);
 
@@ -181,8 +196,11 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
       `${Math.round((1 - ENEMY_ARCHETYPE_TIMING.ARMOR_DAMAGE_MULT) * 100)}%`,
     );
     expect(findItem(tabs, 'archetype-flurry').summary).toContain(`${ENEMY_ARCHETYPE_TIMING.FLURRY_GAP_MS}ms`);
+    expect(findItem(tabs, 'archetype-flurry').summary).toContain(`-${ENCHANTMENT_RULES.ICE_FROSTBIT_SLOW_PCT}%`);
     expect(findItem(tabs, 'archetype-disruptor').summary).toContain('1.45s');
-    expect(findItem(tabs, 'archetype-counter').summary).toContain('2s');
+    const counter = findItem(tabs, 'archetype-counter').summary;
+    expect(counter).toContain('2s');
+    expect(counter).toMatch(/Strike timer resets cleanly to the left/i);
     expect(findItem(tabs, 'archetype-enrager').summary).toContain(
       `${ENEMY_ARCHETYPE_TIMING.ENRAGER_HEAVY_WINDUP_MIN_MS}–${ENEMY_ARCHETYPE_TIMING.ENRAGER_HEAVY_WINDUP_MAX_MS}ms`,
     );
@@ -233,9 +251,13 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     TIMING.SHIELD_CHARGE_HITS = 75;
     TIMING.PARRY_LOCKOUT_MS = 640;
     TIMING.TIGHT_PARRY_WINDOW_MULT = 0.55;
+    TIMING.PERFECT_HALF_MS = 42;
+    TIMING.LIGHTNING_GOOD_ZONE_MULT = 1.12;
     HERO_ARCHETYPES[GENDER_MALE].base_health = 520;
 
     const tabs = buildMechanicsGuide();
+    expect(findItem(tabs, 'strike-timing').summary).toContain('±42ms');
+    expect(findItem(tabs, 'strike-timing').summary).toContain('+12% on Lightning');
     expect(findItem(tabs, 'combo-aegis').summary).toContain('75 hits');
     expect(findItem(tabs, 'combo-aegis').badge).toBe('75 HITS');
     expect(findItem(tabs, 'parry-lockout').summary).toContain('640ms');
@@ -243,7 +265,7 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     expect(findItem(tabs, 'class-vanguard').summary).toContain('520 HP');
   });
 
-  it('reflects mocked module-level constant mutations (Aegis, Affix Caps, Evade Cap, Level-Up Boons, Gauntlets)', async () => {
+  it('reflects mocked module-level constant mutations (Aegis, Affix Caps, Evade Cap, Level-Up Boons, Rotation, Gauntlets)', async () => {
     vi.resetModules();
     vi.doMock('@/data/constants.js', async (importOriginal) => {
       const orig = await importOriginal();
@@ -265,6 +287,22 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
           PARRY_STAGGER_MS: 1250,
           COMBO_LIGHTNING_PCT: 300,
           PARRY_BURN_SEC: 10,
+        }),
+      };
+    });
+    vi.doMock('@/data/enchantments.js', async (importOriginal) => {
+      const orig = await importOriginal();
+      return {
+        ...orig,
+        ENCHANTMENT_RULES: Object.freeze({
+          ...orig.ENCHANTMENT_RULES,
+          ELEMENTAL_PAYOFF_TRIGGER_STACKS: 6,
+          ELEMENTAL_PAYOFF_DURATION_MS: 7000,
+          ELEMENTAL_PAYOFF_DURATION_SEC: 7,
+          ICE_FROSTBIT_SLOW_PCT: 30,
+          ICE_FROSTBIT_LIGHTNING_MULT: 1.55,
+          FIRE_SCORCHED_LIGHTNING_MULT: 1.5,
+          LIGHTNING_SHOCKED_FIRE_MULT: 1.35,
         }),
       };
     });
@@ -295,6 +333,10 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     expect(findItem(tabs, 'levelup-boons').summary).toContain('2 free Act Reroll');
     expect(findItem(tabs, 'levelup-boons').summary).toContain('25% Golden 4×');
     expect(findItem(tabs, 'levelup-boons').summary).toContain('every 4 levels');
+    expect(findItem(tabs, 'enchant-swap').summary).toContain('6-hit (7s)');
+    expect(findItem(tabs, 'enchant-ice').summary).toContain('7s Frostbit (-30% max slow, no freeze, and +55% Lightning');
+    expect(findItem(tabs, 'enchant-fire').summary).toContain('7s Scorched (full Burn DoT and +50% Lightning');
+    expect(findItem(tabs, 'enchant-lightning').summary).toContain('7s Shocked (+35% Fire/Burn');
     expect(findItem(tabs, 'run-flow').summary).toContain('800ms');
     expect(findItem(tabs, 'act-gauntlets').summary).toContain('12 / 18');
     expect(findItem(tabs, 'act-gauntlets').summary).toContain('Act 1: 12 (Mini-Boss 6/12, Boss 12/12)');
@@ -352,10 +394,19 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     expect(filterMechanicsGuide(tabs, '')).toBeNull();
     expect(filterMechanicsGuide(tabs, '   ')).toBeNull();
 
-    const brittleMatches = filterMechanicsGuide(tabs, 'BRITTLE');
-    expect(brittleMatches).toHaveLength(1);
-    expect(brittleMatches[0].id).toBe('enchant-ice');
-    expect(brittleMatches[0].tabLabel).toBe('Elements');
+    const frostbitMatches = filterMechanicsGuide(tabs, 'FROSTBIT');
+    expect(frostbitMatches.some((item) => item.id === 'enchant-ice')).toBe(true);
+    expect(frostbitMatches.find((item) => item.id === 'enchant-ice').tabLabel).toBe('Elements');
+
+    const scorchedMatches = filterMechanicsGuide(tabs, 'scorched');
+    expect(scorchedMatches).toHaveLength(1);
+    expect(scorchedMatches[0].id).toBe('enchant-fire');
+
+    const shockedMatches = filterMechanicsGuide(tabs, 'SHOCKED');
+    expect(shockedMatches).toHaveLength(1);
+    expect(shockedMatches[0].id).toBe('enchant-lightning');
+
+    expect(filterMechanicsGuide(tabs, 'BRITTLE')).toEqual([]);
 
     const parryMatches = filterMechanicsGuide(tabs, 'parry');
     expect(parryMatches.length).toBeGreaterThanOrEqual(3);

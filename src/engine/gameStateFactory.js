@@ -27,7 +27,7 @@ import {
   UPGRADE_ATTACK_SPEED,
   TIMING,
 } from '../data/constants.js';
-import { DEFAULT_ENCHANTMENT, getEnchantment } from '../data/enchantments.js';
+import { DEFAULT_ENCHANTMENT, ID_LIGHTNING, getEnchantment } from '../data/enchantments.js';
 import { createStarterEquipment } from '../data/items.js';
 import { aggregateEquippedAffixes } from '../data/affixes.js';
 import { ACT_ENCOUNTERS, getActGauntletMeta } from '../data/encounters.js';
@@ -123,6 +123,7 @@ export function computeHeroStats(hero) {
     - ench.attackSpeedBonus
   );
   const attack_speed = Math.max(MIN_ATTACK_SPEED, rawAttackSpeed);
+  const good_zone_mult = ench.id === ID_LIGHTNING ? TIMING.LIGHTNING_GOOD_ZONE_MULT : 1;
 
   const damage_reduction = round2(
     Math.min(
@@ -160,6 +161,7 @@ export function computeHeroStats(hero) {
     evade_chance,
     parry_window_ms,
     attack_speed,
+    good_zone_mult,
     damage_reduction,
     bonus_damage,
     reflect_damage,
