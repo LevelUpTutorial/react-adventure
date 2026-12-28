@@ -5,6 +5,8 @@ import { AFFIX_CAPS } from './constants.js';
 
 export const AFFIX_PERFECT_SHIELD = 'PERFECT_SHIELD';
 export const AFFIX_PARRY_BURN = 'PARRY_BURN';
+export const AFFIX_PARRY_CHILL = 'PARRY_CHILL';
+export const AFFIX_PARRY_STATIC = 'PARRY_STATIC';
 export const AFFIX_COMBO_LIGHTNING = 'COMBO_LIGHTNING';
 export const AFFIX_SHIELD_BREAK_COMBO = 'SHIELD_BREAK_COMBO';
 export const AFFIX_PERFECT_HEAL = 'PERFECT_HEAL';
@@ -31,6 +33,16 @@ export const AFFIX_POOL = Object.freeze([
     id: AFFIX_PARRY_BURN,
     values: { uncommon: 3, rare: 3, epic: 4, legendary: 5, perfectLegendary: 6 },
     format: (v) => `Parrying applies Burn for ${v}s`,
+  },
+  {
+    id: AFFIX_PARRY_CHILL,
+    values: { uncommon: 3, rare: 3, epic: 4, legendary: 5, perfectLegendary: 6 },
+    format: (v) => `Parrying applies Chill for ${v}s`,
+  },
+  {
+    id: AFFIX_PARRY_STATIC,
+    values: { uncommon: 1, rare: 1, epic: 1, legendary: 2, perfectLegendary: 2 },
+    format: (v) => `Parrying applies ${v} Static stack${v === 1 ? '' : 's'}`,
   },
   {
     id: AFFIX_COMBO_LIGHTNING,
@@ -97,6 +109,8 @@ export function aggregateEquippedAffixes(hero) {
   const totals = {
     perfectShield: 0,
     parryBurnSec: 0,
+    parryChillSec: 0,
+    parryStaticStacks: 0,
     comboLightningPct: 0,
     shieldBreakCombo: 0,
     perfectHeal: 0,
@@ -107,6 +121,8 @@ export function aggregateEquippedAffixes(hero) {
 
   let maxBurnBase = 0;
   let burnPieces = 0;
+  let maxChillBase = 0;
+  let chillPieces = 0;
 
   const slots = ['helm', 'armor', 'boots', 'amulet', 'ring', 'sword'];
   for (const slot of slots) {
@@ -122,6 +138,13 @@ export function aggregateEquippedAffixes(hero) {
         case AFFIX_PARRY_BURN:
           maxBurnBase = Math.max(maxBurnBase, val);
           burnPieces += 1;
+          break;
+        case AFFIX_PARRY_CHILL:
+          maxChillBase = Math.max(maxChillBase, val);
+          chillPieces += 1;
+          break;
+        case AFFIX_PARRY_STATIC:
+          totals.parryStaticStacks += val;
           break;
         case AFFIX_COMBO_LIGHTNING:
           totals.comboLightningPct += val;
@@ -150,6 +173,10 @@ export function aggregateEquippedAffixes(hero) {
   if (burnPieces > 0) {
     totals.parryBurnSec = Math.min(AFFIX_CAPS.PARRY_BURN_SEC, maxBurnBase + (burnPieces - 1));
   }
+  if (chillPieces > 0) {
+    totals.parryChillSec = Math.min(AFFIX_CAPS.PARRY_CHILL_SEC, maxChillBase + (chillPieces - 1));
+  }
+  totals.parryStaticStacks = Math.min(AFFIX_CAPS.PARRY_STATIC_STACKS, totals.parryStaticStacks);
   totals.comboLightningPct = Math.min(AFFIX_CAPS.COMBO_LIGHTNING_PCT, totals.comboLightningPct);
   totals.parryStaggerMs = Math.min(AFFIX_CAPS.PARRY_STAGGER_MS, totals.parryStaggerMs);
 
@@ -161,6 +188,8 @@ const SUMMARY_SPEC = Object.freeze([
   { id: AFFIX_PERFECT_HEAL, field: 'perfectHeal', cap: null },
   { id: AFFIX_PARRY_RIPOSTE, field: 'parryRipostePct', cap: null },
   { id: AFFIX_PARRY_BURN, field: 'parryBurnSec', cap: AFFIX_CAPS.PARRY_BURN_SEC },
+  { id: AFFIX_PARRY_CHILL, field: 'parryChillSec', cap: AFFIX_CAPS.PARRY_CHILL_SEC },
+  { id: AFFIX_PARRY_STATIC, field: 'parryStaticStacks', cap: AFFIX_CAPS.PARRY_STATIC_STACKS },
   { id: AFFIX_PARRY_STAGGER, field: 'parryStaggerMs', cap: AFFIX_CAPS.PARRY_STAGGER_MS },
   { id: AFFIX_COMBO_LIGHTNING, field: 'comboLightningPct', cap: AFFIX_CAPS.COMBO_LIGHTNING_PCT },
   { id: AFFIX_SHIELD_BREAK_COMBO, field: 'shieldBreakCombo', cap: null },

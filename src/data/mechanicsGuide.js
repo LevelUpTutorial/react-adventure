@@ -283,6 +283,8 @@ export function buildMechanicsGuide(sources = {}) {
   const parryStaggerMs = numOr(affixCaps?.PARRY_STAGGER_MS, 1000);
   const comboLightningPct = numOr(affixCaps?.COMBO_LIGHTNING_PCT, 250);
   const parryBurnSec = numOr(affixCaps?.PARRY_BURN_SEC, 8);
+  const parryChillSec = numOr(affixCaps?.PARRY_CHILL_SEC, 8);
+  const parryStaticStacks = numOr(affixCaps?.PARRY_STATIC_STACKS, 2);
 
   const maxCritPct = numOr(c ? c.MAX_CRIT_CHANCE : MAX_CRIT_CHANCE, 100);
   const critOverflowLabel = formatRatio(
@@ -494,7 +496,7 @@ export function buildMechanicsGuide(sources = {}) {
           badge: 'CAPS',
           title: 'Affix Stacking Caps',
           accent: '#fb923c',
-          summary: `Affix totals cap at ${skillRefundPct}% Skill Refund, ${parryStaggerMs}ms Parry Stagger, ${comboLightningPct}% Combo Lightning, and ${parryBurnSec}s Parry Burn.`,
+          summary: `Affix totals cap at ${skillRefundPct}% Skill Refund, ${parryStaggerMs}ms Parry Stagger, ${comboLightningPct}% Combo Lightning, ${parryBurnSec}s Parry Burn, ${parryChillSec}s Parry Chill, and ${parryStaticStacks}× Parry Static.`,
         },
         {
           id: 'crit-overflow',

@@ -21,8 +21,10 @@ import { DEFAULT_ENCHANTMENT, ID_FIRE, ID_ICE, ID_LIGHTNING, ID_NONE } from '@/d
 import {
   AFFIX_COMBO_LIGHTNING,
   AFFIX_PARRY_BURN,
+  AFFIX_PARRY_CHILL,
   AFFIX_PARRY_RIPOSTE,
   AFFIX_PARRY_STAGGER,
+  AFFIX_PARRY_STATIC,
   AFFIX_PERFECT_HEAL,
   AFFIX_PERFECT_SHIELD,
   AFFIX_SHIELD_BREAK_COMBO,
@@ -167,6 +169,8 @@ describe('computeHeroStats', () => {
       affixTotals: {
         perfectShield: 0,
         parryBurnSec: 0,
+        parryChillSec: 0,
+        parryStaticStacks: 0,
         comboLightningPct: 0,
         shieldBreakCombo: 0,
         perfectHeal: 0,
@@ -226,7 +230,10 @@ describe('computeHeroStats', () => {
       },
       helm: {
         itemStats: { damage_reduction: 10 },
-        affixes: [{ id: AFFIX_PERFECT_SHIELD, value: 20 }],
+        affixes: [
+          { id: AFFIX_PERFECT_SHIELD, value: 20 },
+          { id: AFFIX_PARRY_CHILL, value: 5 },
+        ],
       },
       armor: {
         itemStats: { damage_reduction: 25 },
@@ -234,7 +241,10 @@ describe('computeHeroStats', () => {
       },
       boots: {
         itemStats: { evade_chance: 6 },
-        affixes: [{ id: AFFIX_PARRY_STAGGER, value: 300 }],
+        affixes: [
+          { id: AFFIX_PARRY_STAGGER, value: 300 },
+          { id: AFFIX_PARRY_STATIC, value: 1 },
+        ],
       },
       amulet: {
         itemStats: { bonus_damage: 8, damage_reduction: 5 },
@@ -274,6 +284,8 @@ describe('computeHeroStats', () => {
     expect(stats.affixTotals).toEqual({
       perfectShield: 20,
       parryBurnSec: 4,
+      parryChillSec: 5,
+      parryStaticStacks: 1,
       comboLightningPct: 85,
       shieldBreakCombo: 5,
       perfectHeal: 14,

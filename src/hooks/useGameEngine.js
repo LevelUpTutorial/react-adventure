@@ -804,6 +804,28 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
             duration: 860,
           });
         }
+        if (
+          ev.appliedChillSec > 0
+          && !ev.appliedFrostbit
+          && (!ev.appliedSlow || ev.appliedShocked || ev.appliedScorched || ev.appliedStun)
+        ) {
+          pushFloatingText({
+            target: 'enemy',
+            text: `❄️ CHILL ${ev.appliedChillSec}s`,
+            variant: 'slow',
+            offsetY: -18,
+            duration: 860,
+          });
+        }
+        if (ev.appliedStaticStacks > 0 && !ev.appliedShocked) {
+          pushFloatingText({
+            target: 'enemy',
+            text: `⚡ STATIC ×${ev.staticStacks || ev.appliedStaticStacks}`,
+            variant: 'stun',
+            offsetY: -10,
+            duration: 860,
+          });
+        }
         if (ev.lightningBoltDmg > 0) {
           pushFloatingText({
             target: 'enemy',

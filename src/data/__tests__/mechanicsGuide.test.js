@@ -220,6 +220,8 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     expect(caps).toContain(`${AFFIX_CAPS.PARRY_STAGGER_MS}ms`);
     expect(caps).toContain(`${AFFIX_CAPS.COMBO_LIGHTNING_PCT}%`);
     expect(caps).toContain(`${AFFIX_CAPS.PARRY_BURN_SEC}s`);
+    expect(caps).toContain(`${AFFIX_CAPS.PARRY_CHILL_SEC}s`);
+    expect(caps).toContain(`${AFFIX_CAPS.PARRY_STATIC_STACKS}×`);
 
     const crit = findItem(tabs, 'crit-overflow').summary;
     expect(crit).toContain(`${MAX_CRIT_CHANCE}%`);
@@ -287,6 +289,8 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
           PARRY_STAGGER_MS: 1250,
           COMBO_LIGHTNING_PCT: 300,
           PARRY_BURN_SEC: 10,
+          PARRY_CHILL_SEC: 9,
+          PARRY_STATIC_STACKS: 3,
         }),
       };
     });
@@ -325,6 +329,8 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     expect(findItem(tabs, 'affix-caps').summary).toContain('1250ms Parry Stagger');
     expect(findItem(tabs, 'affix-caps').summary).toContain('300% Combo Lightning');
     expect(findItem(tabs, 'affix-caps').summary).toContain('10s Parry Burn');
+    expect(findItem(tabs, 'affix-caps').summary).toContain('9s Parry Chill');
+    expect(findItem(tabs, 'affix-caps').summary).toContain('3× Parry Static');
     expect(findItem(tabs, 'crit-overflow').summary).toContain('90%');
     expect(findItem(tabs, 'crit-overflow').summary).toContain('1:2');
     expect(findItem(tabs, 'stat-caps').summary).toContain('65%');

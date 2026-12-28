@@ -10,8 +10,10 @@ import {
 import {
   AFFIX_COMBO_LIGHTNING,
   AFFIX_PARRY_BURN,
+  AFFIX_PARRY_CHILL,
   AFFIX_PARRY_RIPOSTE,
   AFFIX_PARRY_STAGGER,
+  AFFIX_PARRY_STATIC,
   AFFIX_PERFECT_HEAL,
   AFFIX_PERFECT_SHIELD,
   AFFIX_POOL,
@@ -119,10 +121,12 @@ describe('src/data helpers', () => {
     expect(getEffectiveSkillRefund(3, 0)).toBe(0);
   });
 
-  it('aggregateEquippedAffixes enforces caps (PARRY_BURN +1s/piece <= 8s, PARRY_STAGGER <= 1000ms, COMBO_LIGHTNING <= 250%)', () => {
+  it('aggregateEquippedAffixes enforces caps (PARRY_BURN/CHILL +1s/piece <= 8s, PARRY_STATIC <= 2, PARRY_STAGGER <= 1000ms, COMBO_LIGHTNING <= 250%)', () => {
     expect(aggregateEquippedAffixes(null)).toEqual({
       perfectShield: 0,
       parryBurnSec: 0,
+      parryChillSec: 0,
+      parryStaticStacks: 0,
       comboLightningPct: 0,
       shieldBreakCombo: 0,
       perfectHeal: 0,
@@ -131,23 +135,31 @@ describe('src/data helpers', () => {
       parryStaggerMs: 0,
     });
 
+    // Exercise plural formatter branch on AFFIX_PARRY_STATIC as well
+    const staticDef = AFFIX_POOL.find((d) => d.id === AFFIX_PARRY_STATIC);
+    expect(staticDef.format(1)).toBe('Parrying applies 1 Static stack');
+    expect(staticDef.format(2)).toBe('Parrying applies 2 Static stacks');
+
     const hero = {
       helm: {
         affixes: [
           { id: AFFIX_PERFECT_SHIELD, value: 15 },
           { id: AFFIX_PARRY_BURN, value: 3 },
+          { id: AFFIX_PARRY_CHILL, value: 3 },
         ],
       },
       armor: {
         affixes: [
           { id: AFFIX_PERFECT_SHIELD, value: 22 },
           { id: AFFIX_PARRY_BURN, value: 5 },
+          { id: AFFIX_PARRY_CHILL, value: 4 },
         ],
       },
       boots: {
         affixes: [
           { id: AFFIX_COMBO_LIGHTNING, value: 70 },
           { id: AFFIX_PARRY_STAGGER, value: 240 },
+          { id: AFFIX_PARRY_STATIC, value: 1 },
         ],
       },
       amulet: {
@@ -175,6 +187,8 @@ describe('src/data helpers', () => {
     expect(aggregateEquippedAffixes(hero)).toEqual({
       perfectShield: 37,
       parryBurnSec: 6, // highest base (5) + 1s for 2nd piece
+      parryChillSec: 5, // highest base (4) + 1s for 2nd piece
+      parryStaticStacks: 1,
       comboLightningPct: 70,
       shieldBreakCombo: 4,
       perfectHeal: 14,
@@ -185,16 +199,53 @@ describe('src/data helpers', () => {
 
     // Stack past every cap across 6 slots
     const overCappedHero = {
-      helm: { affixes: [{ id: AFFIX_PARRY_BURN, value: 6 }, { id: AFFIX_PARRY_STAGGER, value: 600 }] },
-      armor: { affixes: [{ id: AFFIX_PARRY_BURN, value: 5 }, { id: AFFIX_PARRY_STAGGER, value: 600 }] },
-      boots: { affixes: [{ id: AFFIX_PARRY_BURN, value: 4 }, { id: AFFIX_COMBO_LIGHTNING, value: 125 }] },
-      amulet: { affixes: [{ id: AFFIX_PARRY_BURN, value: 4 }, { id: AFFIX_COMBO_LIGHTNING, value: 125 }] },
-      ring: { affixes: [{ id: AFFIX_COMBO_LIGHTNING, value: 125 }, { id: AFFIX_SKILL_REFUND, value: 4 }] },
-      sword: { affixes: [{ id: AFFIX_SKILL_REFUND, value: 4 }] },
+      helm: {
+        affixes: [
+          { id: AFFIX_PARRY_BURN, value: 6 },
+          { id: AFFIX_PARRY_CHILL, value: 6 },
+          { id: AFFIX_PARRY_STAGGER, value: 600 },
+        ],
+      },
+      armor: {
+        affixes: [
+          { id: AFFIX_PARRY_BURN, value: 5 },
+          { id: AFFIX_PARRY_CHILL, value: 5 },
+          { id: AFFIX_PARRY_STAGGER, value: 600 },
+        ],
+      },
+      boots: {
+        affixes: [
+          { id: AFFIX_PARRY_BURN, value: 4 },
+          { id: AFFIX_PARRY_CHILL, value: 4 },
+          { id: AFFIX_COMBO_LIGHTNING, value: 125 },
+        ],
+      },
+      amulet: {
+        affixes: [
+          { id: AFFIX_PARRY_BURN, value: 4 },
+          { id: AFFIX_PARRY_CHILL, value: 4 },
+          { id: AFFIX_COMBO_LIGHTNING, value: 125 },
+        ],
+      },
+      ring: {
+        affixes: [
+          { id: AFFIX_COMBO_LIGHTNING, value: 125 },
+          { id: AFFIX_SKILL_REFUND, value: 4 },
+          { id: AFFIX_PARRY_STATIC, value: 2 },
+        ],
+      },
+      sword: {
+        affixes: [
+          { id: AFFIX_SKILL_REFUND, value: 4 },
+          { id: AFFIX_PARRY_STATIC, value: 2 },
+        ],
+      },
     };
 
     const cappedTotals = aggregateEquippedAffixes(overCappedHero);
     expect(cappedTotals.parryBurnSec).toBe(AFFIX_CAPS.PARRY_BURN_SEC); // min(8, 6 + 3) = 8
+    expect(cappedTotals.parryChillSec).toBe(AFFIX_CAPS.PARRY_CHILL_SEC); // min(8, 6 + 3) = 8
+    expect(cappedTotals.parryStaticStacks).toBe(AFFIX_CAPS.PARRY_STATIC_STACKS); // min(2, 4) = 2
     expect(cappedTotals.parryStaggerMs).toBe(AFFIX_CAPS.PARRY_STAGGER_MS); // min(1000, 1200) = 1000
     expect(cappedTotals.comboLightningPct).toBe(AFFIX_CAPS.COMBO_LIGHTNING_PCT); // min(250, 375) = 250
     expect(cappedTotals.skillRefund).toBe(8);
@@ -203,6 +254,8 @@ describe('src/data helpers', () => {
     const summaries = summarizeEquippedAffixes(overCappedHero);
     expect(summaries.map((s) => s.id)).toEqual([
       AFFIX_PARRY_BURN,
+      AFFIX_PARRY_CHILL,
+      AFFIX_PARRY_STATIC,
       AFFIX_PARRY_STAGGER,
       AFFIX_COMBO_LIGHTNING,
       AFFIX_SKILL_REFUND,
@@ -215,6 +268,8 @@ describe('src/data helpers', () => {
     const uncappedSummaries = summarizeEquippedAffixes(hero);
     expect(uncappedSummaries.find((s) => s.id === AFFIX_PERFECT_SHIELD).isCapped).toBe(false);
     expect(uncappedSummaries.find((s) => s.id === AFFIX_PARRY_BURN).isCapped).toBe(false);
+    expect(uncappedSummaries.find((s) => s.id === AFFIX_PARRY_CHILL).isCapped).toBe(false);
+    expect(uncappedSummaries.find((s) => s.id === AFFIX_PARRY_STATIC).isCapped).toBe(false);
   });
 
   it('getEnemyImage resolves artwork for valid enemyId and returns empty string for unknown IDs', () => {

@@ -25,6 +25,8 @@ export const AFFIX_CAPS = Object.freeze({
   PARRY_STAGGER_MS: 1000,       // Max aggregated parry stagger bonus across gear slots
   COMBO_LIGHTNING_PCT: 250,     // Max aggregated 3rd-hit lightning proc % Attack
   PARRY_BURN_SEC: 8,            // Max aggregated parry burn duration (highest base + 1s per extra piece)
+  PARRY_CHILL_SEC: 8,           // Max aggregated parry chill duration (highest base + 1s per extra piece)
+  PARRY_STATIC_STACKS: 2,       // Max aggregated parry static stacks applied per parry
   MAX_SKILL_REFUND_DISPLAY: 5,  // Max effective refund on highest-cost (10x) skill
 });
 

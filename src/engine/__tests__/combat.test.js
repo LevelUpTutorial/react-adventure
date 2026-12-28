@@ -22,8 +22,10 @@ import {
 import {
   AFFIX_COMBO_LIGHTNING,
   AFFIX_PARRY_BURN,
+  AFFIX_PARRY_CHILL,
   AFFIX_PARRY_RIPOSTE,
   AFFIX_PARRY_STAGGER,
+  AFFIX_PARRY_STATIC,
   AFFIX_PERFECT_HEAL,
   AFFIX_PERFECT_SHIELD,
   AFFIX_SHIELD_BREAK_COMBO,
@@ -951,6 +953,142 @@ describe('resolveHeroParry', () => {
     low.active_enemy.health = 1;
     const win = resolveHeroParry(low, { inWindow: true });
     expect(win.events.map((e) => e.type)).toEqual(['heroParry', 'enemyDefeated']);
+  });
+
+  it('without parry elemental affixes, strictly applies only 1 stack of the selected element', () => {
+    const makeClean = (enchId) => {
+      const s = makeCombatState(GENDER_MALE, 'WILD_BOAR');
+      s.hero.current_enchantment = enchId;
+      s.active_enemy.health = 5000;
+      s.active_enemy.health_full = 5000;
+      s.active_enemy.shield = 0;
+      return s;
+    };
+
+    const fireRes = resolveHeroParry(makeClean(ID_FIRE), { inWindow: true });
+    expect(fireRes.nextState.active_enemy.burn_stacks).toBe(1);
+    expect(fireRes.nextState.active_enemy.burn_ticks).toBe(ENCHANTMENT_RULES.FIRE_BURN_DURATION_SEC);
+    expect(fireRes.nextState.active_enemy.status.chillStacks).toBe(0);
+    expect(fireRes.nextState.active_enemy.status.staticStacks).toBe(0);
+
+    const iceRes = resolveHeroParry(makeClean(ID_ICE), { inWindow: true });
+    expect(iceRes.nextState.active_enemy.burn_stacks).toBe(0);
+    expect(iceRes.nextState.active_enemy.burn_ticks).toBe(0);
+    expect(iceRes.nextState.active_enemy.status.chillStacks).toBe(1);
+    expect(iceRes.nextState.active_enemy.status.chillRemainingMs).toBe(ENCHANTMENT_RULES.ICE_CHILL_DURATION_MS);
+    expect(iceRes.nextState.active_enemy.status.staticStacks).toBe(0);
+
+    const boltRes = resolveHeroParry(makeClean(ID_LIGHTNING), { inWindow: true });
+    expect(boltRes.nextState.active_enemy.burn_stacks).toBe(0);
+    expect(boltRes.nextState.active_enemy.burn_ticks).toBe(0);
+    expect(boltRes.nextState.active_enemy.status.chillStacks).toBe(0);
+    expect(boltRes.nextState.active_enemy.status.staticStacks).toBe(1);
+  });
+
+  it('supports AFFIX_PARRY_CHILL and AFFIX_PARRY_STATIC alongside AFFIX_PARRY_BURN (including payoffs and same-element stacking)', () => {
+    // 1. Fire + PARRY_CHILL (5s) + PARRY_STATIC (1) applies 1 Burn, 1 Chill (5000ms), and 1 Static
+    let state = makeCombatState(GENDER_MALE, 'WILD_BOAR');
+    state.hero.current_enchantment = ID_FIRE;
+    state.active_enemy.health = 5000;
+    state.active_enemy.health_full = 5000;
+    state.active_enemy.shield = 0;
+    state = withAffixes(state, [
+      { id: AFFIX_PARRY_CHILL, value: 5 },
+      { id: AFFIX_PARRY_STATIC, value: 1 },
+    ]);
+
+    const res1 = resolveHeroParry(state, { inWindow: true });
+    expect(res1.events[0]).toMatchObject({
+      type: 'heroParry',
+      appliedBurnSec: 0,
+      appliedChillSec: 5,
+      appliedStaticStacks: 1,
+      appliedSlow: true,
+      chillStacks: 1,
+      staticStacks: 1,
+    });
+    expect(res1.nextState.active_enemy.burn_stacks).toBe(1);
+    expect(res1.nextState.active_enemy.status.chillStacks).toBe(1);
+    expect(res1.nextState.active_enemy.status.chillRemainingMs).toBe(5000);
+    expect(res1.nextState.active_enemy.status.staticStacks).toBe(1);
+
+    // 2. Ice + PARRY_CHILL (5s) still adds strictly 1 Chill stack (not 2) with 5000ms duration
+    let iceSame = makeCombatState(GENDER_MALE, 'WILD_BOAR');
+    iceSame.hero.current_enchantment = ID_ICE;
+    iceSame.active_enemy.health = 5000;
+    iceSame.active_enemy.shield = 0;
+    iceSame = withAffixes(iceSame, [{ id: AFFIX_PARRY_CHILL, value: 5 }]);
+    const iceSameRes = resolveHeroParry(iceSame, { inWindow: true });
+    expect(iceSameRes.nextState.active_enemy.status.chillStacks).toBe(1);
+    expect(iceSameRes.nextState.active_enemy.status.chillRemainingMs).toBe(5000);
+    expect(iceSameRes.nextState.active_enemy.burn_stacks).toBe(0);
+    expect(iceSameRes.nextState.active_enemy.status.staticStacks).toBe(0);
+
+    // 3. Lightning + PARRY_STATIC (1) stays at 1 Static stack; Legendary PARRY_STATIC (2) applies 2 stacks
+    let bolt1 = makeCombatState(GENDER_MALE, 'WILD_BOAR');
+    bolt1.hero.current_enchantment = ID_LIGHTNING;
+    bolt1.active_enemy.health = 5000;
+    bolt1.active_enemy.shield = 0;
+    bolt1 = withAffixes(bolt1, [{ id: AFFIX_PARRY_STATIC, value: 1 }]);
+    expect(resolveHeroParry(bolt1, { inWindow: true }).nextState.active_enemy.status.staticStacks).toBe(1);
+
+    let bolt2 = withAffixes(bolt1, [{ id: AFFIX_PARRY_STATIC, value: 2 }]);
+    const bolt2Res = resolveHeroParry(bolt2, { inWindow: true });
+    expect(bolt2Res.nextState.active_enemy.status.staticStacks).toBe(2);
+
+    // 4. Crossing 5 stacks via PARRY_CHILL / PARRY_STATIC triggers non-refreshable 6s Frostbit / Shocked
+    let payoffState = makeCombatState(GENDER_MALE, 'WILD_BOAR');
+    payoffState.hero.current_enchantment = ID_FIRE;
+    payoffState.active_enemy.health = 5000;
+    payoffState.active_enemy.shield = 0;
+    payoffState.active_enemy.status = {
+      ...createCleanEnemyStatus(),
+      chillStacks: 4,
+      chillRemainingMs: 2000,
+      staticStacks: 3,
+    };
+    payoffState = withAffixes(payoffState, [
+      { id: AFFIX_PARRY_CHILL, value: 4 },
+      { id: AFFIX_PARRY_STATIC, value: 2 },
+    ]);
+    const triggerRes = resolveHeroParry(payoffState, { inWindow: true });
+    expect(triggerRes.events[0].appliedFrostbit).toBe(true);
+    expect(triggerRes.events[0].appliedShocked).toBe(true);
+    expect(triggerRes.nextState.active_enemy.status.frostbitRemainingMs).toBe(
+      ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_DURATION_MS,
+    );
+    expect(triggerRes.nextState.active_enemy.status.shockedRemainingMs).toBe(
+      ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_DURATION_MS,
+    );
+
+    // Subsequent parry during active Frostbit/Shocked does NOT refresh the 6s payoff windows
+    const midWindow = {
+      ...triggerRes.nextState,
+      active_enemy: {
+        ...triggerRes.nextState.active_enemy,
+        status: {
+          ...triggerRes.nextState.active_enemy.status,
+          frostbitRemainingMs: 3200,
+          shockedRemainingMs: 3200,
+        },
+      },
+    };
+    const noRefresh = resolveHeroParry(midWindow, { inWindow: true });
+    expect(noRefresh.events[0].appliedFrostbit).toBe(false);
+    expect(noRefresh.events[0].appliedShocked).toBe(false);
+    expect(noRefresh.nextState.active_enemy.status.frostbitRemainingMs).toBe(3200);
+    expect(noRefresh.nextState.active_enemy.status.shockedRemainingMs).toBe(3200);
+
+    // 5. Existing PARRY_BURN keeps working across non-Fire elements as before
+    let burnOnIce = makeCombatState(GENDER_MALE, 'WILD_BOAR');
+    burnOnIce.hero.current_enchantment = ID_ICE;
+    burnOnIce.active_enemy.health = 5000;
+    burnOnIce.active_enemy.shield = 0;
+    burnOnIce = withAffixes(burnOnIce, [{ id: AFFIX_PARRY_BURN, value: 4 }]);
+    const burnOnIceRes = resolveHeroParry(burnOnIce, { inWindow: true });
+    expect(burnOnIceRes.nextState.active_enemy.status.chillStacks).toBe(1);
+    expect(burnOnIceRes.nextState.active_enemy.burn_stacks).toBe(1);
+    expect(burnOnIceRes.nextState.active_enemy.burn_ticks).toBe(4);
   });
 });
 

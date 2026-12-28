@@ -866,6 +866,7 @@ function applyHeroAttackDamageAndEffects({
   applyEnchantmentOnHit = true,
   allowHeavyInterrupt = true,
   extraChillStacks = 0,
+  chillSeconds = 0,
   extraStaticStacks = 0,
   burnSeconds = 0,
   burnStacksBonus = 0,
@@ -994,7 +995,7 @@ function applyHeroAttackDamageAndEffects({
   const wasFrostbit = isEnemyFrostbit(enemy);
   const chillGain = extraChillStacks > 0
     ? extraChillStacks
-    : (applyEnchantmentOnHit && ench.chillMaxStacks > 0 ? 1 : 0);
+    : (applyEnchantmentOnHit && ench.chillMaxStacks > 0 ? 1 : (chillSeconds > 0 ? 1 : 0));
   if (chillGain > 0 && !wasFrostbit) {
     const prevStacks = Math.min(ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS, Math.max(0, enemy.status.chillStacks || 0));
     const nextStacks = Math.min(ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_TRIGGER_STACKS, prevStacks + chillGain);
@@ -1016,7 +1017,15 @@ function applyHeroAttackDamageAndEffects({
       enemy.status.frostbitRemainingMs = ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_DURATION_MS;
       appliedFrostbit = true;
     } else {
-      enemy.status.chillRemainingMs = ENCHANTMENT_RULES.ICE_CHILL_DURATION_MS;
+      const baseChillMs = applyEnchantmentOnHit && ench.chillDurationMs > 0
+        ? ench.chillDurationMs
+        : 0;
+      const chillAffixMs = chillSeconds > 0 ? chillSeconds * 1000 : 0;
+      enemy.status.chillRemainingMs = Math.max(
+        enemy.status.chillRemainingMs || 0,
+        chillAffixMs,
+        baseChillMs,
+      );
     }
   }
 
@@ -1385,6 +1394,8 @@ export function resolveHeroParry(state, { inWindow }) {
     isPerfectHit: parriedHeavy,
     allowHeavyInterrupt: false,
     burnSeconds: affixes.parryBurnSec,
+    chillSeconds: affixes.parryChillSec,
+    extraStaticStacks: affixes.parryStaticStacks,
     staggerMs: affixes.parryStaggerMs,
     lightningBoltDmg: rawLightningBoltDmg,
     hasActiveDisruption: Boolean(state.disruption),
@@ -1443,6 +1454,8 @@ export function resolveHeroParry(state, { inWindow }) {
       wasTightParry,
       parryTightActive: true,
       appliedBurnSec: affixes.parryBurnSec,
+      appliedChillSec: affixes.parryChillSec,
+      appliedStaticStacks: affixes.parryStaticStacks,
       appliedBurnStacks,
       lightningBoltDmg,
       shieldBreakComboBonus,
