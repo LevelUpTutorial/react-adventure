@@ -1,4 +1,4 @@
-/* Core game constants, upgrade config, timing window tiers, and combo shield settings. */
+/* Core game constants, upgrade config, timing window tiers, and combo escalation settings. */
 
 export const SAVE_COMPATIBILITY = 3;
 
@@ -10,6 +10,23 @@ export const DEFAULT_GENDER = GENDER_MALE;
 export const MAX_LEVEL = 70;
 export const XP_TO_LEVEL2 = 100;
 export const XP_SCALING = 1.3;
+
+/* Enemy XP reward multipliers (applied to defeated enemy rewards; level XP thresholds unchanged) */
+export const ENEMY_XP_REWARD_MULT = Object.freeze({
+  REGULAR: 0.5,
+  MINI_BOSS: 0.7,
+  ACT_BOSS: 0.9,
+});
+
+/* Non-compounded Enemy HP & Armored Shield durability multipliers */
+export const ENEMY_DURABILITY_MULT = Object.freeze({
+  REGULAR: 1.2,
+  MINI_BOSS: 1.5,
+  ACT_BOSS: 1.5,
+});
+
+/* Mini-Boss Breather Heal restored immediately on Mini-Boss defeat */
+export const MINI_BOSS_HEAL_PCT = 0.4;
 
 /* Hero stat safety clamps & overflow conversion */
 export const MIN_ATTACK_SPEED = 350;
@@ -42,9 +59,10 @@ export const STUN_RULES = Object.freeze({
 /* Level-up upgrades */
 export const UPGRADE_PER_LEVELUP = 3;
 export const OPTIONS_PER_LEVELUP = 3;
-export const LEVELUP_EMPOWERED_CHANCE = 0.01;
-export const LEVELUP_EMPOWERED_MILESTONE_INTERVAL = 5;
-export const LEVELUP_EMPOWERED_MULT = 3;
+export const LEVELUP_JACKPOT_CHANCE = 0.01;
+export const LEVELUP_JACKPOT_MULT = 5;
+export const LEVELUP_PITY_INTERVAL = 5;
+export const LEVELUP_PITY_MULT = 3;
 export const LEVELUP_REROLLS_PER_ACT = 1;
 export const LEVELUP_HEAL_RATIO = 0.2;
 
@@ -104,7 +122,6 @@ export const HERO_ARCHETYPES = {
   },
 };
 
-export const COMBO_AEGIS_THRESHOLD = 50;
 export const COMBO_MILESTONES = Object.freeze([15, 25, 50]);
 export const LOW_HP_THRESHOLD_RATIO = 0.35;
 
@@ -152,7 +169,6 @@ export const TIMING = {
   MAX_PARRY_WINDOW_MS: 420,
   TIGHT_PARRY_WINDOW_MULT: 0.6, // Two-state Parry: landing a Parry narrows the next window to 60% (single step)
   PARRY_LOCKOUT_MS: 550,
-  SHIELD_CHARGE_HITS: COMBO_AEGIS_THRESHOLD, // 50 consecutive hits = 1 stored Combo Aegis (max 1)
 };
 
 /* Hitstop (brief combat freeze in ms for snappy tactile feel) */

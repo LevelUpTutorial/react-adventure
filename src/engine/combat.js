@@ -3,11 +3,12 @@
  * Active Parry & Riposte Counter-Attacks, Vanguard Heavy Charge & Parry Shield,
  * Duelist Double-Beat follow-ups, all 5 Enemy Archetypes, 5-hit Elemental Rotation
  * (Chill -> Frostbit, Static -> Shocked, Burn -> Scorched with 6s non-refreshable payoffs),
- * Combo-Spending Skills, Trigger-Based Gear Affixes, and 50-hit Combo Aegis. */
+ * Combo-Spending Skills, Trigger-Based Gear Affixes, and Mini-Boss Breather Heal. */
 import {
   CAUSE_OF_DEATH,
   COMBO_MILESTONES,
   MIN_ATTACK_SPEED,
+  MINI_BOSS_HEAL_PCT,
   RUN_OUTCOMES,
   STUN_RULES,
   TIMING,
@@ -42,6 +43,7 @@ import {
   awardExperience,
   classifyEnemyStrikeCauseOfDeath,
   isActBossEnemy,
+  isMiniBossEnemy,
   runAfterEnemy,
   stageRunSummary,
   syncActiveRun,
@@ -185,45 +187,18 @@ export function applyComboHit(state, extraCombo = 0) {
   const bestCombo = Math.max(state.best_combo || 0, nextCombo);
   const comboMilestone = getCrossedComboMilestone(prevCombo, nextCombo);
 
-  let comboShield = Boolean(state.combo_shield);
-  let shieldCharge = state.shield_charge || 0;
-  let shieldJustCharged = false;
-
-  if (!comboShield) {
-    shieldCharge += gain;
-    if (shieldCharge >= TIMING.SHIELD_CHARGE_HITS) {
-      comboShield = true;
-      shieldCharge = 0;
-      shieldJustCharged = true;
-    }
-  }
-
   return {
     nextCombo,
     bestCombo,
-    comboShield,
-    shieldCharge,
-    shieldJustCharged,
     tierUp: nextTier > prevTier ? nextTier : 0,
     comboMilestone,
   };
 }
 
-/* Miss or unparried hit resets combo to 0 UNLESS a Combo Aegis is stored (absorbs break once). */
-export function applyComboMiss(state) {
-  if (state.combo_shield) {
-    return {
-      nextCombo: state.attack_combo,
-      comboShield: false,
-      shieldCharge: 0,
-      shielded: true,
-    };
-  }
+/* Miss or unparried Normal hit resets combo cleanly to 0. */
+export function applyComboMiss() {
   return {
     nextCombo: 0,
-    comboShield: false,
-    shieldCharge: 0,
-    shielded: false,
   };
 }
 
@@ -614,6 +589,20 @@ function resolveEnemyDefeat(state, events) {
 
   const { hero: heroAfterXp, levelsGained } = awardExperience(state.hero, enemy.xp_reward);
   const stats = computeHeroStats(heroAfterXp);
+  const miniBossDefeated = isMiniBossEnemy(enemy.enemyId);
+  let heroFinal = heroAfterXp;
+  let miniBossHealed = 0;
+
+  if (miniBossDefeated) {
+    const rawHeal = Math.round(stats.health_full * MINI_BOSS_HEAL_PCT);
+    const nextHealth = Math.min(stats.health_full, heroAfterXp.health + rawHeal);
+    miniBossHealed = Math.max(0, Math.round(nextHealth - heroAfterXp.health));
+    heroFinal = {
+      ...heroAfterXp,
+      health: nextHealth,
+    };
+  }
+
   const effectiveSpeed = getEffectiveAttackSpeed(stats.attack_speed, state.attack_combo, false);
 
   let nextState = syncActiveRun(
@@ -634,7 +623,7 @@ function resolveEnemyDefeat(state, events) {
         status: createCleanEnemyStatus(),
       },
       hero: {
-        ...heroAfterXp,
+        ...heroFinal,
         isInCombat: false,
         attack_cooldown: effectiveSpeed,
       },
@@ -671,6 +660,8 @@ function resolveEnemyDefeat(state, events) {
     loot,
     actChanged: nextActUnlocked || nextState.locationId !== state.locationId,
     actBossDefeated,
+    miniBossDefeated,
+    miniBossHealed,
     nextActUnlocked,
     nextLocationId: nextState.locationId,
   });
@@ -759,14 +750,12 @@ export function resolveHeroMiss(state, reason = 'timing') {
     return { nextState: state, events: [] };
   }
   const stats = computeHeroStats(state.hero);
-  const miss = applyComboMiss(state);
+  const miss = applyComboMiss();
   const effectiveSpeed = getEffectiveAttackSpeed(stats.attack_speed, miss.nextCombo, false);
 
   const nextState = {
     ...state,
     attack_combo: miss.nextCombo,
-    combo_shield: miss.comboShield,
-    shield_charge: miss.shieldCharge,
     followup_active: false,
     timing_center: rollNextTimingCenter(state.timing_center),
     hero: {
@@ -781,7 +770,6 @@ export function resolveHeroMiss(state, reason = 'timing') {
       {
         type: 'heroMiss',
         reason,
-        shielded: miss.shielded,
         combo: miss.nextCombo,
       },
     ],
@@ -801,14 +789,12 @@ function resolveCounterStanceReflect(state) {
   const remainingShield = currentShield - shieldAbsorbed;
   const remainingHeroHp = Math.max(0, state.hero.health - hpDamage);
 
-  const miss = applyComboMiss(state);
+  const miss = applyComboMiss();
   const effectiveSpeed = getEffectiveAttackSpeed(stats.attack_speed, miss.nextCombo, false);
 
   let nextState = {
     ...state,
     attack_combo: miss.nextCombo,
-    combo_shield: miss.comboShield,
-    shield_charge: miss.shieldCharge,
     followup_active: false,
     timing_center: rollNextTimingCenter(state.timing_center),
     hero: {
@@ -825,7 +811,6 @@ function resolveCounterStanceReflect(state) {
       damage: finalDamage,
       hpDamage,
       shieldAbsorbed,
-      shielded: miss.shielded,
       combo: miss.nextCombo,
     },
   ];
@@ -1274,8 +1259,6 @@ export function resolveHeroStrike(state, { timingTier, isHeavy = false }) {
       ...state,
       attack_combo: comboResult.nextCombo,
       best_combo: comboResult.bestCombo,
-      combo_shield: comboResult.comboShield,
-      shield_charge: comboResult.shieldCharge,
       followup_active: spawnFollowup,
       disruption: castInterrupted ? null : state.disruption,
       timing_center: nextTimingCenter,
@@ -1324,7 +1307,6 @@ export function resolveHeroStrike(state, { timingTier, isHeavy = false }) {
       staticStacks,
       appliedBurnStacks,
       appliedStun,
-      shieldJustCharged: comboResult.shieldJustCharged,
     },
   ];
 
@@ -1430,8 +1412,6 @@ export function resolveHeroParry(state, { inWindow }) {
       ...state,
       attack_combo: comboResult.nextCombo,
       best_combo: comboResult.bestCombo,
-      combo_shield: comboResult.comboShield,
-      shield_charge: comboResult.shieldCharge,
       parry_tight_active: true,
       followup_active: nextFollowup,
       disruption: castInterrupted ? null : state.disruption,
@@ -1481,7 +1461,6 @@ export function resolveHeroParry(state, { inWindow }) {
       chillSlowPct,
       staticStacks,
       appliedStun,
-      shieldJustCharged: comboResult.shieldJustCharged,
     },
   ];
 
@@ -1638,9 +1617,6 @@ export function resolveHeroSkill(state, skillId) {
 
   let shieldBreakComboBonus = 0;
   let nextBestCombo = Math.max(state.best_combo || 0, remainingCombo);
-  let nextComboShield = Boolean(state.combo_shield);
-  let nextShieldCharge = state.shield_charge || 0;
-  let shieldJustCharged = false;
   let comboMilestone = 0;
 
   if (shieldBroken && affixes.shieldBreakCombo > 0) {
@@ -1655,9 +1631,6 @@ export function resolveHeroSkill(state, skillId) {
     );
     remainingCombo = bonusComboResult.nextCombo;
     nextBestCombo = bonusComboResult.bestCombo;
-    nextComboShield = bonusComboResult.comboShield;
-    nextShieldCharge = bonusComboResult.shieldCharge;
-    shieldJustCharged = bonusComboResult.shieldJustCharged;
     comboMilestone = bonusComboResult.comboMilestone;
   }
 
@@ -1669,8 +1642,6 @@ export function resolveHeroSkill(state, skillId) {
       ...state,
       attack_combo: remainingCombo,
       best_combo: nextBestCombo,
-      combo_shield: nextComboShield,
-      shield_charge: nextShieldCharge,
       followup_active: false,
       disruption: hexCleared ? null : state.disruption,
       active_enemy: enemy,
@@ -1711,7 +1682,6 @@ export function resolveHeroSkill(state, skillId) {
       combo: remainingCombo,
       comboMilestone,
       refunded,
-      shieldJustCharged,
     },
   ];
 
@@ -1817,31 +1787,18 @@ export function resolveEnemyStrike(state) {
   const remainingHeroHp = Math.max(0, state.hero.health - hpDamage);
 
   /* Two-state Parry miss rules:
-   * - Missing a Tight (Shrunken) parry takes hit damage, consumes any active Combo Aegis,
-   *   and resets the Parry window back to Normal WITHOUT resetting attack_combo to 0.
-   * - Missing a Normal parry resets attack_combo to 0 (unless Combo Aegis saves it). */
+   * - Missing a Tight (Shrunken) parry takes hit damage and resets the Parry window
+   *   back to Normal WITHOUT resetting attack_combo to 0.
+   * - Missing a Normal parry takes hit damage and resets attack_combo to 0. */
   const wasTightParry = Boolean(state.parry_tight_active);
   const hadCombo = state.attack_combo > 0;
   let nextCombo = state.attack_combo;
-  let nextComboShield = Boolean(state.combo_shield);
-  let nextShieldCharge = state.shield_charge || 0;
   let comboReset = false;
-  let shielded = false;
-  let aegisBroken = false;
 
-  if (wasTightParry) {
-    aegisBroken = Boolean(state.combo_shield);
-    nextComboShield = false;
-    if (aegisBroken) {
-      nextShieldCharge = 0;
-    }
-  } else if (hadCombo) {
-    const miss = applyComboMiss(state);
+  if (!wasTightParry && hadCombo) {
+    const miss = applyComboMiss();
     nextCombo = miss.nextCombo;
-    nextComboShield = miss.comboShield;
-    nextShieldCharge = miss.shieldCharge;
-    comboReset = !miss.shielded;
-    shielded = miss.shielded;
+    comboReset = true;
   }
 
   const effectiveSpeed = getEffectiveAttackSpeed(stats.attack_speed, nextCombo, false);
@@ -1849,8 +1806,6 @@ export function resolveEnemyStrike(state) {
   let nextState = {
     ...state,
     attack_combo: nextCombo,
-    combo_shield: nextComboShield,
-    shield_charge: nextShieldCharge,
     parry_tight_active: false,
     followup_active: false,
     active_enemy: updatedEnemy,
@@ -1875,10 +1830,8 @@ export function resolveEnemyStrike(state) {
       reflected: 0,
       justEnraged: false,
       wasTightParry,
-      aegisBroken,
       parryResetToNormal: wasTightParry,
       comboReset,
-      shielded,
       combo: nextCombo,
     },
   ];

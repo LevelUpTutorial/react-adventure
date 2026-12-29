@@ -1,11 +1,12 @@
 /* Touch-friendly 3-pillar Level Up modal using CSS Grid + subgrid alignment,
- * color-coded stat themes, Golden Empowered jackpot pillars, live Current -> New
+ * color-coded stat themes, Golden 3x Empowered & Mythic 5x Jackpot pillars, live Current -> New
  * previews, +20% HP Second-Wind header badge, 1 free Act Reroll, and GPU choreography. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
 import {
-  LEVELUP_EMPOWERED_MULT,
   LEVELUP_HEAL_RATIO,
+  LEVELUP_JACKPOT_MULT,
+  LEVELUP_PITY_MULT,
   UPGRADE_ATTACK_SPEED,
   UPGRADE_CRIT_CHANCE,
   UPGRADE_CRIT_DAMAGE,
@@ -21,6 +22,16 @@ const REROLL_OUT_MS = 120;
 const REROLL_IN_LOCK_MS = 140;
 const DEFAULT_STAGGER_MS = 65;
 const REROLL_STAGGER_MS = 45;
+
+function resolveChoiceTier(opt) {
+  if (opt?.tier === 'jackpot' || opt?.isJackpot || (opt?.amount || 1) >= LEVELUP_JACKPOT_MULT) {
+    return 'jackpot';
+  }
+  if (opt?.tier === 'pity' || opt?.isEmpowered || (opt?.amount || 1) >= LEVELUP_PITY_MULT) {
+    return 'pity';
+  }
+  return 'normal';
+}
 
 const STAT_THEMES = {
   [UPGRADE_DAMAGE]: {
@@ -190,8 +201,14 @@ export default function UpgradeModal({
 
   const isLocked = phase !== 'idle';
   const healPct = Math.round(LEVELUP_HEAL_RATIO * 100);
-  const hasEmpowered = upgrades.some((opt) => Boolean(opt.isEmpowered));
+  const hasJackpot = upgrades.some((opt) => resolveChoiceTier(opt) === 'jackpot');
+  const hasPity = upgrades.some((opt) => resolveChoiceTier(opt) === 'pity');
+  const hasBoosted = hasJackpot || hasPity;
   const pillarCount = Math.min(3, Math.max(1, upgrades.length));
+
+  const promptSuffix = hasJackpot
+    ? ` · Mythic ${LEVELUP_JACKPOT_MULT}× Jackpot available!`
+    : (hasPity ? ` · Golden ${LEVELUP_PITY_MULT}× Empowered available!` : '');
 
   const handlePillarPointerDown = (e, statKey) => {
     if (isLocked) return;
@@ -295,16 +312,19 @@ export default function UpgradeModal({
 
         <div className="rpg-modal-body upgrade-modal-body">
           <p className="upgrade-prompt">
-            Choose a boon pillar{hasEmpowered ? ` · Golden ${LEVELUP_EMPOWERED_MULT}× Jackpot available!` : ''}
+            Choose a boon pillar{promptSuffix}
           </p>
 
           <div
-            className={`upgrade-pillars ${hasEmpowered ? 'has-empowered' : ''}`}
+            className={`upgrade-pillars ${hasBoosted ? 'has-empowered' : ''}`}
             style={{ '--pillar-count': pillarCount }}
           >
             {upgrades.map((opt, index) => {
               const statKey = opt.statKey || opt.key;
-              const isEmpowered = Boolean(opt.isEmpowered);
+              const tier = resolveChoiceTier(opt);
+              const isJackpot = tier === 'jackpot';
+              const isPity = tier === 'pity';
+              const isBoosted = isJackpot || isPity;
               const theme = STAT_THEMES[statKey] || STAT_THEMES[UPGRADE_DAMAGE];
               const preview = previewsByKey[statKey];
               const isPicked = phase === 'picking' && selectedKey === statKey;
@@ -317,6 +337,9 @@ export default function UpgradeModal({
                 ? preview.capText
                 : (preview?.transitionText || '');
               const overflowVoiceText = preview?.overflowHint ? `, ${preview.overflowHint}` : '';
+              const tierVoicePrefix = isJackpot
+                ? `${LEVELUP_JACKPOT_MULT}× Jackpot `
+                : (isPity ? `${LEVELUP_PITY_MULT}× Empowered ` : '');
 
               return (
                 <button
@@ -325,10 +348,12 @@ export default function UpgradeModal({
                   className={[
                     'upgrade-pillar',
                     `theme-${theme.themeKey}`,
-                    isEmpowered ? 'is-empowered' : '',
+                    isPity ? 'is-empowered' : '',
+                    isJackpot ? 'is-jackpot' : '',
                     isPressed ? 'is-pressed' : '',
                     isPicked ? 'is-picked' : '',
-                    isPicked && isEmpowered ? 'is-picked-empowered' : '',
+                    isPicked && isPity ? 'is-picked-empowered' : '',
+                    isPicked && isJackpot ? 'is-picked-jackpot' : '',
                     isDimmed ? 'is-dimmed' : '',
                     isShufflingOut ? 'is-shuffling-out' : '',
                     isDealing ? 'is-dealing' : '',
@@ -344,23 +369,23 @@ export default function UpgradeModal({
                   onPointerLeave={handlePillarPointerEnd}
                   onClick={() => handlePillarClick(opt)}
                   onContextMenu={(e) => e.preventDefault()}
-                  aria-label={`${isEmpowered ? `Empowered ${LEVELUP_EMPOWERED_MULT}× Jackpot ` : ''}${opt.shortLabel} ${opt.delta}, ${previewVoiceText}${overflowVoiceText}`}
+                  aria-label={`${tierVoicePrefix}${opt.shortLabel} ${opt.delta}, ${previewVoiceText}${overflowVoiceText}`}
                 >
                   {/* Decorative clipped GPU layers (position: absolute -> outside subgrid flow) */}
                   <span className="pillar-fx-clip" aria-hidden="true">
                     <span className="pillar-top-strip" />
                     <span className="pillar-radial-glow" />
-                    {isEmpowered && (
+                    {isBoosted && (
                       <>
-                        <span className="pillar-jackpot-sheen" />
-                        <span className="pillar-jackpot-flash" />
+                        <span className={`pillar-jackpot-sheen ${isJackpot ? 'is-mythic' : ''}`} />
+                        <span className={`pillar-jackpot-flash ${isJackpot ? 'is-mythic' : ''}`} />
                       </>
                     )}
                   </span>
 
-                  {isEmpowered && (
+                  {isBoosted && (
                     <>
-                      <span className="pillar-jackpot-border" aria-hidden="true" />
+                      <span className={`pillar-jackpot-border ${isJackpot ? 'is-mythic' : ''}`} aria-hidden="true" />
                       <span className="pillar-spark pillar-spark-1" aria-hidden="true" />
                       <span className="pillar-spark pillar-spark-2" aria-hidden="true" />
                       <span className="pillar-spark pillar-spark-3" aria-hidden="true" />
@@ -369,10 +394,13 @@ export default function UpgradeModal({
 
                   {isPicked && <span className="pillar-pick-burst" aria-hidden="true" />}
 
-                  {/* Subgrid Row 1: Icon + optional Empowered Jackpot micro-badge */}
+                  {/* Subgrid Row 1: Icon + optional 3x Empowered / 5x Jackpot micro-badge */}
                   <span className="pillar-row-icon">
-                    {isEmpowered && (
-                      <span className="pillar-jackpot-badge">{LEVELUP_EMPOWERED_MULT}× JACKPOT</span>
+                    {isJackpot && (
+                      <span className="pillar-jackpot-badge is-mythic">{LEVELUP_JACKPOT_MULT}× JACKPOT</span>
+                    )}
+                    {isPity && (
+                      <span className="pillar-jackpot-badge is-empowered">{LEVELUP_PITY_MULT}× EMPOWERED</span>
                     )}
                     <span className="pillar-icon-medallion" aria-hidden="true">
                       {theme.renderIcon()}
@@ -383,7 +411,7 @@ export default function UpgradeModal({
                   <span className="pillar-row-name">{opt.shortLabel}</span>
 
                   {/* Subgrid Row 3: Delta Value */}
-                  <span className={`pillar-row-delta ${isEmpowered ? 'is-empowered' : ''}`}>
+                  <span className={`pillar-row-delta ${isJackpot ? 'is-jackpot' : (isPity ? 'is-empowered' : '')}`}>
                     {opt.delta}
                   </span>
 
@@ -440,7 +468,9 @@ UpgradeModal.propTypes = {
       shortLabel: PropTypes.string.isRequired,
       delta: PropTypes.string.isRequired,
       amount: PropTypes.number,
+      tier: PropTypes.oneOf(['normal', 'pity', 'jackpot']),
       isEmpowered: PropTypes.bool,
+      isJackpot: PropTypes.bool,
     }),
   ).isRequired,
   rerollsLeft: PropTypes.number,

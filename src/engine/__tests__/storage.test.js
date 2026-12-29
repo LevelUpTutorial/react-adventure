@@ -229,12 +229,14 @@ describe('storage', () => {
     }
   });
 
-  it('migrates legacy v3 saves cleanly on loadGameState (none->Fire, 10->15/20 gauntlet totals, missing rerolls->0, brittle->Frostbit, stat clamps)', () => {
+  it('migrates legacy v3 saves cleanly on loadGameState (none->Fire, gauntlet totals 10/15/20/25/30, strips legacy Aegis fields, missing rerolls->0, brittle->Frostbit, stat clamps)', () => {
     const legacyAct2 = createInitialGameState('Alden', GENDER_MALE, 'act2');
     legacyAct2.hero.current_enchantment = ID_NONE;
     legacyAct2.hero.health = 9999;
     legacyAct2.hero.shield = 9999;
     legacyAct2.hero.attack_cooldown = 9999;
+    legacyAct2.combo_shield = true;
+    legacyAct2.shield_charge = 42;
     legacyAct2.gauntlet = { actId: 'act2', step: 6, total: 10 };
     // Simulate older v3 save where activeRun had no levelupRerollsLeft field
     delete legacyAct2.activeRun.levelupRerollsLeft;
@@ -252,6 +254,8 @@ describe('storage', () => {
     expect(loaded.hero.health).toBe(416);
     expect(loaded.hero.shield).toBe(270);
     expect(loaded.hero.attack_cooldown).toBe(1540);
+    expect('combo_shield' in loaded).toBe(false);
+    expect('shield_charge' in loaded).toBe(false);
     expect(loaded.gauntlet).toEqual({ actId: 'act2', step: 6, total: 15 });
     expect(loaded.activeRun.levelupRerollsLeft).toBe(0);
     expect(loaded.active_enemy.burn_stacks).toBe(1);
@@ -267,10 +271,12 @@ describe('storage', () => {
     expect('brittle' in loaded.active_enemy.status).toBe(false);
     assertNoNonSerializableArtifacts(loaded);
 
-    // Preserves Ice enchantment, upgrades Act 8 total to 20, preserves valid rerolls, and migrates legacy brittle: true -> Frostbit cleanly
+    // Preserves Ice enchantment, upgrades Act 8 total to 30 (clamping step > 30), strips legacy Aegis, preserves valid rerolls, and migrates brittle -> Frostbit cleanly
     const legacyAct8 = createInitialGameState('Lyra', GENDER_FEMALE, 'act8');
     legacyAct8.hero.current_enchantment = ID_ICE;
-    legacyAct8.gauntlet = { actId: 'act8', step: 25, total: 10 };
+    legacyAct8.combo_shield = true;
+    legacyAct8.shield_charge = 17;
+    legacyAct8.gauntlet = { actId: 'act8', step: 35, total: 20 };
     legacyAct8.active_enemy = {
       ...createActiveEnemy('WILD_WOLF'),
       burn_ticks: 0,
@@ -279,7 +285,9 @@ describe('storage', () => {
     };
     const migratedAct8 = migrateGameState(legacyAct8);
     expect(migratedAct8.hero.current_enchantment).toBe(ID_ICE);
-    expect(migratedAct8.gauntlet).toEqual({ actId: 'act8', step: 20, total: 20 });
+    expect('combo_shield' in migratedAct8).toBe(false);
+    expect('shield_charge' in migratedAct8).toBe(false);
+    expect(migratedAct8.gauntlet).toEqual({ actId: 'act8', step: 30, total: 30 });
     expect(migratedAct8.activeRun.levelupRerollsLeft).toBe(1);
     expect(migratedAct8.active_enemy.burn_stacks).toBe(0);
     expect(migratedAct8.active_enemy.status).toEqual({

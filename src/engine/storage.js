@@ -120,8 +120,12 @@ export function migrateGameState(saved) {
     }
   }
 
+  const cleanedSaved = { ...saved };
+  delete cleanedSaved.combo_shield;
+  delete cleanedSaved.shield_charge;
+
   return {
-    ...saved,
+    ...cleanedSaved,
     gauntlet: nextGauntlet,
     activeRun: nextActiveRun,
     hero: clampedHero,

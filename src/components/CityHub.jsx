@@ -1,5 +1,6 @@
 /* Mobile-first City Hub screen: Hero summary, Gear/Stats respec trigger, and Acts 1-8 selector. */
 import PropTypes from 'prop-types';
+import { MINI_BOSS_HEAL_PCT } from '../data/constants.js';
 import { getActGauntletMeta } from '../data/encounters.js';
 import { ACTS } from '../data/locations.js';
 import { getHeroNeutralImage } from '../assets/index.js';
@@ -13,6 +14,10 @@ export default function CityHub({
 }) {
   const { hero } = gameState;
   const heroSprite = getHeroNeutralImage(hero.gender);
+  const actTotals = ACTS.map((act) => getActGauntletMeta(act.id).total);
+  const minFights = Math.min(...actTotals);
+  const maxFights = Math.max(...actTotals);
+  const miniBossHealPct = Math.round(MINI_BOSS_HEAL_PCT * 100);
 
   return (
     <div className="city-hub">
@@ -51,7 +56,9 @@ export default function CityHub({
       <div className="acts-section">
         <div className="acts-section-head">
           <h3 className="acts-heading">Choose Act Gauntlet</h3>
-          <span className="acts-subnote">❤ Full HP · 10–20 Fights/Act · 🛡 50-Hit Aegis</span>
+          <span className="acts-subnote">
+            ❤ Full HP · {minFights}–{maxFights} Fights/Act · 💚 +{miniBossHealPct}% Mini-Boss Heal
+          </span>
         </div>
         <div className="acts-grid">
           {ACTS.map((act) => {

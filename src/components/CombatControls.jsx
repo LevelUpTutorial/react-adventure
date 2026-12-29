@@ -199,7 +199,6 @@ export default function CombatControls({
         isParryTight={isParryTight}
         parryLockoutRef={parryLockoutRef}
         heroShield={heroShield}
-        heroAegis={Boolean(gameState.combo_shield)}
         heroBurnStacks={heroBurnStacks}
         heroBurnTicks={heroBurnTicks}
         heroSlowPct={heroSlowPct}

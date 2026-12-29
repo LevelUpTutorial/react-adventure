@@ -82,7 +82,7 @@ export const STORIES = {
     content: [
       '<span class="fw-bold text-warning">Shifting Sweet Spots</span>: Tap <span class="fw-bold text-danger">STRIKE</span> in the <span class="fw-bold text-success">Good</span> zone or nail the <span class="fw-bold text-warning">Gold Center</span> for a <strong>PERFECT (+35% Dmg &amp; +15% Crit)</strong> hit. The zone shifts left or right after every strike!',
       '<span class="fw-bold text-info">Active Parry</span>: Watch the enemy’s attack bar. When their portrait flashes red/gold, tap <span class="fw-bold text-info">COUNTER</span> to <strong>Parry</strong> — negating damage, keeping your Combo, and unleashing a riposte!',
-      '<span class="fw-bold text-primary">Combo Escalation</span>: Every <span class="fw-bold text-warning">5x Combo</span> boosts damage by <strong>+25%</strong> and speeds up the cursor. Every <span class="fw-bold text-info">50 hits</span> charges a <strong>Combo Aegis</strong>!',
+      '<span class="fw-bold text-primary">Combo Escalation</span>: Every <span class="fw-bold text-warning">5x Combo</span> boosts damage by <strong>+25%</strong> and speeds up the cursor, with surge milestones at <span class="fw-bold text-info">15x / 25x / 50x</span>!',
     ],
     onCloseKey: 'onClose_STORY_DIALOG_TUTORIAL1',
   },
@@ -92,7 +92,7 @@ export const STORIES = {
     content: [
       '<span class="fw-bold text-danger">🔥 Fire</span>: 30% Shield Pierce, 75% Shield Dmg &amp; stacking Burn (5th hit triggers <strong>Scorched</strong> 6s: +45% Lightning Dmg) · <span class="fw-bold text-info">❄️ Ice</span>: Ramping Chill (-5% speed/stack; 5th hit triggers <strong>Frostbit</strong> 6s: -25% cap &amp; +45% Lightning Dmg) · <span class="fw-bold text-primary">⚡ Lightning</span>: Interrupts telegraphed Heavy Slams/Hexes + Stun, -150ms CD, +5% Good zone &amp; 5th hit triggers <strong>Shocked</strong> 6s (+40% Fire &amp; Burn Dmg). Tap <strong>🔥 | ❄️ | ⚡</strong> live mid-combat!',
       '<span class="fw-bold text-warning">Combo Skills</span>: Tap <span class="fw-bold text-primary">Skills</span> to spend <strong>5x–10x Combo</strong> on Elemental Surges, HP/Shield recovery, or Shield-Shattering Stuns!',
-      '<span class="fw-bold text-success">Escalating Act Gauntlets</span>: Your HP persists across <strong>10</strong> fights in Act 1 (Mini-Boss 5/10), <strong>15</strong> fights in Acts 2–7 (Mini-Boss 8/15), and <strong>20</strong> fights in Act 8 (Mini-Boss 10/20). Retreating to the <strong>City</strong> heals 100% HP &amp; allows free respec, but resets the current gauntlet.',
+      '<span class="fw-bold text-success">Escalating Act Gauntlets</span>: Your HP persists across <strong>10</strong> fights in Act 1, <strong>15</strong> in Acts 2–3, <strong>20</strong> in Acts 4–5, <strong>25</strong> in Acts 6–7, and <strong>30</strong> in Act 8 — defeating each Mini-Boss restores <strong>+40% Max HP</strong>! Retreating to the <strong>City</strong> heals 100% HP &amp; allows free respec, but resets the current gauntlet.',
     ],
     onCloseKey: 'onClose_STORY_DIALOG_TUTORIAL2',
   },

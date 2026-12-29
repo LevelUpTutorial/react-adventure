@@ -1,7 +1,9 @@
-/* Weighted encounter tables & dynamic Act Gauntlet structure (10 / 15 / 20 fights).
+/* Weighted encounter tables & dynamic Act Gauntlet structure (10 / 15 / 20 / 25 / 30 fights).
  * Act 1: 10 encounters (Mini-Boss 5/10, Act Boss 10/10) — brief introduction.
- * Acts 2–7: 15 encounters (Mini-Boss 8/15, Act Boss 15/15).
- * Act 8: 20 encounters (Mini-Boss 10/20, Act Boss 20/20). */
+ * Acts 2–3: 15 encounters (Mini-Boss 8/15, Act Boss 15/15).
+ * Acts 4–5: 20 encounters (Mini-Boss 10/20, Act Boss 20/20).
+ * Acts 6–7: 25 encounters (Mini-Boss 13/25, Act Boss 25/25).
+ * Act 8: 30 encounters (Mini-Boss 15/30, Act Boss 30/30). */
 
 export const STORY_WEIGHT = 5;
 export const GAUNTLET_TOTAL_ENCOUNTERS = 10;
@@ -10,53 +12,75 @@ export const GAUNTLET_MINIBOSS_INDEX = 5;
 export const ACT_GAUNTLET_META = Object.freeze({
   act1: Object.freeze({
     total: 10,
-    miniBossIndex: 5,
+    miniBossIndex: Math.ceil(10 / 2),
     miniBossEnemyId: 'A1B1_THE_CORRUPTED_CHIEFTAIN',
     bossEnemyId: 'A1B2_THE_CULT_INFILTRATOR',
   }),
   act2: Object.freeze({
     total: 15,
-    miniBossIndex: 8,
+    miniBossIndex: Math.ceil(15 / 2),
     miniBossEnemyId: 'A2B1_THE_SCORCHSCALE_BEHEMOTH',
     bossEnemyId: 'A2B2_THE_ASHBINDER_PRIESTESS',
   }),
   act3: Object.freeze({
     total: 15,
-    miniBossIndex: 8,
+    miniBossIndex: Math.ceil(15 / 2),
     miniBossEnemyId: 'A3B1_FROSTCLAW_ALPHA',
     bossEnemyId: 'A3B2_THE_BOUND_MONK',
   }),
   act4: Object.freeze({
-    total: 15,
-    miniBossIndex: 8,
+    total: 20,
+    miniBossIndex: Math.ceil(20 / 2),
     miniBossEnemyId: 'A4B1_THE_WHISPERING_ELDERTREE',
     bossEnemyId: 'A4B2_KAELITHS_NIGHTMARE',
   }),
   act5: Object.freeze({
-    total: 15,
-    miniBossIndex: 8,
+    total: 20,
+    miniBossIndex: Math.ceil(20 / 2),
     miniBossEnemyId: 'A5B1_THE_OBSIDIAN_MAW',
     bossEnemyId: 'A5B2_THE_KEEPER_OF_THE_ABYSS',
   }),
   act6: Object.freeze({
-    total: 15,
-    miniBossIndex: 8,
+    total: 25,
+    miniBossIndex: Math.ceil(25 / 2),
     miniBossEnemyId: 'A6B1_THE_SHARDBOUND_ORACLE',
     bossEnemyId: 'A6B2_THE_TYRANT_KING',
   }),
   act7: Object.freeze({
-    total: 15,
-    miniBossIndex: 8,
+    total: 25,
+    miniBossIndex: Math.ceil(25 / 2),
     miniBossEnemyId: 'A7B1_THE_STEPPE_TITAN',
     bossEnemyId: 'A7B2_THE_SHROUDBOUND_HIGH_PRIEST',
   }),
   act8: Object.freeze({
-    total: 20,
-    miniBossIndex: 10,
+    total: 30,
+    miniBossIndex: Math.ceil(30 / 2),
     miniBossEnemyId: 'A8B1_THE_RIFTBORN_DEVOURER',
     bossEnemyId: 'A8B2_THE_ECLIPSE_AVATAR',
   }),
 });
+
+const MINI_BOSS_ENEMY_IDS = new Set(
+  Object.values(ACT_GAUNTLET_META).map((meta) => meta.miniBossEnemyId),
+);
+
+const ACT_BOSS_ENEMY_IDS = new Set(
+  Object.values(ACT_GAUNTLET_META).map((meta) => meta.bossEnemyId),
+);
+
+export function isMiniBossEnemy(enemyId) {
+  return Boolean(enemyId && MINI_BOSS_ENEMY_IDS.has(enemyId));
+}
+
+export function isActBossEnemy(enemyId) {
+  return Boolean(enemyId && ACT_BOSS_ENEMY_IDS.has(enemyId));
+}
+
+export function getEnemyTier(enemyId) {
+  if (isActBossEnemy(enemyId)) return 'actBoss';
+  if (isMiniBossEnemy(enemyId)) return 'miniBoss';
+  return 'regular';
+}
 
 export function getActGauntletMeta(actId) {
   return ACT_GAUNTLET_META[actId] || {

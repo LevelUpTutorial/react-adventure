@@ -1,10 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   CAUSE_OF_DEATH,
+  ENEMY_DURABILITY_MULT,
+  ENEMY_XP_REWARD_MULT,
   GENDER_MALE,
-  LEVELUP_EMPOWERED_CHANCE,
-  LEVELUP_EMPOWERED_MILESTONE_INTERVAL,
-  LEVELUP_EMPOWERED_MULT,
+  LEVELUP_JACKPOT_CHANCE,
+  LEVELUP_JACKPOT_MULT,
+  LEVELUP_PITY_INTERVAL,
+  LEVELUP_PITY_MULT,
   LEVELUP_REROLLS_PER_ACT,
   MAX_LEVEL,
   MIN_ENEMY_ATTACK_SPEED,
@@ -42,8 +45,10 @@ import {
   enterAct,
   formatUpgradeDelta,
   getEligibleUpgradeCount,
+  getEnemyTier,
   getLevelUpRerollsLeft,
   isActBossEnemy,
+  isMiniBossEnemy,
   mergeEncounterLists,
   pickWeightedEncounter,
   recordRunEquippedUpgrade,
@@ -60,10 +65,12 @@ import {
 } from '@/engine/progression.js';
 
 describe('calculateXpToLevelUp', () => {
-  it('follows ceil(XP_TO_LEVEL2 * level^XP_SCALING)', () => {
-    expect(calculateXpToLevelUp(1)).toBe(XP_TO_LEVEL2);
-    expect(calculateXpToLevelUp(2)).toBe(Math.ceil(XP_TO_LEVEL2 * Math.pow(2, XP_SCALING)));
-    expect(calculateXpToLevelUp(10)).toBe(Math.ceil(XP_TO_LEVEL2 * Math.pow(10, XP_SCALING)));
+  it('follows unchanged ceil(XP_TO_LEVEL2 * level^XP_SCALING) thresholds', () => {
+    expect(XP_TO_LEVEL2).toBe(100);
+    expect(XP_SCALING).toBe(1.3);
+    expect(calculateXpToLevelUp(1)).toBe(100);
+    expect(calculateXpToLevelUp(2)).toBe(Math.ceil(100 * Math.pow(2, 1.3)));
+    expect(calculateXpToLevelUp(10)).toBe(Math.ceil(100 * Math.pow(10, 1.3)));
   });
 });
 
@@ -76,7 +83,7 @@ describe('rollLevelUpChoices', () => {
     vi.restoreAllMocks();
   });
 
-  it('returns OPTIONS_PER_LEVELUP distinct JSON-safe choices with { statKey, amount, isEmpowered } and respects custom count', () => {
+  it('returns OPTIONS_PER_LEVELUP distinct JSON-safe choices with { statKey, amount, tier, isEmpowered, isJackpot }', () => {
     Math.random.mockReturnValue(0.5);
     const { hero } = createInitialGameState('Alden', GENDER_MALE);
 
@@ -86,7 +93,9 @@ describe('rollLevelUpChoices', () => {
     for (const c of choices) {
       expect(c.statKey).toBe(c.key);
       expect(c.amount).toBe(1);
+      expect(c.tier).toBe('normal');
       expect(c.isEmpowered).toBe(false);
+      expect(c.isJackpot).toBe(false);
     }
     expect(JSON.parse(JSON.stringify(choices))).toEqual(choices);
 
@@ -95,88 +104,169 @@ describe('rollLevelUpChoices', () => {
     expect(rollLevelUpChoices(hero, 0)).toEqual([]);
   });
 
-  it('rolls Empowered 3x choices independently at LEVELUP_EMPOWERED_CHANCE (1%) and triples delta labels', () => {
-    expect(LEVELUP_EMPOWERED_CHANCE).toBe(0.01);
-    expect(LEVELUP_EMPOWERED_MULT).toBe(3);
+  it('rolls independent 1% 5x Jackpot per pick instance across all 3 picks of a level-up and formats 5x deltas', () => {
+    expect(LEVELUP_JACKPOT_CHANCE).toBe(0.01);
+    expect(LEVELUP_JACKPOT_MULT).toBe(5);
     const { hero } = createInitialGameState('Alden', GENDER_MALE);
+    const level4Hero = { ...hero, level: 4 };
 
-    // Low RNG (< 0.01) empowers all eligible pillars
-    Math.random.mockReturnValue(0.009);
-    const empoweredAll = rollLevelUpChoices(hero, UPGRADE_POOL.length);
-    expect(empoweredAll.every((c) => c.isEmpowered && c.amount === 3)).toBe(true);
-    expect(empoweredAll.find((c) => c.statKey === UPGRADE_DAMAGE).delta).toBe('+15');
-    expect(empoweredAll.find((c) => c.statKey === UPGRADE_MAX_HEALTH).delta).toBe('+240');
-    expect(empoweredAll.find((c) => c.statKey === UPGRADE_CRIT_CHANCE).delta).toBe('+6%');
-    expect(empoweredAll.find((c) => c.statKey === UPGRADE_CRIT_DAMAGE).delta).toBe('+30%');
-    expect(empoweredAll.find((c) => c.statKey === UPGRADE_EVADE_CHANCE).delta).toBe('+6%');
-    expect(empoweredAll.find((c) => c.statKey === UPGRADE_ATTACK_SPEED).delta).toBe('-60ms');
-    expect(formatUpgradeDelta('UNKNOWN_KEY', 3)).toBe('+3');
-
-    // Exact boundary RNG (=== 0.01) on non-milestone level produces zero Empowered pillars
-    Math.random.mockReturnValue(0.01);
-    const boundaryNormal = rollLevelUpChoices({ ...hero, level: 4 });
-    expect(boundaryNormal.every((c) => !c.isEmpowered && c.amount === 1)).toBe(true);
-
-    // High RNG (>= 0.01) on non-milestone level produces zero Empowered pillars
-    Math.random.mockReturnValue(0.95);
-    const normalOnly = rollLevelUpChoices({ ...hero, level: 4 });
-    expect(normalOnly.every((c) => !c.isEmpowered && c.amount === 1)).toBe(true);
-  });
-
-  it('guarantees at least 1 Empowered 3x pillar on every 5th hero level whenever any rolled choice has >= 3 remaining', () => {
-    expect(LEVELUP_EMPOWERED_MILESTONE_INTERVAL).toBe(5);
-    const { hero } = createInitialGameState('Alden', GENDER_MALE);
-
-    // Even when individual Empowered rolls all miss (>= 0.01), level 5/10/15 guarantees at least 1 Empowered pillar
-    Math.random.mockReturnValue(0.99);
-    for (const milestoneLevel of [5, 10, 15, 25]) {
-      const rolled = rollLevelUpChoices({ ...hero, level: milestoneLevel });
-      const empowered = rolled.filter((c) => c.isEmpowered);
-      expect(empowered).toHaveLength(1);
-      expect(empowered[0].amount).toBe(LEVELUP_EMPOWERED_MULT);
-      expect(empowered[0].delta).toBe(formatUpgradeDelta(empowered[0].statKey, 3));
+    // Low RNG (< 0.01) promotes exactly 1 randomly selected eligible pillar to 5x Jackpot per pick instance
+    Math.random.mockReturnValue(0.005);
+    for (let pickInstance = 1; pickInstance <= 3; pickInstance += 1) {
+      const rolled = rollLevelUpChoices(level4Hero);
+      const jackpots = rolled.filter((c) => c.tier === 'jackpot');
+      expect(jackpots).toHaveLength(1);
+      expect(jackpots[0].amount).toBe(5);
+      expect(jackpots[0].isJackpot).toBe(true);
+      expect(jackpots[0].isEmpowered).toBe(true);
+      expect(jackpots[0].delta).toBe(formatUpgradeDelta(jackpots[0].statKey, 5));
+      expect(rolled.filter((c) => c.tier === 'normal')).toHaveLength(2);
     }
 
-    // Non-milestone levels do not force an Empowered roll
-    const level6 = rollLevelUpChoices({ ...hero, level: 6 });
-    expect(level6.some((c) => c.isEmpowered)).toBe(false);
+    // Verify 5x delta formatting across all 6 stats + unknown fallback
+    expect(formatUpgradeDelta(UPGRADE_DAMAGE, 5)).toBe('+25');
+    expect(formatUpgradeDelta(UPGRADE_MAX_HEALTH, 5)).toBe('+400');
+    expect(formatUpgradeDelta(UPGRADE_CRIT_CHANCE, 5)).toBe('+10%');
+    expect(formatUpgradeDelta(UPGRADE_CRIT_DAMAGE, 5)).toBe('+50%');
+    expect(formatUpgradeDelta(UPGRADE_EVADE_CHANCE, 5)).toBe('+10%');
+    expect(formatUpgradeDelta(UPGRADE_ATTACK_SPEED, 5)).toBe('-100ms');
+    expect(formatUpgradeDelta('UNKNOWN_KEY', 5)).toBe('+5');
+
+    // Exact boundary RNG (=== 0.01) on non-milestone level produces zero Jackpots
+    Math.random.mockReturnValue(0.01);
+    const boundaryNormal = rollLevelUpChoices(level4Hero);
+    expect(boundaryNormal.every((c) => c.tier === 'normal' && !c.isJackpot && !c.isEmpowered && c.amount === 1)).toBe(true);
+
+    // Independent per-pick behavior: pick 1 misses (>= 0.01), pick 2 hits (< 0.01), pick 3 misses (>= 0.01)
+    Math.random.mockReturnValue(0.5);
+    const pick1 = rollLevelUpChoices(level4Hero);
+    expect(pick1.some((c) => c.isJackpot)).toBe(false);
+
+    Math.random.mockReturnValue(0.009);
+    const pick2 = rollLevelUpChoices(level4Hero);
+    expect(pick2.filter((c) => c.isJackpot)).toHaveLength(1);
+
+    Math.random.mockReturnValue(0.95);
+    const pick3 = rollLevelUpChoices(level4Hero);
+    expect(pick3.some((c) => c.isJackpot)).toBe(false);
   });
 
-  it('excludes stats with < 3 upgrades remaining (0, 1, or 2 left) from Empowered rolls even on level % 5 === 0', () => {
-    Math.random.mockReturnValue(0.001); // would normally empower every choice
+  it('guarantees a 3x Pity pillar on all 3 pick instances every 5 hero levels whenever any rolled pillar has >= 3 remaining', () => {
+    expect(LEVELUP_PITY_INTERVAL).toBe(5);
+    expect(LEVELUP_PITY_MULT).toBe(3);
     const { hero } = createInitialGameState('Alden', GENDER_MALE);
-    const nearCapHero = {
-      ...hero,
-      level: 10, // milestone level
-      upgradeCounts: {
-        [UPGRADE_DAMAGE]: UPGRADE_LIMITS[UPGRADE_DAMAGE], // maxed (0 left)
-        [UPGRADE_MAX_HEALTH]: UPGRADE_LIMITS[UPGRADE_MAX_HEALTH], // maxed (0 left)
-        [UPGRADE_CRIT_CHANCE]: UPGRADE_LIMITS[UPGRADE_CRIT_CHANCE], // maxed (0 left)
-        [UPGRADE_CRIT_DAMAGE]: UPGRADE_LIMITS[UPGRADE_CRIT_DAMAGE] - 1, // 1 left -> ineligible
-        [UPGRADE_EVADE_CHANCE]: UPGRADE_LIMITS[UPGRADE_EVADE_CHANCE] - 2, // 8/10 -> 2 left -> ineligible
-        [UPGRADE_ATTACK_SPEED]: UPGRADE_LIMITS[UPGRADE_ATTACK_SPEED] - 2, // 28/30 -> 2 left -> ineligible
-      },
-    };
 
-    const ineligibleRolled = rollLevelUpChoices(nearCapHero);
-    expect(ineligibleRolled).toHaveLength(3);
-    expect(ineligibleRolled.every((c) => !c.isEmpowered && c.amount === 1)).toBe(true);
-
-    // If 1 of the 3 rolled choices has >= 3 remaining on a milestone level, ONLY that eligible choice is promoted
+    // Even when 1% Jackpot misses (>= 0.01), every 5th level guarantees 1x 3x Pity pillar on all 3 picks
     Math.random.mockReturnValue(0.99);
-    const oneEligibleHero = {
-      ...nearCapHero,
+    for (const milestoneLevel of [5, 10, 15, 25]) {
+      let currentHero = { ...hero, level: milestoneLevel };
+      for (let pick = 1; pick <= 3; pick += 1) {
+        const rolled = rollLevelUpChoices(currentHero);
+        const pity = rolled.filter((c) => c.tier === 'pity');
+        expect(pity).toHaveLength(1);
+        expect(pity[0].amount).toBe(LEVELUP_PITY_MULT);
+        expect(pity[0].isEmpowered).toBe(true);
+        expect(pity[0].isJackpot).toBe(false);
+        expect(pity[0].delta).toBe(formatUpgradeDelta(pity[0].statKey, 3));
+        currentHero = applyStatUpgrade(currentHero, pity[0].statKey, false, pity[0].amount);
+      }
+    }
+
+    // Non-milestone levels do not grant Pity
+    const level6 = rollLevelUpChoices({ ...hero, level: 6 });
+    expect(level6.every((c) => c.tier === 'normal' && c.amount === 1)).toBe(true);
+  });
+
+  it('never downgrades a 5x Jackpot when 1% Jackpot and every-5-level 3x Pity both trigger on the same pick', () => {
+    const { hero } = createInitialGameState('Alden', GENDER_MALE);
+    const level5Hero = { ...hero, level: 5 };
+
+    // Case A: Jackpot and Pity both select index 0 -> index 0 stays 5x Jackpot (never downgraded to 3x)
+    Math.random.mockReturnValue(0.001);
+    const samePillar = rollLevelUpChoices(level5Hero);
+    const jackpotsA = samePillar.filter((c) => c.tier === 'jackpot');
+    const pityA = samePillar.filter((c) => c.tier === 'pity');
+    expect(jackpotsA).toHaveLength(1);
+    expect(jackpotsA[0].amount).toBe(5);
+    expect(pityA).toHaveLength(0);
+
+    // Case B: Jackpot selects index 0, Pity selects index 2 -> both 5x Jackpot and 3x Pity coexist
+    // shufflePool for 6 items consumes 5 randoms, then jackpot check (1), jackpot idx (1), pity idx (1)
+    Math.random
+      .mockReturnValueOnce(0.5)
+      .mockReturnValueOnce(0.5)
+      .mockReturnValueOnce(0.5)
+      .mockReturnValueOnce(0.5)
+      .mockReturnValueOnce(0.5)
+      .mockReturnValueOnce(0.005) // Jackpot roll hits (< 0.01)
+      .mockReturnValueOnce(0.0)   // Jackpot picks eligible index 0
+      .mockReturnValueOnce(0.9);  // Pity picks eligible index 2
+    const splitPillars = rollLevelUpChoices(level5Hero);
+    expect(splitPillars[0].tier).toBe('jackpot');
+    expect(splitPillars[0].amount).toBe(5);
+    expect(splitPillars[1].tier).toBe('normal');
+    expect(splitPillars[1].amount).toBe(1);
+    expect(splitPillars[2].tier).toBe('pity');
+    expect(splitPillars[2].amount).toBe(3);
+  });
+
+  it('enforces remaining >= 5 guard for 5x Jackpot and remaining >= 3 guard for 3x Pity', () => {
+    const { hero } = createInitialGameState('Alden', GENDER_MALE);
+
+    // All 3 remaining stats have < 3 upgrades left -> ineligible for BOTH 5x Jackpot and 3x Pity
+    Math.random.mockReturnValue(0.001);
+    const underThreeHero = {
+      ...hero,
+      level: 10,
       upgradeCounts: {
-        ...nearCapHero.upgradeCounts,
-        [UPGRADE_ATTACK_SPEED]: UPGRADE_LIMITS[UPGRADE_ATTACK_SPEED] - 3, // 27/30 -> 3 left -> eligible!
+        [UPGRADE_DAMAGE]: UPGRADE_LIMITS[UPGRADE_DAMAGE], // 0 left
+        [UPGRADE_MAX_HEALTH]: UPGRADE_LIMITS[UPGRADE_MAX_HEALTH], // 0 left
+        [UPGRADE_CRIT_CHANCE]: UPGRADE_LIMITS[UPGRADE_CRIT_CHANCE], // 0 left
+        [UPGRADE_CRIT_DAMAGE]: UPGRADE_LIMITS[UPGRADE_CRIT_DAMAGE] - 1, // 1 left
+        [UPGRADE_EVADE_CHANCE]: UPGRADE_LIMITS[UPGRADE_EVADE_CHANCE] - 2, // 2 left
+        [UPGRADE_ATTACK_SPEED]: UPGRADE_LIMITS[UPGRADE_ATTACK_SPEED] - 2, // 2 left
       },
     };
-    const mixedRolled = rollLevelUpChoices(oneEligibleHero);
-    const empowered = mixedRolled.filter((c) => c.isEmpowered);
-    expect(empowered).toHaveLength(1);
-    expect(empowered[0].statKey).toBe(UPGRADE_ATTACK_SPEED);
-    expect(empowered[0].amount).toBe(3);
-    expect(empowered[0].delta).toBe('-60ms');
+    const noneEligible = rollLevelUpChoices(underThreeHero);
+    expect(noneEligible).toHaveLength(3);
+    expect(noneEligible.every((c) => c.tier === 'normal' && c.amount === 1)).toBe(true);
+
+    // Stats with 3 or 4 left are ineligible for 5x Jackpot (on non-milestone level), but eligible for 3x Pity (on milestone level)
+    const threeOrFourLeftHero = {
+      ...underThreeHero,
+      level: 4, // non-milestone
+      upgradeCounts: {
+        ...underThreeHero.upgradeCounts,
+        [UPGRADE_CRIT_DAMAGE]: UPGRADE_LIMITS[UPGRADE_CRIT_DAMAGE] - 4, // 4 left -> ineligible for 5x
+        [UPGRADE_EVADE_CHANCE]: UPGRADE_LIMITS[UPGRADE_EVADE_CHANCE] - 3, // 3 left -> ineligible for 5x
+        [UPGRADE_ATTACK_SPEED]: UPGRADE_LIMITS[UPGRADE_ATTACK_SPEED] - 4, // 4 left -> ineligible for 5x
+      },
+    };
+    Math.random.mockReturnValue(0.001);
+    const noJackpotAtFourLeft = rollLevelUpChoices(threeOrFourLeftHero);
+    expect(noJackpotAtFourLeft.every((c) => c.tier === 'normal' && c.amount === 1)).toBe(true);
+
+    // Same counts on level 10 -> ineligible for 5x, promoted to 3x Pity!
+    const pityAtThreeOrFourLeft = rollLevelUpChoices({ ...threeOrFourLeftHero, level: 10 });
+    expect(pityAtThreeOrFourLeft.filter((c) => c.tier === 'jackpot')).toHaveLength(0);
+    expect(pityAtThreeOrFourLeft.filter((c) => c.tier === 'pity')).toHaveLength(1);
+
+    // If ONLY 1 pillar has >= 5 remaining, Jackpot promotes strictly that pillar
+    const oneFiveLeftHero = {
+      ...threeOrFourLeftHero,
+      level: 4,
+      upgradeCounts: {
+        ...threeOrFourLeftHero.upgradeCounts,
+        [UPGRADE_ATTACK_SPEED]: UPGRADE_LIMITS[UPGRADE_ATTACK_SPEED] - 5, // exactly 5 left -> eligible!
+      },
+    };
+    Math.random.mockReturnValue(0.001);
+    const onlySpeedJackpot = rollLevelUpChoices(oneFiveLeftHero);
+    const jackpotHit = onlySpeedJackpot.filter((c) => c.tier === 'jackpot');
+    expect(jackpotHit).toHaveLength(1);
+    expect(jackpotHit[0].statKey).toBe(UPGRADE_ATTACK_SPEED);
+    expect(jackpotHit[0].amount).toBe(5);
+    expect(jackpotHit[0].delta).toBe('-100ms');
   });
 
   it('filters out maxed upgrades and returns empty array when all are maxed', () => {
@@ -242,43 +332,50 @@ describe('applyStatUpgrade & refundStatUpgrade', () => {
     expect(applyStatUpgrade(maxedEvade, UPGRADE_EVADE_CHANCE, true)).toBe(maxedEvade);
   });
 
-  it('applies Empowered 3x upgrades cleanly, clamps near cap, and round-trips 100% with City refundStatUpgrade', () => {
+  it('applies 3x Pity and 5x Jackpot upgrades cleanly, clamps near cap, and round-trips 100% with City refundStatUpgrade', () => {
     const { hero } = createInitialGameState('Alden', GENDER_MALE);
     const damaged = { ...hero, health: 200, unspent_points: 0 };
 
-    // Pick a 3x Empowered Max Health boon -> +3 upgrade points, +240 Max HP & current HP
-    const empHp = applyStatUpgrade(damaged, UPGRADE_MAX_HEALTH, false, LEVELUP_EMPOWERED_MULT);
-    expect(empHp.upgradeCounts[UPGRADE_MAX_HEALTH]).toBe(3);
-    expect(empHp.unspent_points).toBe(0);
-    expect(computeHeroStats(empHp).health_full).toBe(416 + 240);
-    expect(empHp.health).toBe(440);
+    // Pick a 3x Pity Max Health boon -> +3 upgrade points, +240 Max HP & current HP
+    const pityHp = applyStatUpgrade(damaged, UPGRADE_MAX_HEALTH, false, LEVELUP_PITY_MULT);
+    expect(pityHp.upgradeCounts[UPGRADE_MAX_HEALTH]).toBe(3);
+    expect(pityHp.unspent_points).toBe(0);
+    expect(computeHeroStats(pityHp).health_full).toBe(416 + 240);
+    expect(pityHp.health).toBe(440);
 
-    // Refund all 3 points in City via refundStatUpgrade -> restores 0 count & yields 3 unspent_points
-    const refundedOnce = refundStatUpgrade(empHp, UPGRADE_MAX_HEALTH);
-    expect(refundedOnce.upgradeCounts[UPGRADE_MAX_HEALTH]).toBe(2);
-    expect(refundedOnce.unspent_points).toBe(1);
+    // Refund all 3 points in City -> restores 0 count & yields 3 unspent_points
+    let refunded = pityHp;
+    for (let i = 0; i < 3; i += 1) {
+      refunded = refundStatUpgrade(refunded, UPGRADE_MAX_HEALTH);
+    }
+    expect(refunded.upgradeCounts[UPGRADE_MAX_HEALTH]).toBe(0);
+    expect(refunded.unspent_points).toBe(3);
+    expect(computeHeroStats(refunded).health_full).toBe(416);
 
-    const refundedTwice = refundStatUpgrade(refundedOnce, UPGRADE_MAX_HEALTH);
-    expect(refundedTwice.upgradeCounts[UPGRADE_MAX_HEALTH]).toBe(1);
-    expect(refundedTwice.unspent_points).toBe(2);
+    // Pick a 5x Jackpot Damage boon -> +5 upgrade points (+25 Attack), round-trips cleanly via 5 refunds
+    const jackpotDmg = applyStatUpgrade(hero, UPGRADE_DAMAGE, false, LEVELUP_JACKPOT_MULT);
+    expect(jackpotDmg.upgradeCounts[UPGRADE_DAMAGE]).toBe(5);
+    expect(computeHeroStats(jackpotDmg).attack).toBe(5 + 25);
+    let refundedJackpot = jackpotDmg;
+    for (let i = 0; i < 5; i += 1) {
+      refundedJackpot = refundStatUpgrade(refundedJackpot, UPGRADE_DAMAGE);
+    }
+    expect(refundedJackpot.upgradeCounts[UPGRADE_DAMAGE]).toBe(0);
+    expect(refundedJackpot.unspent_points).toBe(5);
+    expect(computeHeroStats(refundedJackpot).attack).toBe(5);
 
-    const refundedThrice = refundStatUpgrade(refundedTwice, UPGRADE_MAX_HEALTH);
-    expect(refundedThrice.upgradeCounts[UPGRADE_MAX_HEALTH]).toBe(0);
-    expect(refundedThrice.unspent_points).toBe(3);
-    expect(computeHeroStats(refundedThrice).health_full).toBe(416);
-
-    // Reallocate those 3 unspent points onto Attack Speed in City
-    const reallocated = applyStatUpgrade(refundedThrice, UPGRADE_ATTACK_SPEED, true, 3);
-    expect(reallocated.upgradeCounts[UPGRADE_ATTACK_SPEED]).toBe(3);
+    // Reallocate those 5 unspent points onto Attack Speed in City
+    const reallocated = applyStatUpgrade(refundedJackpot, UPGRADE_ATTACK_SPEED, true, 5);
+    expect(reallocated.upgradeCounts[UPGRADE_ATTACK_SPEED]).toBe(5);
     expect(reallocated.unspent_points).toBe(0);
-    expect(computeHeroStats(reallocated).attack_speed).toBe(1480);
+    expect(computeHeroStats(reallocated).attack_speed).toBe(1440);
 
-    // Clamps cleanly if amount = 3 is applied at 28/30 (2 remaining)
+    // Clamps cleanly if amount = 5 is applied at 27/30 (3 remaining)
     const nearSpeedCap = {
       ...hero,
-      upgradeCounts: { ...hero.upgradeCounts, [UPGRADE_ATTACK_SPEED]: UPGRADE_LIMITS[UPGRADE_ATTACK_SPEED] - 2 },
+      upgradeCounts: { ...hero.upgradeCounts, [UPGRADE_ATTACK_SPEED]: UPGRADE_LIMITS[UPGRADE_ATTACK_SPEED] - 3 },
     };
-    const clamped = applyStatUpgrade(nearSpeedCap, UPGRADE_ATTACK_SPEED, false, 3);
+    const clamped = applyStatUpgrade(nearSpeedCap, UPGRADE_ATTACK_SPEED, false, 5);
     expect(clamped.upgradeCounts[UPGRADE_ATTACK_SPEED]).toBe(UPGRADE_LIMITS[UPGRADE_ATTACK_SPEED]);
   });
 
@@ -297,7 +394,7 @@ describe('applyStatUpgrade & refundStatUpgrade', () => {
 });
 
 describe('computeUpgradePreview', () => {
-  it('computes exact Current -> New transitions via computeHeroStats for all 6 stats (1x and 3x)', () => {
+  it('computes exact Current -> New transitions via computeHeroStats for all 6 stats (1x, 3x, and 5x)', () => {
     const { hero } = createInitialGameState('Alden', GENDER_MALE);
 
     expect(computeUpgradePreview(hero, { statKey: UPGRADE_DAMAGE, amount: 1 })).toMatchObject({
@@ -310,8 +407,12 @@ describe('computeUpgradePreview', () => {
       transitionText: '5 → 20',
       hitsCap: false,
     });
-    expect(computeUpgradePreview(hero, { statKey: UPGRADE_MAX_HEALTH, amount: 3 })).toMatchObject({
-      transitionText: '416 → 656',
+    expect(computeUpgradePreview(hero, { statKey: UPGRADE_DAMAGE, amount: 5 })).toMatchObject({
+      transitionText: '5 → 30',
+      hitsCap: false,
+    });
+    expect(computeUpgradePreview(hero, { statKey: UPGRADE_MAX_HEALTH, amount: 5 })).toMatchObject({
+      transitionText: '416 → 816',
       hitsCap: false,
     });
     expect(computeUpgradePreview(hero, { statKey: UPGRADE_CRIT_CHANCE, amount: 1 })).toMatchObject({
@@ -321,11 +422,11 @@ describe('computeUpgradePreview', () => {
     expect(computeUpgradePreview(hero, { statKey: UPGRADE_CRIT_DAMAGE, amount: 3 })).toMatchObject({
       transitionText: '175% → 205%',
     });
-    expect(computeUpgradePreview(hero, { statKey: UPGRADE_EVADE_CHANCE, amount: 1 })).toMatchObject({
-      transitionText: '10% → 12%',
+    expect(computeUpgradePreview(hero, { statKey: UPGRADE_EVADE_CHANCE, amount: 5 })).toMatchObject({
+      transitionText: '10% → 20%',
     });
-    expect(computeUpgradePreview(hero, { statKey: UPGRADE_ATTACK_SPEED, amount: 3 })).toMatchObject({
-      transitionText: '1540 → 1480ms',
+    expect(computeUpgradePreview(hero, { statKey: UPGRADE_ATTACK_SPEED, amount: 5 })).toMatchObject({
+      transitionText: '1540 → 1440ms',
       hitsCap: false,
     });
     expect(computeUpgradePreview(hero, 'UNKNOWN_KEY').transitionText).toBe('');
@@ -343,23 +444,23 @@ describe('computeUpgradePreview', () => {
     expect(cdCapPreview.hitsCap).toBe(true);
     expect(cdCapPreview.capText).toBe('29/30 → MAX!');
 
-    // 27/30 Cooldown + 3x Empowered hits cap
-    const empCdCap = computeUpgradePreview(
-      { ...hero, upgradeCounts: { ...hero.upgradeCounts, [UPGRADE_ATTACK_SPEED]: 27 } },
-      { statKey: UPGRADE_ATTACK_SPEED, amount: 3 },
+    // 25/30 Cooldown + 5x Jackpot hits cap
+    const jackpotCdCap = computeUpgradePreview(
+      { ...hero, upgradeCounts: { ...hero.upgradeCounts, [UPGRADE_ATTACK_SPEED]: 25 } },
+      { statKey: UPGRADE_ATTACK_SPEED, amount: 5 },
     );
-    expect(empCdCap.hitsCap).toBe(true);
-    expect(empCdCap.capText).toBe('27/30 → MAX!');
+    expect(jackpotCdCap.hitsCap).toBe(true);
+    expect(jackpotCdCap.capText).toBe('25/30 → MAX!');
 
-    // Crit Chance crossing 100% (98% -> 100% + +4% Crit Dmg on 3x Empowered +6%)
+    // Crit Chance crossing 100% (98% -> 100% + +8% Crit Dmg on 5x Jackpot +10%)
     const crossingCritHero = {
       ...hero,
       upgradeCounts: { ...hero.upgradeCounts, [UPGRADE_CRIT_CHANCE]: 36 }, // 26 + 72 = 98%
     };
-    const crossPreview = computeUpgradePreview(crossingCritHero, { statKey: UPGRADE_CRIT_CHANCE, amount: 3 });
+    const crossPreview = computeUpgradePreview(crossingCritHero, { statKey: UPGRADE_CRIT_CHANCE, amount: 5 });
     expect(crossPreview.transitionText).toBe('98% → 100%');
-    expect(crossPreview.critOverflowGain).toBe(4);
-    expect(crossPreview.overflowHint).toBe('+4% Crit Dmg');
+    expect(crossPreview.critOverflowGain).toBe(8);
+    expect(crossPreview.overflowHint).toBe('+8% Crit Dmg');
 
     // Crit Chance already at 100% converts 100% into Crit Damage
     const overCritHero = {
@@ -522,15 +623,68 @@ describe('createActiveEnemy', () => {
     expect(() => createActiveEnemy('NO_SUCH_ENEMY')).toThrow('Unknown enemyId: NO_SUCH_ENEMY');
   });
 
-  it('spawns elites without level scaling and leaves static template frozen', () => {
+  it('applies exact non-compounded XP (0.50x/0.70x/0.90x) and HP/Shield (1.20x/1.50x) multipliers across all tiers', () => {
+    expect(ENEMY_XP_REWARD_MULT).toEqual({ REGULAR: 0.5, MINI_BOSS: 0.7, ACT_BOSS: 0.9 });
+    expect(ENEMY_DURABILITY_MULT).toEqual({ REGULAR: 1.2, MINI_BOSS: 1.5, ACT_BOSS: 1.5 });
+
+    // Regular armored enemies (roll = 0 -> base template level)
+    // WILD_BOAR: base template hp=70 (70->84), xp=18 (baseline scaleValue rounds to 20 -> 0.50x = 10)
+    Math.random.mockReturnValue(0.0);
+    const boarTemplate = ENEMIES.WILD_BOAR;
+    const boar = createActiveEnemy('WILD_BOAR');
+    expect(getEnemyTier('WILD_BOAR')).toBe('regular');
+    expect(boar.health).toBe(Math.round(boarTemplate.health * 1.2)); // 70 -> 84
+    expect(boar.health_full).toBe(84);
+    const boarBaselineXp = Math.max(5, Math.round(boarTemplate.xp_reward / 5) * 5); // 20
+    expect(boar.xp_reward).toBe(Math.round(boarBaselineXp * 0.5)); // 20 -> 10
+    expect(boar.shield_full).toBe(Math.round(84 * ENEMY_ARCHETYPE_TIMING.ARMOR_SHIELD_HP_RATIO)); // 35 (1.20x of 29)
+    expect(boar.shield).toBe(boar.shield_full);
+
+    // FRAGMENTED_SENTINEL (lv 14 armored regular, multiple-of-5 template values: 1700 HP, 260 XP)
+    const sentTemplate = ENEMIES.FRAGMENTED_SENTINEL;
+    const sentinel = createActiveEnemy('FRAGMENTED_SENTINEL');
+    expect(sentinel.health).toBe(Math.round(sentTemplate.health * 1.2)); // 1700 -> 2040
+    expect(sentinel.xp_reward).toBe(Math.round(sentTemplate.xp_reward * 0.5)); // 260 -> 130
+    expect(sentinel.shield_full).toBe(Math.round(2040 * ENEMY_ARCHETYPE_TIMING.ARMOR_SHIELD_HP_RATIO)); // 857 (1.20x of 714)
+
+    // Every Mini-Boss across Acts 1–8: exact 0.70x XP and exact 1.50x HP/Shield (NOT compounded 1.80x)
+    for (const meta of Object.values(ACT_GAUNTLET_META)) {
+      const miniTpl = ENEMIES[meta.miniBossEnemyId];
+      const mini = createActiveEnemy(meta.miniBossEnemyId);
+      expect(getEnemyTier(meta.miniBossEnemyId)).toBe('miniBoss');
+      expect(mini.health).toBe(Math.round(miniTpl.health * 1.5));
+      expect(mini.health).not.toBe(Math.round(miniTpl.health * 1.8));
+      expect(mini.xp_reward).toBe(Math.round(miniTpl.xp_reward * 0.7));
+      if (mini.archetype === ARCHETYPE_ARMORED) {
+        expect(mini.shield_full).toBe(
+          Math.max(20, Math.round(mini.health * ENEMY_ARCHETYPE_TIMING.ARMOR_SHIELD_HP_RATIO)),
+        );
+      }
+
+      const bossTpl = ENEMIES[meta.bossEnemyId];
+      const boss = createActiveEnemy(meta.bossEnemyId);
+      expect(getEnemyTier(meta.bossEnemyId)).toBe('actBoss');
+      expect(boss.health).toBe(Math.round(bossTpl.health * 1.5));
+      expect(boss.health).not.toBe(Math.round(bossTpl.health * 1.8));
+      expect(boss.xp_reward).toBe(Math.round(bossTpl.xp_reward * 0.9));
+      if (boss.archetype === ARCHETYPE_ARMORED) {
+        expect(boss.shield_full).toBe(
+          Math.max(20, Math.round(boss.health * ENEMY_ARCHETYPE_TIMING.ARMOR_SHIELD_HP_RATIO)),
+        );
+      }
+    }
+  });
+
+  it('spawns elites without level scaling, applies 1.50x HP & 0.70x XP, and leaves static template frozen', () => {
     const template = ENEMIES.A1B1_THE_CORRUPTED_CHIEFTAIN;
     const spawned = createActiveEnemy('A1B1_THE_CORRUPTED_CHIEFTAIN');
 
     expect(spawned.enemyId).toBe('A1B1_THE_CORRUPTED_CHIEFTAIN');
     expect('image' in spawned).toBe(false);
     expect(spawned.level).toBe(template.level);
-    expect(spawned.health).toBe(template.health);
-    expect(spawned.health_full).toBe(template.health);
+    expect(spawned.health).toBe(Math.round(template.health * ENEMY_DURABILITY_MULT.MINI_BOSS));
+    expect(spawned.health_full).toBe(Math.round(template.health * ENEMY_DURABILITY_MULT.MINI_BOSS));
+    expect(spawned.xp_reward).toBe(Math.round(template.xp_reward * ENEMY_XP_REWARD_MULT.MINI_BOSS));
     expect(spawned.attack).toBe(template.attack);
     expect(spawned.shield).toBe(0);
     expect(spawned.burn_ticks).toBe(0);
@@ -553,11 +707,12 @@ describe('createActiveEnemy', () => {
     expect(Object.isFrozen(spawned)).toBe(false);
   });
 
-  it('scales non-elite level <= 3 only upward and builds Armored shield', () => {
+  it('scales non-elite level <= 3 only upward and builds Armored shield from 1.20x HP', () => {
     Math.random.mockReturnValue(0.0); // roll = 0, direction forced +1
     const boar = createActiveEnemy('WILD_BOAR');
     expect(boar.archetype).toBe(ARCHETYPE_ARMORED);
     expect(boar.level).toBe(ENEMIES.WILD_BOAR.level);
+    expect(boar.health).toBe(Math.round(ENEMIES.WILD_BOAR.health * ENEMY_DURABILITY_MULT.REGULAR));
     expect(boar.shield_full).toBe(
       Math.max(20, Math.round(boar.health * ENEMY_ARCHETYPE_TIMING.ARMOR_SHIELD_HP_RATIO)),
     );
@@ -667,7 +822,7 @@ describe('resolveNextGauntletEncounter', () => {
     expect(second.nextQueue).toHaveLength(2);
   });
 
-  it('initializes missing or mismatched gauntlet and serves dynamic 10/15/20 Mini-Boss and Act Boss steps', () => {
+  it('initializes missing or mismatched gauntlet and serves dynamic 10/15/15/20/20/25/25/30 Mini-Boss and Act Boss steps', () => {
     const state = {
       ...createInitialGameState('Alden', GENDER_MALE, 'act1'),
       next_encounters: [],
@@ -690,88 +845,47 @@ describe('resolveNextGauntletEncounter', () => {
     expect(unknownAct.encounter).toBeNull();
     expect(unknownAct.nextGauntlet).toEqual({ actId: 'unknown', step: 0, total: GAUNTLET_TOTAL_ENCOUNTERS });
 
-    // Act 1: Step 5 -> Mini-Boss, Step 10 -> Act Boss
-    const miniBoss1 = resolveNextGauntletEncounter({
-      ...state,
-      gauntlet: { actId: 'act1', step: 4, total: 10 },
-    });
-    expect(miniBoss1.encounter).toEqual({
-      category: 'combat',
-      id: ACT_GAUNTLET_META.act1.miniBossEnemyId,
-      enemyId: ACT_GAUNTLET_META.act1.miniBossEnemyId,
-      isMiniBoss: true,
-    });
-    expect(miniBoss1.nextGauntlet).toEqual({ actId: 'act1', step: 5, total: 10 });
+    // Verify all 8 Acts' exact totals (10/15/15/20/20/25/25/30) and Mini-Boss steps (5/8/8/10/10/13/13/15)
+    const expectedCurve = [
+      ['act1', 10, 5],
+      ['act2', 15, 8],
+      ['act3', 15, 8],
+      ['act4', 20, 10],
+      ['act5', 20, 10],
+      ['act6', 25, 13],
+      ['act7', 25, 13],
+      ['act8', 30, 15],
+    ];
 
-    const boss1 = resolveNextGauntletEncounter({
-      ...state,
-      gauntlet: { actId: 'act1', step: 9, total: 10 },
-    });
-    expect(boss1.encounter).toEqual({
-      category: 'combat',
-      id: ACT_GAUNTLET_META.act1.bossEnemyId,
-      enemyId: ACT_GAUNTLET_META.act1.bossEnemyId,
-      isActBoss: true,
-    });
-    expect(boss1.nextGauntlet).toEqual({ actId: 'act1', step: 10, total: 10 });
+    for (const [actId, total, miniStep] of expectedCurve) {
+      const actBase = {
+        ...createInitialGameState('Alden', GENDER_MALE, actId),
+        next_encounters: [],
+      };
+      const miniRes = resolveNextGauntletEncounter({
+        ...actBase,
+        gauntlet: { actId, step: miniStep - 1, total: 10 }, // also verifies legacy total self-heals
+      });
+      expect(miniRes.encounter).toEqual({
+        category: 'combat',
+        id: ACT_GAUNTLET_META[actId].miniBossEnemyId,
+        enemyId: ACT_GAUNTLET_META[actId].miniBossEnemyId,
+        isMiniBoss: true,
+      });
+      expect(miniRes.nextGauntlet).toEqual({ actId, step: miniStep, total });
 
-    // Acts 2–7 (15 encounters): Step 8 -> Mini-Boss, Step 15 -> Act Boss
-    const act4Base = {
-      ...createInitialGameState('Alden', GENDER_MALE, 'act4'),
-      next_encounters: [],
-    };
-    const miniBoss4 = resolveNextGauntletEncounter({
-      ...act4Base,
-      gauntlet: { actId: 'act4', step: 7, total: 10 }, // also self-heals legacy total=10 -> 15
-    });
-    expect(miniBoss4.encounter).toEqual({
-      category: 'combat',
-      id: ACT_GAUNTLET_META.act4.miniBossEnemyId,
-      enemyId: ACT_GAUNTLET_META.act4.miniBossEnemyId,
-      isMiniBoss: true,
-    });
-    expect(miniBoss4.nextGauntlet).toEqual({ actId: 'act4', step: 8, total: 15 });
-
-    const boss4 = resolveNextGauntletEncounter({
-      ...act4Base,
-      gauntlet: { actId: 'act4', step: 14, total: 15 },
-    });
-    expect(boss4.encounter).toEqual({
-      category: 'combat',
-      id: ACT_GAUNTLET_META.act4.bossEnemyId,
-      enemyId: ACT_GAUNTLET_META.act4.bossEnemyId,
-      isActBoss: true,
-    });
-    expect(boss4.nextGauntlet).toEqual({ actId: 'act4', step: 15, total: 15 });
-
-    // Act 8 (20 encounters): Step 10 -> Mini-Boss, Step 20 -> Act Boss
-    const act8Base = {
-      ...createInitialGameState('Alden', GENDER_MALE, 'act8'),
-      next_encounters: [],
-    };
-    const miniBoss8 = resolveNextGauntletEncounter({
-      ...act8Base,
-      gauntlet: { actId: 'act8', step: 9, total: 20 },
-    });
-    expect(miniBoss8.encounter).toEqual({
-      category: 'combat',
-      id: ACT_GAUNTLET_META.act8.miniBossEnemyId,
-      enemyId: ACT_GAUNTLET_META.act8.miniBossEnemyId,
-      isMiniBoss: true,
-    });
-    expect(miniBoss8.nextGauntlet).toEqual({ actId: 'act8', step: 10, total: 20 });
-
-    const boss8 = resolveNextGauntletEncounter({
-      ...act8Base,
-      gauntlet: { actId: 'act8', step: 19, total: 20 },
-    });
-    expect(boss8.encounter).toEqual({
-      category: 'combat',
-      id: ACT_GAUNTLET_META.act8.bossEnemyId,
-      enemyId: ACT_GAUNTLET_META.act8.bossEnemyId,
-      isActBoss: true,
-    });
-    expect(boss8.nextGauntlet).toEqual({ actId: 'act8', step: 20, total: 20 });
+      const bossRes = resolveNextGauntletEncounter({
+        ...actBase,
+        gauntlet: { actId, step: total - 1, total },
+      });
+      expect(bossRes.encounter).toEqual({
+        category: 'combat',
+        id: ACT_GAUNTLET_META[actId].bossEnemyId,
+        enemyId: ACT_GAUNTLET_META[actId].bossEnemyId,
+        isActBoss: true,
+      });
+      expect(bossRes.nextGauntlet).toEqual({ actId, step: total, total });
+    }
   });
 
   it('does not advance combat step when rolling a random story encounter', () => {
@@ -920,28 +1034,26 @@ describe('RUN_AFTER_ENEMY_REGISTRY & ON_CLOSE_STORY_REGISTRY', () => {
     expect(ending.hero.health).toBe(416);
 
     const stagedAct8 = stageRunSummary(
-      { ...base, locationId: 'act8', activeRun: { actId: 'act8', highestEncounter: 20, peakCombo: 25, equippedUpgradesBySlot: {} } },
+      { ...base, locationId: 'act8', activeRun: { actId: 'act8', highestEncounter: 30, peakCombo: 25, equippedUpgradesBySlot: {} } },
       { outcome: RUN_OUTCOMES.VICTORY, enemyName: 'The Eclipse Avatar', enemyId: 'A8B2_THE_ECLIPSE_AVATAR' },
     );
     const afterStory = runOnCloseStory(stagedAct8, 'onClose_STORY_DIALOG_ACT8_ENDING');
     expect(afterStory.locationId).toBe('act8');
     expect(afterStory.lastRunSummary.outcome).toBe(RUN_OUTCOMES.VICTORY);
-    expect(afterStory.lastRunSummary.reachedEncounter).toBe(20);
-    expect(afterStory.lastRunSummary.totalEncounters).toBe(20);
+    expect(afterStory.lastRunSummary.reachedEncounter).toBe(30);
+    expect(afterStory.lastRunSummary.totalEncounters).toBe(30);
 
     expect(Object.keys(ON_CLOSE_STORY_REGISTRY)).toHaveLength(10);
   });
 });
 
 describe('returnToCity & enterAct', () => {
-  it('heals hero, resets gauntlet/activeRun/lastRunSummary/combo/Aegis/Tight Parry, and preserves completed stories', () => {
+  it('heals hero, resets gauntlet/activeRun/lastRunSummary/combo/Tight Parry without Aegis fields, and preserves completed stories', () => {
     let state = createInitialGameState('Alden', GENDER_MALE, 'act1');
     state = runOnCloseStory(state, 'onClose_STORY_DIALOG_ACT1_1');
     state = {
       ...state,
       attack_combo: 12,
-      combo_shield: true,
-      shield_charge: 34,
       parry_tight_active: true,
       followup_active: true,
       disruption: { type: 'shrink' },
@@ -959,8 +1071,8 @@ describe('returnToCity & enterAct', () => {
     expect(city.lastRunSummary).toBeNull();
     expect(city.next_encounters).toEqual([]);
     expect(city.attack_combo).toBe(0);
-    expect(city.combo_shield).toBe(false);
-    expect(city.shield_charge).toBe(0);
+    expect('combo_shield' in city).toBe(false);
+    expect('shield_charge' in city).toBe(false);
     expect(city.parry_tight_active).toBe(false);
     expect(city.followup_active).toBe(false);
     expect(city.disruption).toBeNull();
@@ -975,7 +1087,7 @@ describe('returnToCity & enterAct', () => {
     expect(alreadyCity.random_encounters).toBe(city.random_encounters);
   });
 
-  it('enters an act with dynamic 10/15/20 gauntlet, normalizes none->Fire, preserves Ice, and clamps shield', () => {
+  it('enters acts with dynamic 10/15/15/20/20/25/25/30 gauntlets, normalizes none->Fire, preserves Ice, and clamps shield', () => {
     let state = createInitialGameState('Alden', GENDER_MALE, 'city');
     state = {
       ...state,
@@ -999,10 +1111,13 @@ describe('returnToCity & enterAct', () => {
     expect(entered.hero.shield).toBe(270);
     expect(entered.hero.isInCombat).toBe(false);
 
-    // Preserves chosen combat element (Ice) when entering Act 8 (20 encounters)
-    const enteredAct8 = enterAct({ ...state, hero: { ...state.hero, current_enchantment: ID_ICE } }, 'act8');
-    expect(enteredAct8.gauntlet).toEqual({ actId: 'act8', step: 0, total: 20 });
-    expect(enteredAct8.hero.current_enchantment).toBe(ID_ICE);
+    // Verify all 8 acts' gauntlet lengths on enterAct
+    const expectedTotals = { act1: 10, act2: 15, act3: 15, act4: 20, act5: 20, act6: 25, act7: 25, act8: 30 };
+    for (const [actId, total] of Object.entries(expectedTotals)) {
+      const enteredAct = enterAct({ ...state, hero: { ...state.hero, current_enchantment: ID_ICE } }, actId);
+      expect(enteredAct.gauntlet).toEqual({ actId, step: 0, total });
+      expect(enteredAct.hero.current_enchantment).toBe(ID_ICE);
+    }
 
     // Unknown act falls back gracefully to default total (10)
     const unknown = enterAct(state, 'act99');
@@ -1019,13 +1134,21 @@ describe('returnToCity & enterAct', () => {
 });
 
 describe('Unified Run Summary & Run Tracking', () => {
-  it('identifies Act Boss enemy IDs accurately across all 8 acts', () => {
+  it('identifies Mini-Boss, Act Boss, and regular enemy tiers accurately across all 8 acts', () => {
     for (const meta of Object.values(ACT_GAUNTLET_META)) {
       expect(isActBossEnemy(meta.bossEnemyId)).toBe(true);
       expect(isActBossEnemy(meta.miniBossEnemyId)).toBe(false);
+      expect(isMiniBossEnemy(meta.miniBossEnemyId)).toBe(true);
+      expect(isMiniBossEnemy(meta.bossEnemyId)).toBe(false);
+      expect(getEnemyTier(meta.bossEnemyId)).toBe('actBoss');
+      expect(getEnemyTier(meta.miniBossEnemyId)).toBe('miniBoss');
     }
     expect(isActBossEnemy('WILD_BOAR')).toBe(false);
+    expect(isMiniBossEnemy('WILD_BOAR')).toBe(false);
+    expect(getEnemyTier('WILD_BOAR')).toBe('regular');
     expect(isActBossEnemy(null)).toBe(false);
+    expect(isMiniBossEnemy(null)).toBe(false);
+    expect(getEnemyTier(null)).toBe('regular');
   });
 
   it('tracks highestEncounter (capped at dynamic Act total) and monotonic peakCombo across a run', () => {
@@ -1047,12 +1170,12 @@ describe('Unified Run Summary & Run Tracking', () => {
     expect(state.activeRun.highestEncounter).toBe(10);
     expect(state.activeRun.peakCombo).toBe(31);
 
-    // Act 8 clamps at 20
+    // Act 8 clamps at 30
     let act8State = enterAct(createInitialGameState('Alden', GENDER_MALE, 'city'), 'act8');
-    act8State = syncActiveRun(act8State, { encounterStep: 18, combo: 12 });
-    expect(act8State.activeRun.highestEncounter).toBe(18);
-    act8State = syncActiveRun(act8State, { encounterStep: 25, combo: 12 });
-    expect(act8State.activeRun.highestEncounter).toBe(20);
+    act8State = syncActiveRun(act8State, { encounterStep: 24, combo: 12 });
+    expect(act8State.activeRun.highestEncounter).toBe(24);
+    act8State = syncActiveRun(act8State, { encounterStep: 38, combo: 12 });
+    expect(act8State.activeRun.highestEncounter).toBe(30);
 
     // Handles legacy state without activeRun (defaults levelupRerollsLeft safely to 0) and no-ops in City
     const legacy = syncActiveRun(
@@ -1163,7 +1286,7 @@ describe('Unified Run Summary & Run Tracking', () => {
     });
   });
 
-  it('builds unified Run Summaries cleanly for victory, defeat, and retreat with dynamic 10/15/20 totals', () => {
+  it('builds unified Run Summaries cleanly for victory, defeat, and retreat with dynamic 10/15/20/25/30 totals', () => {
     let state = enterAct(createInitialGameState('Alden', GENDER_MALE, 'city'), 'act2');
     state = syncActiveRun(state, { encounterStep: 6, combo: 24 });
     state = recordRunEquippedUpgrade(state, {
@@ -1250,16 +1373,26 @@ describe('Unified Run Summary & Run Tracking', () => {
       enemyId: null,
     });
 
-    // 4. Act 8 victory reports 20/20
+    // 4. Act 6 victory reports 25/25 and Act 8 victory reports 30/30
+    const act6State = enterAct(createInitialGameState('Alden', GENDER_MALE, 'city'), 'act6');
+    const act6Victory = buildRunSummary(act6State, {
+      outcome: RUN_OUTCOMES.VICTORY,
+      enemyName: 'The Tyrant King',
+      enemyId: 'A6B2_THE_TYRANT_KING',
+    });
+    expect(act6Victory.reachedEncounter).toBe(25);
+    expect(act6Victory.totalEncounters).toBe(25);
+    expect(act6Victory.encounterContext).toBe('Act 6 · Encounter 25/25');
+
     const act8State = enterAct(createInitialGameState('Alden', GENDER_MALE, 'city'), 'act8');
     const act8Victory = buildRunSummary(act8State, {
       outcome: RUN_OUTCOMES.VICTORY,
       enemyName: 'The Eclipse Avatar',
       enemyId: 'A8B2_THE_ECLIPSE_AVATAR',
     });
-    expect(act8Victory.reachedEncounter).toBe(20);
-    expect(act8Victory.totalEncounters).toBe(20);
-    expect(act8Victory.encounterContext).toBe('Act 8 · Encounter 20/20');
+    expect(act8Victory.reachedEncounter).toBe(30);
+    expect(act8Victory.totalEncounters).toBe(30);
+    expect(act8Victory.encounterContext).toBe('Act 8 · Encounter 30/30');
 
     // Edge fallback when called on empty/unknown act state
     const minimal = buildRunSummary({});

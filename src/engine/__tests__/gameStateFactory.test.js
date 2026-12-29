@@ -43,8 +43,8 @@ describe('createInitialGameState', () => {
     expect(state.playtime).toBe(0);
     expect(state.attack_combo).toBe(0);
     expect(state.best_combo).toBe(0);
-    expect(state.combo_shield).toBe(false);
-    expect(state.shield_charge).toBe(0);
+    expect('combo_shield' in state).toBe(false);
+    expect('shield_charge' in state).toBe(false);
     expect(state.parry_tight_active).toBe(false);
     expect(state.timing_center).toBe(TIMING.DEFAULT_CENTER_RATIO);
     expect(state.followup_active).toBe(false);
@@ -103,7 +103,7 @@ describe('createInitialGameState', () => {
     expect(state.lastRunSummary).toBeNull();
   });
 
-  it('falls back to DEFAULT_NAME when heroName is empty and sets dynamic 10/15/20 gauntlet totals', () => {
+  it('falls back to DEFAULT_NAME when heroName is empty and sets dynamic 10/15/20/25/30 gauntlet totals', () => {
     const act3 = createInitialGameState('', GENDER_MALE, 'act3');
     expect(act3.hero.name).toBe(DEFAULT_NAME);
     expect(act3.locationId).toBe('act3');
@@ -116,14 +116,22 @@ describe('createInitialGameState', () => {
       levelupRerollsLeft: 1,
     });
 
+    const act4 = createInitialGameState('Alden', GENDER_MALE, 'act4');
+    expect(act4.gauntlet).toEqual({ actId: 'act4', step: 0, total: 20 });
+
+    const act6 = createInitialGameState('Alden', GENDER_MALE, 'act6');
+    expect(act6.gauntlet).toEqual({ actId: 'act6', step: 0, total: 25 });
+
     const act8 = createInitialGameState('Alden', GENDER_MALE, 'act8');
-    expect(act8.gauntlet).toEqual({ actId: 'act8', step: 0, total: 20 });
+    expect(act8.gauntlet).toEqual({ actId: 'act8', step: 0, total: 30 });
 
     expect(createActiveRun('city')).toBeNull();
     expect(createActiveRun(null)).toBeNull();
-    expect(createActiveRun('act1', 25).highestEncounter).toBe(getActGauntletMeta('act1').total);
-    expect(createActiveRun('act2', 25).highestEncounter).toBe(15);
-    expect(createActiveRun('act8', 25).highestEncounter).toBe(20);
+    expect(createActiveRun('act1', 35).highestEncounter).toBe(getActGauntletMeta('act1').total);
+    expect(createActiveRun('act2', 35).highestEncounter).toBe(15);
+    expect(createActiveRun('act4', 35).highestEncounter).toBe(20);
+    expect(createActiveRun('act6', 35).highestEncounter).toBe(25);
+    expect(createActiveRun('act8', 35).highestEncounter).toBe(30);
     expect(createActiveRun('act2', -3).highestEncounter).toBe(0);
     expect(createActiveRun('act2', 0, { levelupRerollsLeft: 0 }).levelupRerollsLeft).toBe(0);
     expect(createActiveRun('act2', 0, { levelupRerollsLeft: -5 }).levelupRerollsLeft).toBe(0);

@@ -211,12 +211,8 @@ export default function CombatArena({
           </span>
         </div>
 
-        <div className={`fighter-stage hero-stage ${gameState.combo_shield ? 'has-aegis' : ''}`}>
+        <div className="fighter-stage hero-stage">
           <div className="hero-portrait-wrap">
-            {gameState.combo_shield && (
-              <span className="hero-aegis-ring" aria-hidden="true" />
-            )}
-
             <div
               ref={heroMotionRef}
               className={`fighter-motion hero-motion ${fx.heroAnim ? `anim-${fx.heroAnim.type}` : ''}`}
@@ -251,23 +247,6 @@ export default function CombatArena({
                     style={{ '--spark-angle': s.angle }}
                   />
                 ))}
-              </div>
-            )}
-
-            {/* Combo Aegis Lock-In / Barrier-Crack Flare */}
-            {fx.aegisFx && (
-              <div
-                key={fx.aegisFx.id}
-                className={`aegis-fx aegis-fx-${fx.aegisFx.type}`}
-                aria-hidden="true"
-              >
-                <span className="aegis-fx-ring" />
-                {(fx.aegisFx.type === 'saved' || fx.aegisFx.type === 'shattered') && (
-                  <>
-                    <span className="aegis-crack-line crack-a" />
-                    <span className="aegis-crack-line crack-b" />
-                  </>
-                )}
               </div>
             )}
           </div>

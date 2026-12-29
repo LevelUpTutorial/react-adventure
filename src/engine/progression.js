@@ -6,11 +6,14 @@ import {
   CRIT_CHANCE_INCREMENT,
   CRIT_DAMAGE_INCREMENT,
   DAMAGE_INCREMENT,
+  ENEMY_DURABILITY_MULT,
+  ENEMY_XP_REWARD_MULT,
   EVADE_CHANCE_INCREMENT,
-  LEVELUP_EMPOWERED_CHANCE,
-  LEVELUP_EMPOWERED_MILESTONE_INTERVAL,
-  LEVELUP_EMPOWERED_MULT,
   LEVELUP_HEAL_RATIO,
+  LEVELUP_JACKPOT_CHANCE,
+  LEVELUP_JACKPOT_MULT,
+  LEVELUP_PITY_INTERVAL,
+  LEVELUP_PITY_MULT,
   MAX_CRIT_CHANCE,
   MAX_HEALTH_INCREMENT,
   MAX_LEVEL,
@@ -44,6 +47,9 @@ import {
   GAUNTLET_TOTAL_ENCOUNTERS,
   STORY_WEIGHT,
   getActGauntletMeta,
+  getEnemyTier,
+  isActBossEnemy,
+  isMiniBossEnemy,
 } from '../data/encounters.js';
 import { ITEM_SLOT_KEYS, RARITY_META } from '../data/items.js';
 import { CITY_ID, getLocationById } from '../data/locations.js';
@@ -92,47 +98,76 @@ export function calculateXpToLevelUp(currentLevel) {
   return Math.ceil(XP_TO_LEVEL2 * Math.pow(currentLevel, XP_SCALING));
 }
 
-function assignEmpoweredRolls(hero, pickedPool, levelOverride) {
+function pickRandomIndex(indices) {
+  const pos = Math.min(indices.length - 1, Math.floor(Math.random() * indices.length));
+  return indices[pos];
+}
+
+/* Assigns per-pick-instance Level-Up boon tiers:
+ * 1. Independent 1% (LEVELUP_JACKPOT_CHANCE) roll once per pick instance: if hit and at least one
+ *    rolled pillar has remaining >= 5, promote 1 randomly chosen eligible pillar to 5x Jackpot.
+ * 2. Milestone 3x Pity on every 5th hero level (level % 5 === 0) across all 3 pick instances:
+ *    guarantees 1 randomly chosen eligible pillar (remaining >= 3) is promoted to 3x Empowered
+ *    without ever downgrading a 5x Jackpot pillar. */
+function assignUpgradeBoonRolls(hero, pickedPool, levelOverride) {
   const heroLevel = Number(levelOverride ?? hero?.level ?? 0);
-  const isMilestoneLevel = heroLevel > 0 && heroLevel % LEVELUP_EMPOWERED_MILESTONE_INTERVAL === 0;
+  const isMilestoneLevel = heroLevel > 0 && heroLevel % LEVELUP_PITY_INTERVAL === 0;
 
-  const rolled = pickedPool.map((opt) => {
-    const remaining = getRemainingUpgrades(hero, opt.key);
-    const canEmpower = remaining >= LEVELUP_EMPOWERED_MULT;
-    const isEmpowered = canEmpower && Math.random() < LEVELUP_EMPOWERED_CHANCE;
-    const amount = isEmpowered ? LEVELUP_EMPOWERED_MULT : 1;
-    return {
-      key: opt.key,
-      statKey: opt.key,
-      label: opt.label,
-      shortLabel: opt.shortLabel,
-      delta: formatUpgradeDelta(opt.key, amount),
-      amount,
-      isEmpowered,
-    };
-  });
+  const rolled = pickedPool.map((opt) => ({
+    key: opt.key,
+    statKey: opt.key,
+    label: opt.label,
+    shortLabel: opt.shortLabel,
+    delta: formatUpgradeDelta(opt.key, 1),
+    amount: 1,
+    tier: 'normal',
+    isEmpowered: false,
+    isJackpot: false,
+  }));
 
-  if (isMilestoneLevel && !rolled.some((choice) => choice.isEmpowered)) {
-    const eligibleIndices = [];
+  // 1. Independent 1% 5x Jackpot roll (once per pick instance)
+  if (Math.random() < LEVELUP_JACKPOT_CHANCE) {
+    const jackpotEligible = [];
     for (let i = 0; i < rolled.length; i += 1) {
-      if (getRemainingUpgrades(hero, rolled[i].statKey) >= LEVELUP_EMPOWERED_MULT) {
-        eligibleIndices.push(i);
+      if (getRemainingUpgrades(hero, rolled[i].statKey) >= LEVELUP_JACKPOT_MULT) {
+        jackpotEligible.push(i);
       }
     }
-    if (eligibleIndices.length > 0) {
-      const pickIndex = Math.min(
-        eligibleIndices.length - 1,
-        Math.floor(Math.random() * eligibleIndices.length),
-      );
-      const chosenIdx = eligibleIndices[pickIndex];
+    if (jackpotEligible.length > 0) {
+      const chosenIdx = pickRandomIndex(jackpotEligible);
       const target = rolled[chosenIdx];
-      const amount = LEVELUP_EMPOWERED_MULT;
       rolled[chosenIdx] = {
         ...target,
-        amount,
+        amount: LEVELUP_JACKPOT_MULT,
+        tier: 'jackpot',
         isEmpowered: true,
-        delta: formatUpgradeDelta(target.statKey, amount),
+        isJackpot: true,
+        delta: formatUpgradeDelta(target.statKey, LEVELUP_JACKPOT_MULT),
       };
+    }
+  }
+
+  // 2. Milestone 3x Pity (every 5th hero level, all 3 pick instances; never downgrades 5x)
+  if (isMilestoneLevel) {
+    const pityEligible = [];
+    for (let i = 0; i < rolled.length; i += 1) {
+      if (getRemainingUpgrades(hero, rolled[i].statKey) >= LEVELUP_PITY_MULT) {
+        pityEligible.push(i);
+      }
+    }
+    if (pityEligible.length > 0) {
+      const chosenIdx = pickRandomIndex(pityEligible);
+      const target = rolled[chosenIdx];
+      if (target.amount < LEVELUP_PITY_MULT) {
+        rolled[chosenIdx] = {
+          ...target,
+          amount: LEVELUP_PITY_MULT,
+          tier: 'pity',
+          isEmpowered: true,
+          isJackpot: false,
+          delta: formatUpgradeDelta(target.statKey, LEVELUP_PITY_MULT),
+        };
+      }
     }
   }
 
@@ -152,7 +187,7 @@ export function rollLevelUpChoices(hero, count = OPTIONS_PER_LEVELUP, options = 
   const available = UPGRADE_POOL.filter((opt) => getRemainingUpgrades(hero, opt.key) > 0);
   if (available.length === 0 || count <= 0) return [];
   const picked = shufflePool(available).slice(0, count);
-  return assignEmpoweredRolls(hero, picked, options.level);
+  return assignUpgradeBoonRolls(hero, picked, options.level);
 }
 
 export function getLevelUpRerollsLeft(state) {
@@ -173,7 +208,12 @@ function getChoiceComboSignature(choices) {
     .join('|');
 }
 
-export function rerollLevelUpChoices(state, currentChoices = [], count = OPTIONS_PER_LEVELUP) {
+export function rerollLevelUpChoices(
+  state,
+  currentChoices = [],
+  count = OPTIONS_PER_LEVELUP,
+  options = {},
+) {
   if (!canRerollLevelUpChoices(state, count)) {
     return { nextState: state, choices: currentChoices, didReroll: false };
   }
@@ -183,7 +223,7 @@ export function rerollLevelUpChoices(state, currentChoices = [], count = OPTIONS
 
   let nextChoices = null;
   for (let attempt = 0; attempt < 8; attempt += 1) {
-    const candidate = rollLevelUpChoices(state.hero, count);
+    const candidate = rollLevelUpChoices(state.hero, count, options);
     if (!prevSignature || getChoiceComboSignature(candidate) !== prevSignature) {
       nextChoices = candidate;
       break;
@@ -195,7 +235,7 @@ export function rerollLevelUpChoices(state, currentChoices = [], count = OPTIONS
     const freshEntries = available.filter((opt) => !prevKeys.has(opt.key));
     const carriedEntries = shufflePool(available.filter((opt) => prevKeys.has(opt.key)));
     const forcedPool = [freshEntries[0], ...carriedEntries.slice(0, Math.max(0, count - 1))];
-    nextChoices = assignEmpoweredRolls(state.hero, shufflePool(forcedPool));
+    nextChoices = assignUpgradeBoonRolls(state.hero, shufflePool(forcedPool), options.level);
   }
 
   const nextState = {
@@ -410,6 +450,9 @@ function scaleValue(baseValue, changePerLevel, targetLevel, baseLevel) {
 }
 
 /* Always clones from the frozen enemy template so static data can never drift.
+ * Applies non-compounded tier multipliers:
+ * - XP: 0.50x Regular, 0.70x Mini-Boss, 0.90x Act Boss (keeping level XP thresholds unchanged).
+ * - HP & Armored Shield: 1.20x Regular, 1.50x Mini-Boss & Act Boss (strictly non-compounded).
  * Strips Vite-resolved `image` URLs so persisted combat state remains strictly serializable. */
 export function createActiveEnemy(enemyId) {
   const template = ENEMIES[enemyId];
@@ -433,6 +476,17 @@ export function createActiveEnemy(enemyId) {
     xp_reward = scaleValue(template.xp_reward, ENEMY_SCALING.XP_CHANGE, target, template.level);
     attack = scaleValue(template.attack, ENEMY_SCALING.ATTACK_CHANGE, target, template.level);
   }
+
+  const enemyTier = getEnemyTier(template.id);
+  const xpMult = enemyTier === 'actBoss'
+    ? ENEMY_XP_REWARD_MULT.ACT_BOSS
+    : (enemyTier === 'miniBoss' ? ENEMY_XP_REWARD_MULT.MINI_BOSS : ENEMY_XP_REWARD_MULT.REGULAR);
+  const durabilityMult = enemyTier === 'actBoss'
+    ? ENEMY_DURABILITY_MULT.ACT_BOSS
+    : (enemyTier === 'miniBoss' ? ENEMY_DURABILITY_MULT.MINI_BOSS : ENEMY_DURABILITY_MULT.REGULAR);
+
+  health = Math.max(1, Math.round(health * durabilityMult));
+  xp_reward = Math.max(1, Math.round(xp_reward * xpMult));
 
   const archMeta = getEnemyArchetype(template.id, template.archetype);
   const archetype = archMeta.id;
@@ -516,12 +570,12 @@ function buildFreshActEncounterTable(state, actId) {
   return [...nonStoryPhase1, ...existingStories.map((e) => ({ ...e }))];
 }
 
-/* Selects the next encounter in an Act's dynamic Gauntlet (10 / 15 / 20 fights):
+/* Selects the next encounter in an Act's dynamic Gauntlet (10 / 15 / 20 / 25 / 30 fights):
  * - Queued tutorial/ending stories fire without advancing the combat step counter.
  * - Phase 1 steps roll non-elite Phase 1 foes (or rare uncompleted lore stories).
- * - Mini-Boss step (5/10, 8/15, 10/20) guarantees the Act's Mini-Boss.
+ * - Mini-Boss step (Math.ceil(total / 2): 5/10, 8/15, 10/20, 13/25, 15/30) guarantees the Act's Mini-Boss.
  * - Phase 2 steps roll non-elite Phase 2 foes.
- * - Final step (10/10, 15/15, 20/20) guarantees the Act Boss. */
+ * - Final step (10/10, 15/15, 20/20, 25/25, 30/30) guarantees the Act Boss. */
 export function resolveNextGauntletEncounter(state) {
   const actId = state.locationId;
   const meta = ACT_GAUNTLET_META[actId];
@@ -577,7 +631,7 @@ export function resolveNextGauntletEncounter(state) {
     };
   }
 
-  // Filter out Mini-Boss & Act Boss from normal gauntlet steps 1–4 and 6–9
+  // Filter out Mini-Boss & Act Boss from normal gauntlet steps
   const table = state.random_encounters?.[actId] || [];
   const filteredPool = table.filter((entry) => {
     if (entry.category !== 'combat') return true;
@@ -618,14 +672,6 @@ function transitionToPhase2(state, actId) {
 }
 
 export const GEAR_SLOT_ORDER = Object.freeze(['helm', 'amulet', 'sword', 'armor', 'ring', 'boots']);
-
-const ACT_BOSS_ENEMY_IDS = new Set(
-  Object.values(ACT_GAUNTLET_META).map((meta) => meta.bossEnemyId),
-);
-
-export function isActBossEnemy(enemyId) {
-  return Boolean(enemyId && ACT_BOSS_ENEMY_IDS.has(enemyId));
-}
 
 export function createEquippedUpgradeSnapshot(item) {
   const slot = ITEM_SLOT_KEYS[item?.itemType];
@@ -905,7 +951,7 @@ export function runOnCloseStory(state, key) {
 }
 
 /* Returning to City restores 100% HP and allows free stat/gear management,
- * while resetting the current Act gauntlet, run tracking, 50-hit Combo Aegis, and Run Summary state. */
+ * while resetting the current Act gauntlet, run tracking, Combo, Parry state, and Run Summary state. */
 export function returnToCity(state) {
   const stats = computeHeroStats(state.hero);
   const prevActId = state.locationId && state.locationId !== CITY_ID ? state.locationId : null;
@@ -926,8 +972,6 @@ export function returnToCity(state) {
     next_encounters: [],
     random_encounters: resetTables,
     attack_combo: 0,
-    combo_shield: false,
-    shield_charge: 0,
     parry_tight_active: false,
     followup_active: false,
     disruption: null,
@@ -977,4 +1021,12 @@ export function enterAct(state, actId) {
   };
 }
 
-export { createActiveRun, getActGauntletMeta, GAUNTLET_MINIBOSS_INDEX, GAUNTLET_TOTAL_ENCOUNTERS };
+export {
+  createActiveRun,
+  getActGauntletMeta,
+  getEnemyTier,
+  isActBossEnemy,
+  isMiniBossEnemy,
+  GAUNTLET_MINIBOSS_INDEX,
+  GAUNTLET_TOTAL_ENCOUNTERS,
+};

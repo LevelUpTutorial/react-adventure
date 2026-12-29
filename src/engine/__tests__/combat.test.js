@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import * as CONSTANTS from '@/data/constants.js';
 import {
   CAUSE_OF_DEATH,
-  COMBO_AEGIS_THRESHOLD,
+  COMBO_MILESTONES,
   GENDER_FEMALE,
   GENDER_MALE,
+  MINI_BOSS_HEAL_PCT,
   MIN_ATTACK_SPEED,
   RUN_OUTCOMES,
   STUN_RULES,
@@ -305,55 +307,40 @@ describe('combo escalation & timing helpers', () => {
     expect(isEnemyTelegraphChanneling({ archetype: ARCHETYPE_ARMORED, casting: false, heavy_attack_next: false })).toBe(false);
   });
 
-  it('tracks combo hits, tier ups, 50-hit Combo Aegis charge, 15x/25x/50x milestones, and miss protection', () => {
-    expect(COMBO_AEGIS_THRESHOLD).toBe(50);
-    expect(TIMING.SHIELD_CHARGE_HITS).toBe(50);
+  it('tracks combo hits, tier ups, and 15x/25x/50x milestones with Combo Aegis completely removed', () => {
+    expect('COMBO_AEGIS_THRESHOLD' in CONSTANTS).toBe(false);
+    expect('SHIELD_CHARGE_HITS' in TIMING).toBe(false);
+    expect(COMBO_MILESTONES).toEqual([15, 25, 50]);
 
-    const start = { attack_combo: 4, best_combo: 4, combo_shield: false, shield_charge: 4 };
+    const start = { attack_combo: 4, best_combo: 4 };
     const hit5 = applyComboHit(start);
     expect(hit5).toEqual({
       nextCombo: 5,
       bestCombo: 5,
-      comboShield: false,
-      shieldCharge: 5,
-      shieldJustCharged: false,
       tierUp: 1,
       comboMilestone: 0,
     });
 
-    // 49 hits does NOT charge Combo Aegis yet
-    const hit49 = applyComboHit({
-      attack_combo: 48,
-      best_combo: 48,
-      combo_shield: false,
-      shield_charge: 48,
-    });
+    // 49 hits does not cross 50x yet
+    const hit49 = applyComboHit({ attack_combo: 48, best_combo: 48 });
     expect(hit49).toEqual({
       nextCombo: 49,
       bestCombo: 49,
-      comboShield: false,
-      shieldCharge: 49,
-      shieldJustCharged: false,
       tierUp: 0,
       comboMilestone: 0,
     });
 
-    // 50th consecutive hit charges Combo Aegis and crosses 50x milestone
-    const charge = applyComboHit({
-      attack_combo: 49,
-      best_combo: 49,
-      combo_shield: false,
-      shield_charge: 49,
-    });
-    expect(charge).toEqual({
+    // 50th consecutive hit crosses pure 50x milestone with zero Aegis state
+    const hit50 = applyComboHit({ attack_combo: 49, best_combo: 49 });
+    expect(hit50).toEqual({
       nextCombo: 50,
       bestCombo: 50,
-      comboShield: true,
-      shieldCharge: 0,
-      shieldJustCharged: true,
       tierUp: 10,
       comboMilestone: 50,
     });
+    expect('comboShield' in hit50).toBe(false);
+    expect('shieldCharge' in hit50).toBe(false);
+    expect('shieldJustCharged' in hit50).toBe(false);
 
     // 15x and 25x milestone crossing checks (including multi-combo jumps)
     expect(getCrossedComboMilestone(14, 15)).toBe(15);
@@ -361,37 +348,15 @@ describe('combo escalation & timing helpers', () => {
     expect(getCrossedComboMilestone(10, 52)).toBe(50);
     expect(getCrossedComboMilestone(15, 16)).toBe(0);
     expect(getCrossedComboMilestone(undefined, 0)).toBe(0);
-    expect(applyComboHit({ attack_combo: 14, best_combo: 14, combo_shield: false, shield_charge: 14 }).comboMilestone).toBe(15);
-    expect(applyComboHit({ attack_combo: 24, best_combo: 24, combo_shield: false, shield_charge: 24 }).comboMilestone).toBe(25);
-
-    // When shield already charged, shieldCharge stays at 0
-    const shieldedHit = applyComboHit({
-      attack_combo: 50,
-      best_combo: 50,
-      combo_shield: true,
-      shield_charge: 0,
-    });
-    expect(shieldedHit.comboShield).toBe(true);
-    expect(shieldedHit.shieldCharge).toBe(0);
-    expect(shieldedHit.shieldJustCharged).toBe(false);
-    expect(shieldedHit.comboMilestone).toBe(0);
+    expect(applyComboHit({ attack_combo: 14, best_combo: 14 }).comboMilestone).toBe(15);
+    expect(applyComboHit({ attack_combo: 24, best_combo: 24 }).comboMilestone).toBe(25);
 
     // Extra combo parameter
-    expect(applyComboHit({ attack_combo: 1, best_combo: 1, combo_shield: false, shield_charge: 1 }, 3).nextCombo).toBe(5);
+    expect(applyComboHit({ attack_combo: 1, best_combo: 1 }, 3).nextCombo).toBe(5);
 
-    // Miss with and without Combo Aegis
-    expect(applyComboMiss({ attack_combo: 25, combo_shield: true })).toEqual({
-      nextCombo: 25,
-      comboShield: false,
-      shieldCharge: 0,
-      shielded: true,
-    });
-    expect(applyComboMiss({ attack_combo: 25, combo_shield: false })).toEqual({
-      nextCombo: 0,
-      comboShield: false,
-      shieldCharge: 0,
-      shielded: false,
-    });
+    // Miss resets combo directly to 0 (no Aegis protection)
+    expect(applyComboMiss()).toEqual({ nextCombo: 0 });
+    expect(applyComboMiss({ attack_combo: 25 })).toEqual({ nextCombo: 0 });
   });
 });
 
@@ -430,16 +395,16 @@ describe('resolveFollowupExpire, resolveHeroTimeout & resolveHeroMiss', () => {
     expect(events).toEqual([{ type: 'heldFire' }]);
   });
 
-  it('delegates normal timeout to miss with reason timeout and supports Combo Aegis', () => {
-    const state = makeCombatState(GENDER_MALE, 'WILD_BOAR', { attack_combo: 10, combo_shield: false });
+  it('delegates normal timeout to miss with reason timeout and resets combo directly to 0', () => {
+    const state = makeCombatState(GENDER_MALE, 'WILD_BOAR', { attack_combo: 10 });
     const res = resolveHeroTimeout(state);
     expect(res.nextState.attack_combo).toBe(0);
-    expect(res.events).toEqual([{ type: 'heroMiss', reason: 'timeout', shielded: false, combo: 0 }]);
+    expect('combo_shield' in res.nextState).toBe(false);
+    expect(res.events).toEqual([{ type: 'heroMiss', reason: 'timeout', combo: 0 }]);
 
-    const saved = resolveHeroMiss({ ...state, combo_shield: true });
-    expect(saved.nextState.attack_combo).toBe(10);
-    expect(saved.nextState.combo_shield).toBe(false);
-    expect(saved.events).toEqual([{ type: 'heroMiss', reason: 'timing', shielded: true, combo: 10 }]);
+    const missed = resolveHeroMiss(state);
+    expect(missed.nextState.attack_combo).toBe(0);
+    expect(missed.events).toEqual([{ type: 'heroMiss', reason: 'timing', combo: 0 }]);
   });
 });
 
@@ -460,7 +425,7 @@ describe('resolveHeroStrike', () => {
     const state = makeCombatState(GENDER_MALE, 'WILD_BOAR', { attack_combo: 4 });
     const missed = resolveHeroStrike(state, { timingTier: 'miss' });
     expect(missed.nextState.attack_combo).toBe(0);
-    expect(missed.events[0]).toEqual({ type: 'heroMiss', reason: 'timing', shielded: false, combo: 0 });
+    expect(missed.events[0]).toEqual({ type: 'heroMiss', reason: 'timing', combo: 0 });
   });
 
   it('reflects damage during Counter-Stance, absorbs via shield, and defeats hero at 0 HP', () => {
@@ -1358,8 +1323,6 @@ describe('resolveEnemyStrike', () => {
     Math.random.mockReturnValue(0.0);
     const flurry3 = makeCombatState(GENDER_MALE, 'ECLIPSE_SHARDLINGS', {
       attack_combo: 0,
-      combo_shield: true,
-      shield_charge: 0,
     });
     flurry3.active_enemy.attack = 100;
     flurry3.active_enemy.flurry_max_beats = 3;
@@ -1370,13 +1333,12 @@ describe('resolveEnemyStrike', () => {
     const f3Res = resolveEnemyStrike(flurry3);
     expect(f3Res.events[0].damage).toBe(72); // 100 * 0.48 * 1.5
     expect(f3Res.events[0].isCrit).toBe(true);
-    expect(f3Res.nextState.combo_shield).toBe(true); // preserved because hadCombo was false
+    expect(f3Res.events[0].comboReset).toBe(false);
 
-    // Enrager heavy swing (1.6x) saved by Combo Aegis
+    // Enrager heavy swing (1.6x) resets Normal combo directly to 0
     Math.random.mockReturnValue(0.99);
     const enrager = makeCombatState(GENDER_MALE, 'WILD_WOLF', {
       attack_combo: 12,
-      combo_shield: true,
     });
     enrager.active_enemy.archetype = ARCHETYPE_ENRAGER;
     enrager.active_enemy.attack = 50;
@@ -1387,9 +1349,8 @@ describe('resolveEnemyStrike', () => {
     expect(heavyRes.events[0]).toMatchObject({
       damage: 80,
       isHeavySwing: true,
-      shielded: true,
-      comboReset: false,
-      combo: 12,
+      comboReset: true,
+      combo: 0,
     });
   });
 
@@ -1601,12 +1562,10 @@ describe('audit fixes & balance mechanics regressions', () => {
     vi.restoreAllMocks();
   });
 
-  it('routes Skill shield-break combo through applyComboHit to advance shield_charge and charge 50-hit Combo Aegis', () => {
+  it('routes Skill shield-break combo through applyComboHit to advance combo and milestones cleanly', () => {
     Math.random.mockReturnValue(0.99);
     let state = makeCombatState(GENDER_MALE, 'WILD_BOAR', {
       attack_combo: 10,
-      shield_charge: 47,
-      combo_shield: false,
     });
     state = withAffixes(state, [
       { id: AFFIX_SHIELD_BREAK_COMBO, value: 5 },
@@ -1620,9 +1579,8 @@ describe('audit fixes & balance mechanics regressions', () => {
     expect(res.events[0].refunded).toBe(5); // 10 - 10 + 5 = 5, then +5 shieldBreakCombo = 10
     expect(res.events[0].shieldBreakComboBonus).toBe(5);
     expect(res.events[0].combo).toBe(10);
-    expect(res.events[0].shieldJustCharged).toBe(true);
-    expect(res.nextState.combo_shield).toBe(true);
-    expect(res.nextState.shield_charge).toBe(0);
+    expect('combo_shield' in res.nextState).toBe(false);
+    expect('shield_charge' in res.nextState).toBe(false);
   });
 
   it('applies ARMOR_DAMAGE_MULT and non-stacking Frostbit/Scorched +45% to COMBO_LIGHTNING on Armored enemies', () => {
@@ -1761,7 +1719,7 @@ describe('audit fixes & balance mechanics regressions', () => {
     expect(cappedSkill.events[0].stunResisted).toBe(true);
   });
 
-  it('implements two-state Normal/Tight Parry transitions, combo-safe Tight misses, Aegis consumption, and resets', () => {
+  it('implements two-state Normal/Tight Parry transitions, combo-safe Tight misses, and resets without Combo Aegis', () => {
     Math.random.mockReturnValue(0.99);
     const state = makeCombatState(GENDER_MALE, 'WILD_BOAR', { attack_combo: 8 });
     state.active_enemy.health = 500;
@@ -1781,45 +1739,41 @@ describe('audit fixes & balance mechanics regressions', () => {
     expect(parry2.events[0].wasTightParry).toBe(true);
     expect(parry2.nextState.attack_combo).toBe(10);
 
-    // 3. Missing a Tight Parry WITHOUT Combo Aegis: takes damage (absorbed by Vanguard parry shield), resets to Normal, PRESERVES attack_combo
+    // 3. Missing a Tight Parry: takes damage (absorbed by Vanguard parry shield), resets to Normal, PRESERVES attack_combo
     const missedTight = resolveEnemyStrike(parry2.nextState);
     expect(missedTight.events[0]).toMatchObject({
       type: 'enemyHit',
       damage: 20,
       shieldAbsorbed: 20,
       wasTightParry: true,
-      aegisBroken: false,
       parryResetToNormal: true,
       comboReset: false,
       combo: 10,
     });
+    expect('aegisBroken' in missedTight.events[0]).toBe(false);
     expect(missedTight.nextState.hero.shield).toBe(parry2.nextState.hero.shield - 20);
     expect(missedTight.nextState.parry_tight_active).toBe(false);
     expect(missedTight.nextState.attack_combo).toBe(10);
 
-    // 4. Missing a Tight Parry WITH active Combo Aegis: takes damage, consumes Aegis, resets to Normal, PRESERVES combo
-    const tightWithAegis = {
+    // 4. Missing a Tight Parry with 0 shield deals direct HP damage, resets to Normal, PRESERVES combo
+    const missedTightHp = resolveEnemyStrike({
       ...parry2.nextState,
-      combo_shield: true,
-      shield_charge: 0,
       hero: { ...parry2.nextState.hero, shield: 0, health: 200 },
-    };
-    const missedTightAegis = resolveEnemyStrike(tightWithAegis);
-    expect(missedTightAegis.events[0]).toMatchObject({
+    });
+    expect(missedTightHp.events[0]).toMatchObject({
       type: 'enemyHit',
       damage: 20,
+      hpDamage: 20,
       wasTightParry: true,
-      aegisBroken: true,
       parryResetToNormal: true,
       comboReset: false,
       combo: 10,
     });
-    expect(missedTightAegis.nextState.hero.health).toBe(180);
-    expect(missedTightAegis.nextState.combo_shield).toBe(false);
-    expect(missedTightAegis.nextState.parry_tight_active).toBe(false);
-    expect(missedTightAegis.nextState.attack_combo).toBe(10);
+    expect(missedTightHp.nextState.hero.health).toBe(180);
+    expect(missedTightHp.nextState.parry_tight_active).toBe(false);
+    expect(missedTightHp.nextState.attack_combo).toBe(10);
 
-    // 5. Missing a NORMAL Parry without Aegis resets attack_combo to 0
+    // 5. Missing a NORMAL Parry resets attack_combo directly to 0
     const missedNormal = resolveEnemyStrike(missedTight.nextState);
     expect(missedNormal.events[0]).toMatchObject({
       type: 'enemyHit',
@@ -1934,11 +1888,11 @@ describe('Run Summary combat tracking & causeOfDeath specificity', () => {
     expect(state.activeRun.peakCombo).toBe(5);
   });
 
-  it('stages victory Run Summary on Act 8 Boss defeat (20/20) while preserving queued ACT8_ENDING story', () => {
+  it('stages victory Run Summary on Act 8 Boss defeat (30/30) while preserving queued ACT8_ENDING story', () => {
     const state = makeCombatState(GENDER_MALE, 'A8B2_THE_ECLIPSE_AVATAR', {
       locationId: 'act8',
-      gauntlet: { actId: 'act8', step: 20, total: 20 },
-      activeRun: { actId: 'act8', highestEncounter: 20, peakCombo: 42, equippedUpgradesBySlot: {} },
+      gauntlet: { actId: 'act8', step: 30, total: 30 },
+      activeRun: { actId: 'act8', highestEncounter: 30, peakCombo: 42, equippedUpgradesBySlot: {} },
       next_encounters: [],
     });
     state.active_enemy.health = 1;
@@ -1952,19 +1906,80 @@ describe('Run Summary combat tracking & causeOfDeath specificity', () => {
     expect(res.nextState.lastRunSummary).toMatchObject({
       outcome: RUN_OUTCOMES.VICTORY,
       actId: 'act8',
-      reachedEncounter: 20,
-      totalEncounters: 20,
+      reachedEncounter: 30,
+      totalEncounters: 30,
       peakCombo: 42,
       enemyId: 'A8B2_THE_ECLIPSE_AVATAR',
       causeOfDeath: null,
     });
+    const defeatedEvent = res.events.find((e) => e.type === 'enemyDefeated');
+    expect(defeatedEvent.miniBossDefeated).toBe(false);
+    expect(defeatedEvent.miniBossHealed).toBe(0);
   });
 
-  it('emits 15x, 25x, and 50x comboMilestone events and charges 50-hit Aegis on heroHit and heroParry', () => {
+  it('restores +40% Max HP (clamped to maxHp) on Mini-Boss defeat and skips breather heal on regular enemies and Act Bosses', () => {
+    expect(MINI_BOSS_HEAL_PCT).toBe(0.4);
+
+    // 1. Defeating a Mini-Boss when hurt restores exact Math.round(maxHp * 0.40) without leveling up
+    const miniState = makeCombatState(GENDER_MALE, 'A1B1_THE_CORRUPTED_CHIEFTAIN', {
+      locationId: 'act1',
+      gauntlet: { actId: 'act1', step: 5, total: 10 },
+    });
+    // High hero level so Mini-Boss XP does not trigger a level-up second-wind heal
+    miniState.hero.level = 20;
+    miniState.hero.xp = 0;
+    miniState.hero.xp_to_levelup = 999999;
+    miniState.hero.health = 100;
+    miniState.active_enemy.health = 1;
+    miniState.hero.sword = { ...miniState.hero.sword, itemStats: { attack: 120, bonus_damage: 0, attack_speed: 0 } };
+    const maxHp = computeHeroStats(miniState.hero).health_full; // 416
+    const expectedHeal = Math.round(maxHp * MINI_BOSS_HEAL_PCT); // 166
+
+    const miniRes = resolveHeroStrike(miniState, { timingTier: 'good' });
+    const miniDefeated = miniRes.events.find((e) => e.type === 'enemyDefeated');
+    expect(miniDefeated.miniBossDefeated).toBe(true);
+    expect(miniDefeated.miniBossHealed).toBe(expectedHeal);
+    expect(miniRes.nextState.hero.health).toBe(100 + expectedHeal);
+
+    // 2. Defeating a Mini-Boss when missing < 40% HP clamps cleanly to maxHp
+    const nearFullMini = {
+      ...miniState,
+      hero: { ...miniState.hero, health: maxHp - 30 },
+    };
+    const clampedRes = resolveHeroStrike(nearFullMini, { timingTier: 'good' });
+    const clampedEvent = clampedRes.events.find((e) => e.type === 'enemyDefeated');
+    expect(clampedEvent.miniBossDefeated).toBe(true);
+    expect(clampedEvent.miniBossHealed).toBe(30);
+    expect(clampedRes.nextState.hero.health).toBe(maxHp);
+
+    // 3. Defeating a Mini-Boss at already full HP emits miniBossDefeated: true and miniBossHealed: 0
+    const fullMini = {
+      ...miniState,
+      hero: { ...miniState.hero, health: maxHp },
+    };
+    const fullRes = resolveHeroStrike(fullMini, { timingTier: 'good' });
+    const fullEvent = fullRes.events.find((e) => e.type === 'enemyDefeated');
+    expect(fullEvent.miniBossDefeated).toBe(true);
+    expect(fullEvent.miniBossHealed).toBe(0);
+    expect(fullRes.nextState.hero.health).toBe(maxHp);
+
+    // 4. Defeating a regular enemy does NOT trigger Mini-Boss breather heal
+    const regularState = makeCombatState(GENDER_MALE, 'WILD_WOLF');
+    regularState.hero.level = 20;
+    regularState.hero.xp_to_levelup = 999999;
+    regularState.hero.health = 100;
+    regularState.active_enemy.health = 1;
+    regularState.hero.sword = { ...regularState.hero.sword, itemStats: { attack: 120, bonus_damage: 0, attack_speed: 0 } };
+    const regularRes = resolveHeroStrike(regularState, { timingTier: 'good' });
+    const regularEvent = regularRes.events.find((e) => e.type === 'enemyDefeated');
+    expect(regularEvent.miniBossDefeated).toBe(false);
+    expect(regularEvent.miniBossHealed).toBe(0);
+    expect(regularRes.nextState.hero.health).toBe(100);
+  });
+
+  it('emits pure 15x, 25x, and 50x comboMilestone events on heroHit and heroParry with zero Combo Aegis state', () => {
     const base = makeCombatState(GENDER_MALE, 'WILD_BOAR', {
       attack_combo: 14,
-      shield_charge: 14,
-      combo_shield: false,
     });
     base.active_enemy.health = 5000;
     base.active_enemy.health_full = 5000;
@@ -1972,25 +1987,25 @@ describe('Run Summary combat tracking & causeOfDeath specificity', () => {
     const hit15 = resolveHeroStrike(base, { timingTier: 'good' });
     expect(hit15.events[0].combo).toBe(15);
     expect(hit15.events[0].comboMilestone).toBe(15);
-    expect(hit15.events[0].shieldJustCharged).toBe(false);
+    expect('shieldJustCharged' in hit15.events[0]).toBe(false);
 
     const parry25 = resolveHeroParry(
-      { ...base, attack_combo: 24, shield_charge: 24 },
+      { ...base, attack_combo: 24 },
       { inWindow: true },
     );
     expect(parry25.events[0].combo).toBe(25);
     expect(parry25.events[0].comboMilestone).toBe(25);
-    expect(parry25.events[0].shieldJustCharged).toBe(false);
+    expect('shieldJustCharged' in parry25.events[0]).toBe(false);
 
     const hit50 = resolveHeroStrike(
-      { ...base, attack_combo: 49, shield_charge: 49 },
+      { ...base, attack_combo: 49 },
       { timingTier: 'perfect' },
     );
     expect(hit50.events[0].combo).toBe(50);
     expect(hit50.events[0].comboMilestone).toBe(50);
-    expect(hit50.events[0].shieldJustCharged).toBe(true);
-    expect(hit50.nextState.combo_shield).toBe(true);
-    expect(hit50.nextState.shield_charge).toBe(0);
+    expect('shieldJustCharged' in hit50.events[0]).toBe(false);
+    expect('combo_shield' in hit50.nextState).toBe(false);
+    expect('shield_charge' in hit50.nextState).toBe(false);
   });
 });
 

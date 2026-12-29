@@ -71,7 +71,7 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
     <div className="game-viewport" style={{ backgroundImage: bgUrl ? `url(${bgUrl})` : undefined }}>
       <div className="game-scrim" />
 
-      {/* Non-blocking Screen-Edge FX Layer (Low-HP Vignette, Hero Hit Jolt, Combo Milestone & Aegis Aura) */}
+      {/* Non-blocking Screen-Edge FX Layer (Low-HP Vignette, Hero Hit Jolt & Combo Milestone Aura) */}
       <div className="screen-edge-fx" aria-hidden="true">
         <div className={`low-hp-vignette low-hp-${fx.lowHpMode || 'off'}`} />
         {fx.edgeJolt && (
@@ -82,9 +82,6 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
             key={fx.comboMilestoneFx.id}
             className={`edge-combo-aura milestone-${fx.comboMilestoneFx.milestone}`}
           />
-        )}
-        {fx.aegisFx && (
-          <div key={fx.aegisFx.id} className={`edge-aegis-flare flare-${fx.aegisFx.type}`} />
         )}
       </div>
 

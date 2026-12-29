@@ -717,13 +717,11 @@ describe('procedural Web Audio engine & multi-voice fantasy sequencer (src/engin
     audio.playParryWhiffFeedback({ isLockoutTap: true });
     expect(vibrateMock).toHaveBeenLastCalledWith(8);
 
-    // Aegis charged / saved / shattered / miss / evade / enemy shield shatter
-    audio.playShieldChargedFeedback();
-    expect(vibrateMock).toHaveBeenLastCalledWith([12, 20, 12, 20, 24]);
-    audio.playAegisSavedFeedback();
-    audio.playAegisShatteredFeedback();
-    audio.playMissFeedback(true);
-    audio.playMissFeedback(false);
+    // Miss / evade / enemy shield shatter (zero Aegis SFX exports)
+    expect(audio.playShieldChargedFeedback).toBeUndefined();
+    expect(audio.playAegisSavedFeedback).toBeUndefined();
+    expect(audio.playAegisShatteredFeedback).toBeUndefined();
+    audio.playMissFeedback();
     audio.playEvadeFeedback();
     audio.playShieldShatterFeedback();
 
@@ -782,16 +780,25 @@ describe('procedural Web Audio engine & multi-voice fantasy sequencer (src/engin
     audio.playRunOutcomeFeedback('unknown');
     audio.stopMusic();
 
-    // Level-up, standard vs Empowered 3x stat upgrade confirmation, and Reroll card-shuffle cue
+    // Level-up, standard vs 3x Empowered vs 5x Jackpot stat upgrade confirmation, Mini-Boss heal, and Reroll cue
     audio.playLevelUpFeedback();
     const oscBeforeStdUpgrade = ctx._oscillators.length;
     audio.playUpgradeConfirmFeedback();
     const stdUpgradeOscCount = ctx._oscillators.length - oscBeforeStdUpgrade;
 
     const oscBeforeEmpUpgrade = ctx._oscillators.length;
-    audio.playUpgradeConfirmFeedback({ isEmpowered: true });
+    audio.playUpgradeConfirmFeedback({ tier: 'pity', isEmpowered: true });
     const empUpgradeOscCount = ctx._oscillators.length - oscBeforeEmpUpgrade;
     expect(empUpgradeOscCount).toBeGreaterThan(stdUpgradeOscCount);
+
+    const oscBeforeJackpotUpgrade = ctx._oscillators.length;
+    audio.playUpgradeConfirmFeedback({ tier: 'jackpot', isEmpowered: true, isJackpot: true });
+    const jackpotUpgradeOscCount = ctx._oscillators.length - oscBeforeJackpotUpgrade;
+    expect(jackpotUpgradeOscCount).toBeGreaterThan(empUpgradeOscCount);
+
+    const oscBeforeMiniBossHeal = ctx._oscillators.length;
+    audio.playMiniBossHealFeedback();
+    expect(ctx._oscillators.length - oscBeforeMiniBossHeal).toBeGreaterThanOrEqual(4);
 
     const oscBeforeReroll = ctx._oscillators.length;
     audio.playUpgradeRerollFeedback();
@@ -816,14 +823,11 @@ describe('procedural Web Audio engine & multi-voice fantasy sequencer (src/engin
       audio.playHeavyHitFeedback('perfect', true);
       audio.playFollowupSpawnFeedback();
       audio.playHitFeedback('good', false);
-      audio.playMissFeedback(false);
+      audio.playMissFeedback();
       audio.playEnemyHitFeedback(false);
       audio.playEvadeFeedback();
       audio.playParryFeedback(false, { isTight: true });
       audio.playParryWhiffFeedback();
-      audio.playShieldChargedFeedback();
-      audio.playAegisSavedFeedback();
-      audio.playAegisShatteredFeedback();
       audio.playShieldShatterFeedback();
       audio.playEnrageFeedback();
       audio.playCasterCastFeedback();
@@ -835,8 +839,10 @@ describe('procedural Web Audio engine & multi-voice fantasy sequencer (src/engin
       audio.playComboMilestoneFeedback(50);
       audio.playRunOutcomeFeedback(RUN_OUTCOMES.VICTORY);
       audio.playLevelUpFeedback();
+      audio.playMiniBossHealFeedback();
       audio.playUpgradeConfirmFeedback();
-      audio.playUpgradeConfirmFeedback({ isEmpowered: true });
+      audio.playUpgradeConfirmFeedback({ tier: 'pity', isEmpowered: true });
+      audio.playUpgradeConfirmFeedback({ tier: 'jackpot', isJackpot: true });
       audio.playUpgradeRerollFeedback();
       audio.playLowHpPulse(1000);
       audio.playConfettiFirework();

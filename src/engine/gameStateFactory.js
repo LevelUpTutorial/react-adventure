@@ -215,8 +215,6 @@ export function createInitialGameState(
     playtime: 0,
     attack_combo: 0,
     best_combo: 0,
-    combo_shield: false,
-    shield_charge: 0,
     parry_tight_active: false,
     timing_center: TIMING.DEFAULT_CENTER_RATIO,
     followup_active: false,

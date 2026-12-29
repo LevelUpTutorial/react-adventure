@@ -19,7 +19,6 @@ export const STATUS_BADGE_PRIORITY = Object.freeze([
   'burn',
   'slow',
   'static',
-  'aegis',
   'hex',
   'stance',
   'flurry',
@@ -98,7 +97,6 @@ export function buildMirroredStatusBadges({
   heroBurnStacks = 0,
   heroBurnTicks = 0,
   heroSlowPct = 0,
-  heroAegis = false,
   heroDisruption = null,
   enemyShield = 0,
   enemyBurnStacks = 0,
@@ -268,19 +266,7 @@ export function buildMirroredStatusBadges({
     });
   }
 
-  // 5. Hero-specific active buffs / debuffs (Combo Aegis & Disruptor Hex)
-  if (heroAegis) {
-    heroCenterOut.push({
-      id: 'hero-aegis',
-      type: 'aegis',
-      variant: 'chip-aegis',
-      text: '✦ AEGIS',
-      hasShieldIcon: false,
-      isPayoff: false,
-      title: '50-Hit Combo Aegis ready: blocks one Combo reset',
-    });
-  }
-
+  // 5. Hero-specific active debuffs (Disruptor Hex)
   if (heroDisruption) {
     heroCenterOut.push({
       id: 'hero-hex',

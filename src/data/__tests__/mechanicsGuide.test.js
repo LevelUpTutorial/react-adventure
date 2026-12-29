@@ -1,26 +1,28 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AFFIX_CAPS,
-  COMBO_AEGIS_THRESHOLD,
   COMBO_MILESTONES,
   CRIT_OVERFLOW_TO_DAMAGE_RATIO,
   GENDER_FEMALE,
   GENDER_MALE,
   HERO_ARCHETYPES,
-  LEVELUP_EMPOWERED_CHANCE,
-  LEVELUP_EMPOWERED_MILESTONE_INTERVAL,
-  LEVELUP_EMPOWERED_MULT,
   LEVELUP_HEAL_RATIO,
+  LEVELUP_JACKPOT_CHANCE,
+  LEVELUP_JACKPOT_MULT,
+  LEVELUP_PITY_INTERVAL,
+  LEVELUP_PITY_MULT,
   LEVELUP_REROLLS_PER_ACT,
   MAX_CRIT_CHANCE,
   MAX_DAMAGE_REDUCTION,
   MAX_EVADE_CHANCE,
   MIN_ATTACK_SPEED,
+  MINI_BOSS_HEAL_PCT,
   RUN_OUTCOMES,
   RUN_SUMMARY_INPUT_GUARD_MS,
   SAVE_COMPATIBILITY,
   STUN_RULES,
   TIMING,
+  UPGRADE_PER_LEVELUP,
 } from '@/data/constants.js';
 import { ENCHANTMENT_RULES } from '@/data/enchantments.js';
 import { SKILL_LIST } from '@/data/skills.js';
@@ -54,7 +56,7 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     vi.resetModules();
   });
 
-  it('builds all 4 tabs covering every required combat, class, element, enemy, loot, and run mechanic', () => {
+  it('builds all 4 tabs covering every required combat, class, element, enemy, loot, and run mechanic with zero Aegis', () => {
     const tabs = buildMechanicsGuide();
     expect(tabs.map((tab) => tab.id)).toEqual([
       GUIDE_TAB_IDS.RHYTHM,
@@ -67,7 +69,6 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     const requiredIds = [
       'strike-timing',
       'combo-escalation',
-      'combo-aegis',
       'active-parry',
       'parry-lockout',
       'class-vanguard',
@@ -95,6 +96,7 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     for (const id of requiredIds) {
       expect(itemIds).toContain(id);
     }
+    expect(itemIds).not.toContain('combo-aegis');
     expect(new Set(itemIds).size).toBe(itemIds.length);
   });
 
@@ -108,10 +110,11 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
       expect(item.accent).toBeTruthy();
       expect(item.summary).not.toContain('\n');
       expect(item.summary.endsWith('.')).toBe(true);
-      expect(item.summary.length).toBeLessThanOrEqual(240);
+      expect(item.summary.length).toBeLessThanOrEqual(280);
       // Must not contain a second sentence after a period
       expect(item.summary.slice(0, -1)).not.toMatch(/\.\s+[A-Z]/);
       expect(item.summary).not.toMatch(/NaN|undefined|null/);
+      expect(item.summary.toLowerCase()).not.toContain('aegis');
     }
   });
 
@@ -130,15 +133,13 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     expect(escalation).toContain(`+${TIMING.ESCALATION_DMG_PER_TIER}%`);
     expect(escalation).toContain(COMBO_MILESTONES.map((m) => `${m}x`).join('/'));
 
-    const aegis = findItem(tabs, 'combo-aegis').summary;
-    expect(aegis).toContain(`${COMBO_AEGIS_THRESHOLD} hits`);
-
     const parry = findItem(tabs, 'active-parry').summary;
     expect(parry).toContain(`${TIMING.COUNTER_DAMAGE_MULT}×`);
     expect(parry).toContain(`${Math.round(TIMING.TIGHT_PARRY_WINDOW_MULT * 100)}%`);
     expect(parry).toContain(`${TIMING.MIN_PARRY_WINDOW_MS}ms`);
     expect(parry).toMatch(/missing Tight.*keeping Combo/i);
     expect(parry).toMatch(/missing Normal resets Combo/i);
+    expect(parry.toLowerCase()).not.toContain('aegis');
 
     expect(findItem(tabs, 'parry-lockout').summary).toContain(`${TIMING.PARRY_LOCKOUT_MS}ms`);
 
@@ -206,9 +207,12 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     );
 
     const gauntlets = findItem(tabs, 'act-gauntlets').summary;
-    expect(gauntlets).toContain('10 / 15 / 20');
+    expect(gauntlets).toContain('10 / 15 / 20 / 25 / 30');
+    expect(gauntlets).toContain(`+${Math.round(MINI_BOSS_HEAL_PCT * 100)}% Max HP Mini-Boss breather heal`);
     expect(gauntlets).toContain(`${ACT_GAUNTLET_META.act1.miniBossIndex}/${ACT_GAUNTLET_META.act1.total}`);
     expect(gauntlets).toContain(`${ACT_GAUNTLET_META.act2.miniBossIndex}/${ACT_GAUNTLET_META.act2.total}`);
+    expect(gauntlets).toContain(`${ACT_GAUNTLET_META.act4.miniBossIndex}/${ACT_GAUNTLET_META.act4.total}`);
+    expect(gauntlets).toContain(`${ACT_GAUNTLET_META.act6.miniBossIndex}/${ACT_GAUNTLET_META.act6.total}`);
     expect(gauntlets).toContain(`${ACT_GAUNTLET_META.act8.miniBossIndex}/${ACT_GAUNTLET_META.act8.total}`);
 
     const rarities = findItem(tabs, 'gear-rarities').summary;
@@ -234,13 +238,12 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
 
     const levelupBoonsItem = findItem(tabs, 'levelup-boons');
     const levelupBoons = levelupBoonsItem.summary;
-    expect(levelupBoonsItem.badge).toBe(`${LEVELUP_EMPOWERED_MULT}× BOONS`);
-    expect(levelupBoonsItem.badge).toBe('3× BOONS');
+    expect(levelupBoonsItem.badge).toBe(`${LEVELUP_PITY_MULT}× / ${LEVELUP_JACKPOT_MULT}× BOONS`);
+    expect(levelupBoonsItem.badge).toBe('3× / 5× BOONS');
     expect(levelupBoons).toContain(`+${Math.round(LEVELUP_HEAL_RATIO * 100)}% Max HP`);
     expect(levelupBoons).toContain(`${LEVELUP_REROLLS_PER_ACT} free Act Reroll`);
-    expect(levelupBoons).toContain(`${Math.round(LEVELUP_EMPOWERED_CHANCE * 100)}% Golden ${LEVELUP_EMPOWERED_MULT}×`);
-    expect(levelupBoons).toContain('1% Golden 3×');
-    expect(levelupBoons).toContain(`every ${LEVELUP_EMPOWERED_MILESTONE_INTERVAL} levels`);
+    expect(levelupBoons).toContain(`${Math.round(LEVELUP_JACKPOT_CHANCE * 100)}% ${LEVELUP_JACKPOT_MULT}× Jackpot`);
+    expect(levelupBoons).toContain(`${LEVELUP_PITY_MULT}× Empowered pillar on all ${UPGRADE_PER_LEVELUP} picks every ${LEVELUP_PITY_INTERVAL} levels`);
 
     const runFlow = findItem(tabs, 'run-flow').summary;
     expect(runFlow).toContain(RUN_OUTCOMES.VICTORY);
@@ -250,7 +253,6 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
   });
 
   it('reflects live mutations to mutable TIMING and HERO_ARCHETYPES objects immediately', () => {
-    TIMING.SHIELD_CHARGE_HITS = 75;
     TIMING.PARRY_LOCKOUT_MS = 640;
     TIMING.TIGHT_PARRY_WINDOW_MULT = 0.55;
     TIMING.PERFECT_HALF_MS = 42;
@@ -260,27 +262,27 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     const tabs = buildMechanicsGuide();
     expect(findItem(tabs, 'strike-timing').summary).toContain('±42ms');
     expect(findItem(tabs, 'strike-timing').summary).toContain('+12% on Lightning');
-    expect(findItem(tabs, 'combo-aegis').summary).toContain('75 hits');
-    expect(findItem(tabs, 'combo-aegis').badge).toBe('75 HITS');
     expect(findItem(tabs, 'parry-lockout').summary).toContain('640ms');
     expect(findItem(tabs, 'active-parry').summary).toContain('55%');
     expect(findItem(tabs, 'class-vanguard').summary).toContain('520 HP');
   });
 
-  it('reflects mocked module-level constant mutations (Aegis, Affix Caps, Evade Cap, Level-Up Boons, Rotation, Gauntlets)', async () => {
+  it('reflects mocked module-level constant mutations (Mini-Boss Heal, Affix Caps, Evade Cap, Level-Up Boons, Rotation, Gauntlets)', async () => {
     vi.resetModules();
     vi.doMock('@/data/constants.js', async (importOriginal) => {
       const orig = await importOriginal();
       return {
         ...orig,
-        COMBO_AEGIS_THRESHOLD: 35,
+        MINI_BOSS_HEAL_PCT: 0.35,
         MAX_EVADE_CHANCE: 65,
         MAX_CRIT_CHANCE: 90,
         CRIT_OVERFLOW_TO_DAMAGE_RATIO: 2,
         RUN_SUMMARY_INPUT_GUARD_MS: 800,
-        LEVELUP_EMPOWERED_CHANCE: 0.25,
-        LEVELUP_EMPOWERED_MILESTONE_INTERVAL: 4,
-        LEVELUP_EMPOWERED_MULT: 4,
+        LEVELUP_JACKPOT_CHANCE: 0.05,
+        LEVELUP_JACKPOT_MULT: 6,
+        LEVELUP_PITY_INTERVAL: 4,
+        LEVELUP_PITY_MULT: 4,
+        UPGRADE_PER_LEVELUP: 4,
         LEVELUP_REROLLS_PER_ACT: 2,
         LEVELUP_HEAL_RATIO: 0.25,
         AFFIX_CAPS: Object.freeze({
@@ -324,7 +326,6 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     const { buildMechanicsGuide: buildMockedGuide } = await import('@/data/mechanicsGuide.js');
     const tabs = buildMockedGuide();
 
-    expect(findItem(tabs, 'combo-aegis').summary).toContain('35 hits');
     expect(findItem(tabs, 'affix-caps').summary).toContain('40% Skill Refund');
     expect(findItem(tabs, 'affix-caps').summary).toContain('1250ms Parry Stagger');
     expect(findItem(tabs, 'affix-caps').summary).toContain('300% Combo Lightning');
@@ -334,18 +335,19 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     expect(findItem(tabs, 'crit-overflow').summary).toContain('90%');
     expect(findItem(tabs, 'crit-overflow').summary).toContain('1:2');
     expect(findItem(tabs, 'stat-caps').summary).toContain('65%');
-    expect(findItem(tabs, 'levelup-boons').badge).toBe('4× BOONS');
+    expect(findItem(tabs, 'levelup-boons').badge).toBe('4× / 6× BOONS');
     expect(findItem(tabs, 'levelup-boons').summary).toContain('+25% Max HP');
     expect(findItem(tabs, 'levelup-boons').summary).toContain('2 free Act Reroll');
-    expect(findItem(tabs, 'levelup-boons').summary).toContain('25% Golden 4×');
-    expect(findItem(tabs, 'levelup-boons').summary).toContain('every 4 levels');
+    expect(findItem(tabs, 'levelup-boons').summary).toContain('5% 6× Jackpot');
+    expect(findItem(tabs, 'levelup-boons').summary).toContain('4× Empowered pillar on all 4 picks every 4 levels');
     expect(findItem(tabs, 'enchant-swap').summary).toContain('6-hit (7s)');
     expect(findItem(tabs, 'enchant-ice').summary).toContain('7s Frostbit (-30% max slow, no freeze, and +55% Lightning');
     expect(findItem(tabs, 'enchant-fire').summary).toContain('7s Scorched (full Burn DoT and +50% Lightning');
     expect(findItem(tabs, 'enchant-lightning').summary).toContain('7s Shocked (+35% Fire/Burn');
     expect(findItem(tabs, 'run-flow').summary).toContain('800ms');
     expect(findItem(tabs, 'act-gauntlets').summary).toContain('12 / 18');
-    expect(findItem(tabs, 'act-gauntlets').summary).toContain('Act 1: 12 (Mini-Boss 6/12, Boss 12/12)');
+    expect(findItem(tabs, 'act-gauntlets').summary).toContain('+35% Max HP Mini-Boss breather heal');
+    expect(findItem(tabs, 'act-gauntlets').summary).toContain('Mini-Bosses Act 1 6/12, Act 2 9/18');
   });
 
   it('handles partial or missing optional constants via safe fallbacks', () => {
@@ -382,17 +384,7 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     }
     expect(findItem(tabs, 'act-gauntlets').summary).toContain('12 fights');
     expect(findItem(tabs, 'act-gauntlets').summary).toContain('Mini-Boss 6/12');
-
-    // Explicit COMBO_AEGIS_THRESHOLD and TIMING.SHIELD_CHARGE_HITS override branches
-    const directAegisTabs = buildMechanicsGuide({
-      constants: { COMBO_AEGIS_THRESHOLD: 30 },
-    });
-    expect(findItem(directAegisTabs, 'combo-aegis').summary).toContain('30 hits');
-
-    const aegisOverrideTabs = buildMechanicsGuide({
-      constants: { TIMING: { SHIELD_CHARGE_HITS: 42 } },
-    });
-    expect(findItem(aegisOverrideTabs, 'combo-aegis').summary).toContain('42 hits');
+    expect(findItem(tabs, 'act-gauntlets').summary).toContain('+40% Max HP Mini-Boss breather heal');
   });
 
   it('filters mechanics across all tabs case-insensitively and returns null for empty queries', () => {
@@ -413,6 +405,7 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     expect(shockedMatches[0].id).toBe('enchant-lightning');
 
     expect(filterMechanicsGuide(tabs, 'BRITTLE')).toEqual([]);
+    expect(filterMechanicsGuide(tabs, 'AEGIS')).toEqual([]);
 
     const parryMatches = filterMechanicsGuide(tabs, 'parry');
     expect(parryMatches.length).toBeGreaterThanOrEqual(3);

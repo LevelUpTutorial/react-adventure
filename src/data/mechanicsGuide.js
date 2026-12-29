@@ -4,25 +4,27 @@
 
 import {
   AFFIX_CAPS,
-  COMBO_AEGIS_THRESHOLD,
   COMBO_MILESTONES,
   CRIT_OVERFLOW_TO_DAMAGE_RATIO,
   GENDER_FEMALE,
   GENDER_MALE,
   HERO_ARCHETYPES,
-  LEVELUP_EMPOWERED_CHANCE,
-  LEVELUP_EMPOWERED_MILESTONE_INTERVAL,
-  LEVELUP_EMPOWERED_MULT,
   LEVELUP_HEAL_RATIO,
+  LEVELUP_JACKPOT_CHANCE,
+  LEVELUP_JACKPOT_MULT,
+  LEVELUP_PITY_INTERVAL,
+  LEVELUP_PITY_MULT,
   LEVELUP_REROLLS_PER_ACT,
   MAX_CRIT_CHANCE,
   MAX_DAMAGE_REDUCTION,
   MAX_EVADE_CHANCE,
   MIN_ATTACK_SPEED,
+  MINI_BOSS_HEAL_PCT,
   RUN_OUTCOMES,
   RUN_SUMMARY_INPUT_GUARD_MS,
   STUN_RULES,
   TIMING,
+  UPGRADE_PER_LEVELUP,
 } from '@/data/constants.js';
 import {
   COMBAT_ENCHANTMENT_LIST,
@@ -50,8 +52,6 @@ import {
   ENEMY_ARCHETYPE_TIMING,
 } from '@/data/enemyArchetypes.js';
 import { ITEM_SLOT_KEYS, RARITY_META } from '@/data/items.js';
-
-const INITIAL_TIMING_AEGIS = TIMING?.SHIELD_CHARGE_HITS;
 
 export const GUIDE_TAB_IDS = Object.freeze({
   RHYTHM: 'rhythm',
@@ -126,35 +126,14 @@ function summarizeGauntlets(actGauntletMeta, fallbackTotal, fallbackMiniBoss) {
     }
   }
 
-  const breakdownLabel = groups
-    .map((group) => (
-      `${formatActRange(group.startNum, group.endNum)}: ${group.total}`
-      + ` (Mini-Boss ${group.miniBossIndex}/${group.total}, Boss ${group.total}/${group.total})`
-    ))
-    .join('; ');
+  const breakdownLabel = `Mini-Bosses ${groups
+    .map((group) => `${formatActRange(group.startNum, group.endNum)} ${group.miniBossIndex}/${group.total}`)
+    .join(', ')}`;
 
   return {
     lengthsLabel: distinctTotals.join(' / '),
     breakdownLabel,
   };
-}
-
-function resolveAegisThreshold(constantsOverride) {
-  if (constantsOverride) {
-    if (constantsOverride.COMBO_AEGIS_THRESHOLD !== undefined) {
-      return numOr(constantsOverride.COMBO_AEGIS_THRESHOLD, 50);
-    }
-    if (constantsOverride.TIMING?.SHIELD_CHARGE_HITS !== undefined) {
-      return numOr(constantsOverride.TIMING.SHIELD_CHARGE_HITS, 50);
-    }
-    return 50;
-  }
-
-  // Reflect direct mutations to the live TIMING object as well as mocked COMBO_AEGIS_THRESHOLD
-  if (TIMING?.SHIELD_CHARGE_HITS !== undefined && TIMING.SHIELD_CHARGE_HITS !== INITIAL_TIMING_AEGIS) {
-    return numOr(TIMING.SHIELD_CHARGE_HITS, 50);
-  }
-  return numOr(COMBO_AEGIS_THRESHOLD ?? TIMING?.SHIELD_CHARGE_HITS, 50);
 }
 
 /**
@@ -199,8 +178,6 @@ export function buildMechanicsGuide(sources = {}) {
   const milestonesLabel = (comboMilestones && comboMilestones.length > 0 ? comboMilestones : [15, 25, 50])
     .map((m) => `${m}x`)
     .join('/');
-
-  const aegisHits = resolveAegisThreshold(c);
 
   const counterMult = formatMult(numOr(timing?.COUNTER_DAMAGE_MULT, 1.3));
   const tightPct = Math.round(numOr(timing?.TIGHT_PARRY_WINDOW_MULT, 0.6) * 100);
@@ -272,6 +249,9 @@ export function buildMechanicsGuide(sources = {}) {
   const enragerHeavyMult = formatMult(numOr(enemyTiming?.ENRAGER_HEAVY_DMG_MULT, 1.6));
 
   const gauntletSummary = summarizeGauntlets(actGauntletMeta, fallbackTotal, fallbackMiniBoss);
+  const miniBossHealPct = Math.round(
+    numOr(c ? c.MINI_BOSS_HEAL_PCT : MINI_BOSS_HEAL_PCT, 0.4) * 100,
+  );
 
   // --- Loot, Caps & Run Flow constants ---
   const slotCount = Object.keys(itemSlotKeys || {}).length || 6;
@@ -301,15 +281,23 @@ export function buildMechanicsGuide(sources = {}) {
   ].join(' / ');
   const inputGuardMs = numOr(c ? c.RUN_SUMMARY_INPUT_GUARD_MS : RUN_SUMMARY_INPUT_GUARD_MS, 600);
 
-  const empoweredChancePct = Math.round(
-    numOr(c ? c.LEVELUP_EMPOWERED_CHANCE : LEVELUP_EMPOWERED_CHANCE, 0.01) * 100,
+  const jackpotChancePct = Math.round(
+    numOr(c ? c.LEVELUP_JACKPOT_CHANCE : LEVELUP_JACKPOT_CHANCE, 0.01) * 100,
   );
-  const empoweredInterval = numOr(
-    c ? c.LEVELUP_EMPOWERED_MILESTONE_INTERVAL : LEVELUP_EMPOWERED_MILESTONE_INTERVAL,
+  const jackpotMult = numOr(
+    c ? c.LEVELUP_JACKPOT_MULT : LEVELUP_JACKPOT_MULT,
     5,
   );
-  const empoweredMult = numOr(
-    c ? c.LEVELUP_EMPOWERED_MULT : LEVELUP_EMPOWERED_MULT,
+  const pityInterval = numOr(
+    c ? c.LEVELUP_PITY_INTERVAL : LEVELUP_PITY_INTERVAL,
+    5,
+  );
+  const pityMult = numOr(
+    c ? c.LEVELUP_PITY_MULT : LEVELUP_PITY_MULT,
+    3,
+  );
+  const picksPerLevelUp = numOr(
+    c ? c.UPGRADE_PER_LEVELUP : UPGRADE_PER_LEVELUP,
     3,
   );
   const rerollsPerAct = numOr(
@@ -345,18 +333,11 @@ export function buildMechanicsGuide(sources = {}) {
           summary: `Every ${escalationStep}x Combo adds +${escalationDmgPct}% damage and +${escalationSpeedPct}% cursor tempo, with surge milestones at ${milestonesLabel}.`,
         },
         {
-          id: 'combo-aegis',
-          badge: `${aegisHits} HITS`,
-          title: 'Combo Aegis',
-          accent: '#38bdf8',
-          summary: `Landing ${aegisHits} hits stores a Combo Aegis that prevents a Normal Combo reset and clears on City return.`,
-        },
-        {
           id: 'active-parry',
           badge: 'PARRY',
           title: 'Normal → Tight Parry',
           accent: '#facc15',
-          summary: `Parrying deals a ${counterMult} Riposte and narrows the next window to Tight (${tightPct}%, min ${minParryMs}ms); missing Tight deals damage, spends charged Aegis, and resets to Normal keeping Combo, while missing Normal resets Combo.`,
+          summary: `Parrying deals a ${counterMult} Riposte and narrows the next window to Tight (${tightPct}%, min ${minParryMs}ms); missing Tight deals damage and resets to Normal keeping Combo, while missing Normal resets Combo.`,
         },
         {
           id: 'parry-lockout',
@@ -473,9 +454,9 @@ export function buildMechanicsGuide(sources = {}) {
         {
           id: 'act-gauntlets',
           badge: gauntletSummary.lengthsLabel,
-          title: 'Act Gauntlets',
+          title: 'Act Gauntlets & Mini-Boss Heal',
           accent: '#facc15',
-          summary: `Gauntlets span ${gauntletSummary.lengthsLabel} fights with persistent HP (${gauntletSummary.breakdownLabel}).`,
+          summary: `Gauntlets span ${gauntletSummary.lengthsLabel} fights with persistent HP and a +${miniBossHealPct}% Max HP Mini-Boss breather heal (${gauntletSummary.breakdownLabel}).`,
         },
       ],
     },
@@ -514,10 +495,10 @@ export function buildMechanicsGuide(sources = {}) {
         },
         {
           id: 'levelup-boons',
-          badge: `${empoweredMult}× BOONS`,
+          badge: `${pityMult}× / ${jackpotMult}× BOONS`,
           title: 'Level-Up Boons & Reroll',
           accent: '#facc15',
-          summary: `Level-ups restore +${levelUpHealPct}% Max HP, grant ${rerollsPerAct} free Act Reroll, and roll ${empoweredChancePct}% Golden ${empoweredMult}× Jackpots (guaranteed every ${empoweredInterval} levels).`,
+          summary: `Level-ups restore +${levelUpHealPct}% Max HP, grant ${rerollsPerAct} free Act Reroll, roll a ${jackpotChancePct}% ${jackpotMult}× Jackpot per pick, and guarantee a ${pityMult}× Empowered pillar on all ${picksPerLevelUp} picks every ${pityInterval} levels.`,
         },
         {
           id: 'run-flow',

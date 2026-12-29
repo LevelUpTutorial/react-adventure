@@ -2359,90 +2359,8 @@ export function playParryWhiffFeedback({ isLockoutTap = false } = {}) {
   vibrate(isLockoutTap ? 8 : 18);
 }
 
-/* Combo Aegis charged (at 50 consecutive hits) */
-export function playShieldChargedFeedback() {
-  const graph = getSfxGraph();
-  if (graph) {
-    const notes = [523.25, 659.25, 783.99, 1046.5];
-    notes.forEach((freq, idx) => {
-      scheduleTone(graph, graph.sfxGain, {
-        freq,
-        startOffset: idx * 0.055,
-        duration: 0.24,
-        type: idx === notes.length - 1 ? 'sine' : 'triangle',
-        gain: 0.16,
-      });
-    });
-  }
-  vibrate([12, 20, 12, 20, 24]);
-}
-
-/* Combo Aegis absorbed a miss or unparried Normal hit */
-export function playAegisSavedFeedback() {
-  const graph = getSfxGraph();
-  if (graph) {
-    scheduleTone(graph, graph.sfxGain, {
-      freq: 587.33,
-      endFreq: 880,
-      duration: 0.18,
-      type: 'sine',
-      gain: 0.18,
-    });
-    scheduleTone(graph, graph.sfxGain, {
-      freq: 1174.66,
-      endFreq: 1479.98,
-      startOffset: 0.045,
-      duration: 0.2,
-      type: 'triangle',
-      gain: 0.13,
-    });
-    scheduleNoise(graph, graph.sfxGain, {
-      duration: 0.08,
-      gain: 0.08,
-      filterType: 'highpass',
-      filterFreq: 3800,
-    });
-  }
-  vibrate([15, 25, 15, 25]);
-}
-
-/* Combo Aegis shattered/consumed on missed Tight Parry */
-export function playAegisShatteredFeedback() {
-  const graph = getSfxGraph();
-  if (graph) {
-    scheduleNoise(graph, graph.sfxGain, {
-      duration: 0.11,
-      gain: 0.16,
-      filterType: 'bandpass',
-      filterFreq: 3200,
-      filterEndFreq: 900,
-      filterQ: 1.8,
-    });
-    scheduleTone(graph, graph.sfxGain, {
-      freq: 820,
-      endFreq: 310,
-      duration: 0.2,
-      type: 'triangle',
-      gain: 0.17,
-    });
-    scheduleTone(graph, graph.sfxGain, {
-      freq: 1240,
-      endFreq: 480,
-      startOffset: 0.03,
-      duration: 0.18,
-      type: 'sine',
-      gain: 0.12,
-    });
-  }
-  vibrate([20, 18, 28]);
-}
-
-/* Miss feedback (delegates Aegis save when shielded) */
-export function playMissFeedback(shielded = false) {
-  if (shielded) {
-    playAegisSavedFeedback();
-    return;
-  }
+/* Miss feedback */
+export function playMissFeedback() {
   const graph = getSfxGraph();
   if (graph) {
     scheduleTone(graph, graph.sfxGain, {
@@ -2999,11 +2917,47 @@ export function playLevelUpFeedback() {
   vibrate([16, 16, 22, 16, 28]);
 }
 
-export function playUpgradeConfirmFeedback({ isEmpowered = false } = {}) {
+export function playUpgradeConfirmFeedback({ tier = null, isEmpowered = false, isJackpot = false } = {}) {
   const graph = getSfxGraph();
-  if (isEmpowered) {
+  const isFiveX = tier === 'jackpot' || Boolean(isJackpot);
+  const isThreeX = !isFiveX && (tier === 'pity' || Boolean(isEmpowered));
+
+  if (isFiveX) {
     if (graph) {
-      // Richer golden ascending major-9th arpeggio + harmonic shimmer for Empowered jackpot pick
+      // Brighter radiant mythic ascending chime + sparkling overtone for 5x Jackpot pick
+      const notes = [659.25, 880, 1108.73, 1318.51, 1760, 2217.46];
+      notes.forEach((freq, idx) => {
+        const startOffset = idx * 0.036;
+        scheduleTone(graph, graph.sfxGain, {
+          freq,
+          startOffset,
+          duration: idx === notes.length - 1 ? 0.36 : 0.17,
+          type: idx % 2 === 0 ? 'triangle' : 'sine',
+          gain: 0.155,
+        });
+      });
+      scheduleTone(graph, graph.sfxGain, {
+        freq: 2637.02,
+        startOffset: 0.16,
+        duration: 0.32,
+        type: 'sine',
+        gain: 0.085,
+      });
+      scheduleNoise(graph, graph.sfxGain, {
+        startOffset: 0.05,
+        duration: 0.16,
+        gain: 0.085,
+        filterType: 'highpass',
+        filterFreq: 6200,
+      });
+    }
+    vibrate([16, 12, 20, 12, 28]);
+    return;
+  }
+
+  if (isThreeX) {
+    if (graph) {
+      // Richer golden ascending major-9th arpeggio + harmonic shimmer for 3x Empowered pick
       const notes = [587.33, 739.99, 880, 1174.66, 1479.98];
       notes.forEach((freq, idx) => {
         const startOffset = idx * 0.042;
@@ -3054,6 +3008,31 @@ export function playUpgradeConfirmFeedback({ isEmpowered = false } = {}) {
     });
   }
   vibrate(12);
+}
+
+/* Mini-Boss Breather Heal: gentle emerald restorative triad + victory shimmer */
+export function playMiniBossHealFeedback() {
+  const graph = getSfxGraph();
+  if (graph) {
+    const notes = [440, 554.37, 659.25, 880];
+    notes.forEach((freq, idx) => {
+      scheduleTone(graph, graph.sfxGain, {
+        freq,
+        startOffset: idx * 0.055,
+        duration: idx === notes.length - 1 ? 0.34 : 0.2,
+        type: idx % 2 === 0 ? 'sine' : 'triangle',
+        gain: 0.13,
+      });
+    });
+    scheduleNoise(graph, graph.sfxGain, {
+      startOffset: 0.04,
+      duration: 0.12,
+      gain: 0.055,
+      filterType: 'highpass',
+      filterFreq: 4800,
+    });
+  }
+  vibrate([12, 18, 18]);
 }
 
 /* Level-Up Reroll: crisp 3-beat card-shuffle / dice-tumble tactile cue */

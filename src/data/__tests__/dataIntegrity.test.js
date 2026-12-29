@@ -395,16 +395,16 @@ describe('cross-module data integrity', () => {
     }
   });
 
-  it('validates every Act 10/15/20 gauntlet schedule, encounter references, boss IDs, and story onCloseKeys', () => {
+  it('validates every Act 10/15/20/25/30 gauntlet schedule, encounter references, boss IDs, and story onCloseKeys', () => {
     const expectedTotals = {
       act1: { total: 10, miniBossIndex: 5 },
       act2: { total: 15, miniBossIndex: 8 },
       act3: { total: 15, miniBossIndex: 8 },
-      act4: { total: 15, miniBossIndex: 8 },
-      act5: { total: 15, miniBossIndex: 8 },
-      act6: { total: 15, miniBossIndex: 8 },
-      act7: { total: 15, miniBossIndex: 8 },
-      act8: { total: 20, miniBossIndex: 10 },
+      act4: { total: 20, miniBossIndex: 10 },
+      act5: { total: 20, miniBossIndex: 10 },
+      act6: { total: 25, miniBossIndex: 13 },
+      act7: { total: 25, miniBossIndex: 13 },
+      act8: { total: 30, miniBossIndex: 15 },
     };
 
     for (const act of ACTS) {
@@ -413,6 +413,7 @@ describe('cross-module data integrity', () => {
       expect(meta).toBeDefined();
       expect(meta.total).toBe(expectedTotals[act.id].total);
       expect(meta.miniBossIndex).toBe(expectedTotals[act.id].miniBossIndex);
+      expect(meta.miniBossIndex).toBe(Math.ceil(meta.total / 2));
       expect(getActGauntletMeta(act.id)).toBe(meta);
       expect(tables).toBeDefined();
       expect(ENEMIES[meta.miniBossEnemyId]).toBeDefined();

@@ -2,7 +2,13 @@
  * Keeps 60/120fps cooldown, hold-charge, burn DoT, and enemy archetype timers in mutable refs
  * (zero React re-render churn) while updating React state on discrete combat events. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { HITSTOP_MS, LOW_HP_THRESHOLD_RATIO, RUN_OUTCOMES, TIMING } from '../data/constants.js';
+import {
+  HITSTOP_MS,
+  LOW_HP_THRESHOLD_RATIO,
+  MINI_BOSS_HEAL_PCT,
+  RUN_OUTCOMES,
+  TIMING,
+} from '../data/constants.js';
 import { ID_FIRE, ID_ICE, ID_LIGHTNING, ID_NONE } from '../data/enchantments.js';
 import {
   ARCHETYPE_COUNTER,
@@ -65,8 +71,6 @@ import { saveGameState } from '../engine/storage.js';
 import {
   isMusicMuted,
   isSfxMuted,
-  playAegisSavedFeedback,
-  playAegisShatteredFeedback,
   playBossEntryFeedback,
   playCasterCastFeedback,
   playChargeReadyFeedback,
@@ -84,12 +88,12 @@ import {
   playLevelUpFeedback,
   playLootDropFeedback,
   playLowHpPulse,
+  playMiniBossHealFeedback,
   playMissFeedback,
   playParryFeedback,
   playParryWhiffFeedback,
   playRarityConfetti,
   playRunOutcomeFeedback,
-  playShieldChargedFeedback,
   playShieldShatterFeedback,
   playSkillFeedback,
   playUpgradeConfirmFeedback,
@@ -180,7 +184,6 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
   const [shieldBreakFx, setShieldBreakFx] = useState(null);
   const [deathFx, setDeathFx] = useState(null);
   const [enchantBurst, setEnchantBurst] = useState(null);
-  const [aegisFx, setAegisFx] = useState(null);
   const [comboMilestoneFx, setComboMilestoneFx] = useState(null);
   const [edgeJolt, setEdgeJolt] = useState(null);
   const [screenShake, setScreenShake] = useState(null);
@@ -425,14 +428,6 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     setEnchantBurst({ id, element });
     setTimeout(() => {
       setEnchantBurst((prev) => (prev?.id === id ? null : prev));
-    }, duration);
-  }, []);
-
-  const triggerAegisFx = useCallback((type, duration = 560) => {
-    const id = nextFxId();
-    setAegisFx({ id, type });
-    setTimeout(() => {
-      setAegisFx((prev) => (prev?.id === id ? null : prev));
     }, duration);
   }, []);
 
@@ -723,13 +718,6 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
           playComboMilestoneFeedback(ev.comboMilestone);
           triggerComboMilestoneFx(ev.comboMilestone, ev.comboMilestone >= 50 ? 820 : 640);
         }
-
-        if (ev.shieldJustCharged) {
-          playShieldChargedFeedback();
-          triggerAegisFx('locked', 740);
-          triggerHeroFlash('aegis', 300);
-          pushFloatingText({ target: 'hero', text: 'AEGIS READY!', variant: 'shield', offsetY: -20, duration: 1100 });
-        }
       } else if (ev.type === 'heroParry') {
         parryLockoutRef.current = 0;
         const isTight = Boolean(ev.wasTightParry);
@@ -882,13 +870,6 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
           playComboMilestoneFeedback(ev.comboMilestone);
           triggerComboMilestoneFx(ev.comboMilestone, ev.comboMilestone >= 50 ? 820 : 640);
         }
-
-        if (ev.shieldJustCharged) {
-          playShieldChargedFeedback();
-          triggerAegisFx('locked', 740);
-          triggerHeroFlash('aegis', 300);
-          pushFloatingText({ target: 'hero', text: 'AEGIS READY!', variant: 'shield', offsetY: -40, duration: 1100 });
-        }
       } else if (ev.type === 'heroSkill') {
         playSkillFeedback(ev.isHeal, {
           skillId: ev.skillId,
@@ -987,12 +968,6 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
             playComboMilestoneFeedback(ev.comboMilestone);
             triggerComboMilestoneFx(ev.comboMilestone, ev.comboMilestone >= 50 ? 820 : 640);
           }
-          if (ev.shieldJustCharged) {
-            playShieldChargedFeedback();
-            triggerAegisFx('locked', 740);
-            triggerHeroFlash('aegis', 300);
-            pushFloatingText({ target: 'hero', text: 'AEGIS READY!', variant: 'shield', offsetY: -40, duration: 1100 });
-          }
         }
         if (ev.refunded > 0) {
           pushFloatingText({ target: 'hero', text: `+${ev.refunded}x REFUND`, variant: 'counter', offsetY: 22, duration: 820 });
@@ -1029,10 +1004,6 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
         chargeStartRef.current = 0;
         chargeReadyChimedRef.current = false;
         playEnemyHitFeedback(true, { blockedByShield: ev.shieldAbsorbed > 0 && ev.hpDamage === 0 });
-        if (ev.shielded) {
-          playAegisSavedFeedback();
-          triggerAegisFx('saved', 500);
-        }
         const postReflectStats = computeHeroStats(nextState.hero);
         if (
           nextState.hero.health > 0
@@ -1049,11 +1020,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
           triggerEdgeJolt('heavy', 250);
         }
         pushBurst({ target: 'hero', variant: 'enemy-crit', duration: 360 });
-        triggerBanner(
-          'COUNTER-STANCE!',
-          'miss',
-          ev.shielded ? 'AEGIS SAVED COMBO!' : 'STRIKE REFLECTED · HOLD FIRE!',
-        );
+        triggerBanner('COUNTER-STANCE!', 'miss', 'STRIKE REFLECTED · HOLD FIRE!');
         if (ev.hpDamage > 0) {
           pushFloatingText({
             target: 'hero',
@@ -1073,18 +1040,10 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
           });
         }
       } else if (ev.type === 'heroMiss') {
-        playMissFeedback(ev.shielded);
-        if (ev.shielded) {
-          triggerAegisFx('saved', 500);
-          triggerHeroFlash('aegis', 260);
-          triggerBanner('AEGIS SAVED!', 'shield', `COMBO ${ev.combo}x KEPT`);
-          pushFloatingText({ target: 'hero', text: 'AEGIS SAVED!', variant: 'shield', duration: 950 });
-          pushBurst({ target: 'hero', variant: 'shield', duration: 420 });
-        } else {
-          triggerBanner(ev.reason === 'timeout' ? 'TOO SLOW' : 'MISS', 'miss', 'COMBO RESET');
-          pushFloatingText({ target: 'hero', text: 'MISS', variant: 'miss', duration: 720 });
-          triggerShake('light', 150);
-        }
+        playMissFeedback();
+        triggerBanner(ev.reason === 'timeout' ? 'TOO SLOW' : 'MISS', 'miss', 'COMBO RESET');
+        pushFloatingText({ target: 'hero', text: 'MISS', variant: 'miss', duration: 720 });
+        triggerShake('light', 150);
       } else if (ev.type === 'enemyHit') {
         parryLockoutRef.current = 0;
         chargeStartRef.current = 0;
@@ -1092,13 +1051,6 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
         playEnemyHitFeedback(ev.isCrit || ev.isHeavySwing, {
           blockedByShield: ev.shieldAbsorbed > 0 && ev.hpDamage === 0,
         });
-        if (ev.aegisBroken) {
-          playAegisShatteredFeedback();
-          triggerAegisFx('shattered', 520);
-        } else if (ev.shielded) {
-          playAegisSavedFeedback();
-          triggerAegisFx('saved', 500);
-        }
         if (ev.justEnraged) {
           playEnrageFeedback();
           pushBurst({ target: 'enemy', variant: 'enrage', duration: 460 });
@@ -1114,7 +1066,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
         const isHeavyIncoming = Boolean(ev.isCrit || ev.isHeavySwing);
         triggerEnemyAnim(isHeavyIncoming ? 'heavy-attack' : 'attack', isHeavyIncoming ? 245 : 200);
         triggerHeroAnim(isHeavyIncoming ? 'heavy-hit' : 'hit', isHeavyIncoming ? 240 : 190);
-        triggerHeroFlash(ev.hpDamage === 0 ? 'aegis' : (isHeavyIncoming ? 'heavy-hit' : 'hit'), isHeavyIncoming ? 230 : 185);
+        triggerHeroFlash(ev.hpDamage === 0 ? 'shield' : (isHeavyIncoming ? 'heavy-hit' : 'hit'), isHeavyIncoming ? 230 : 185);
         triggerShake(ev.isHeavySwing ? 'heavy' : (ev.isCrit ? 'medium' : 'light'), isHeavyIncoming ? 220 : 175);
         if (ev.hpDamage > 0) {
           triggerEdgeJolt(isHeavyIncoming ? 'heavy' : 'light', isHeavyIncoming ? 250 : 200);
@@ -1126,16 +1078,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
         });
 
         if (ev.wasTightParry) {
-          triggerBanner(
-            'TIGHT PARRY MISSED',
-            'miss',
-            ev.aegisBroken ? 'AEGIS LOST · PARRY NORMAL' : 'COMBO KEPT · PARRY NORMAL',
-          );
-          if (ev.aegisBroken) {
-            pushFloatingText({ target: 'hero', text: 'AEGIS LOST!', variant: 'miss', offsetY: -36, duration: 920 });
-          }
-        } else if (ev.shielded) {
-          triggerBanner('AEGIS SAVED!', 'shield', `COMBO ${ev.combo}x KEPT`);
+          triggerBanner('TIGHT PARRY MISSED', 'miss', 'COMBO KEPT · PARRY NORMAL');
         } else if (ev.isHeavySwing) {
           triggerBanner('HEAVY SLAM!', 'miss', ev.comboReset ? 'COMBO RESET' : 'BRACE FOR NEXT!');
         } else if (ev.comboReset) {
@@ -1234,6 +1177,33 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
           duration: 950,
         });
 
+        if (ev.miniBossDefeated) {
+          const postHealStats = computeHeroStats(nextState.hero);
+          if (
+            postHealStats.health_full > 0
+            && nextState.hero.health / postHealStats.health_full >= LOW_HP_THRESHOLD_RATIO
+          ) {
+            resetLowHpPulseCooldown();
+          }
+          const healPct = Math.round(MINI_BOSS_HEAL_PCT * 100);
+          playMiniBossHealFeedback();
+          triggerHeroFlash('heal', 340);
+          pushBurst({ target: 'hero', variant: 'skill-heal', duration: 480 });
+          triggerBanner(
+            `💚 MINI-BOSS CLEARED · +${healPct}% HP`,
+            'good',
+            ev.miniBossHealed > 0 ? `+${ev.miniBossHealed} HP BREATHER` : 'FULL HP RESTORED',
+          );
+          pushFloatingText({
+            target: 'hero',
+            text: ev.miniBossHealed > 0 ? `💚 +${ev.miniBossHealed} HP` : `💚 +${healPct}% HP`,
+            tag: 'MINI-BOSS BREATHER',
+            variant: 'good',
+            offsetY: -18,
+            duration: 1150,
+          });
+        }
+
         if (ev.actBossDefeated || ev.actChanged) {
           playRunOutcomeFeedback(RUN_OUTCOMES.VICTORY);
           playConfettiFirework();
@@ -1265,7 +1235,6 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     pushBurst,
     pushFloatingText,
     startDeathWindow,
-    triggerAegisFx,
     triggerBanner,
     triggerComboMilestoneFx,
     triggerDeathFx,
@@ -1359,7 +1328,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     }
   }, [clearChestTimers]);
 
-  // --- Spawn next encounter in the dynamic Act Gauntlet (10 / 15 / 20) ------
+  // --- Spawn next encounter in the dynamic Act Gauntlet (10 / 15 / 20 / 25 / 30) -
   const spawnNextEncounter = useCallback((currentState) => {
     const {
       encounter: rolledEncounter,
@@ -1849,7 +1818,6 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     setDeathFx(null);
     setShieldBreakFx(null);
     setEnchantBurst(null);
-    setAegisFx(null);
     setComboMilestoneFx(null);
     setEdgeJolt(null);
   }, [clearChestTimers]);
@@ -1936,7 +1904,11 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
   }, [activeStory, commitState]);
 
   const handleUpgradePickStart = useCallback((choice) => {
-    playUpgradeConfirmFeedback({ isEmpowered: Boolean(choice?.isEmpowered) });
+    playUpgradeConfirmFeedback({
+      tier: choice?.tier,
+      isEmpowered: Boolean(choice?.isEmpowered),
+      isJackpot: Boolean(choice?.isJackpot),
+    });
   }, []);
 
   const handleChooseUpgrade = useCallback((choiceOrKey, { audioPlayed = false } = {}) => {
@@ -1944,13 +1916,15 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
       ? choiceOrKey
       : (choiceOrKey?.statKey || choiceOrKey?.key);
     const amount = typeof choiceOrKey === 'object' ? (choiceOrKey?.amount || 1) : 1;
+    const tier = typeof choiceOrKey === 'object' ? choiceOrKey?.tier : null;
     const isEmpowered = typeof choiceOrKey === 'object' ? Boolean(choiceOrKey?.isEmpowered) : false;
+    const isJackpot = typeof choiceOrKey === 'object' ? Boolean(choiceOrKey?.isJackpot) : false;
 
     const cur = stateRef.current;
     const updatedHero = applyStatUpgrade(cur.hero, upgradeKey, false, amount);
     const nextState = { ...cur, hero: updatedHero };
     if (!audioPlayed) {
-      playUpgradeConfirmFeedback({ isEmpowered });
+      playUpgradeConfirmFeedback({ tier, isEmpowered, isJackpot });
     }
     commitState(nextState);
 
@@ -2156,7 +2130,6 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
       shieldBreakFx,
       deathFx,
       enchantBurst,
-      aegisFx,
       comboMilestoneFx,
       edgeJolt,
       lowHpMode,

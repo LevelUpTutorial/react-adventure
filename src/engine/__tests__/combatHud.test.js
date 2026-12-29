@@ -154,7 +154,6 @@ describe('buildMirroredStatusBadges', () => {
   it('visually distinguishes 6s payoffs (SCORCHED, FROSTBIT, SHOCKED) ahead of 1-4 buildup chips with zero arrows', () => {
     const { heroBadges, enemyBadges } = buildMirroredStatusBadges({
       heroShield: 120,
-      heroAegis: true,
       heroDisruption: 'shrink',
       enemyShield: 200,
       enemyBurnStacks: 5,
@@ -171,7 +170,8 @@ describe('buildMirroredStatusBadges', () => {
       enemyIsStunImmune: true,
     });
 
-    expect(heroBadges.map((b) => b.type)).toEqual(['hex', 'aegis', 'armor']);
+    expect(STATUS_BADGE_PRIORITY).not.toContain('aegis');
+    expect(heroBadges.map((b) => b.type)).toEqual(['hex', 'armor']);
     expect(enemyBadges.map((b) => b.type)).toEqual([
       'armor',
       'scorched',
