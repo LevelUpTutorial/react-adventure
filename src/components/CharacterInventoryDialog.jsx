@@ -11,6 +11,7 @@ export default function CharacterInventoryDialog({
   show,
   hero,
   heroStats,
+  legendaryEssence = 0,
   onClose,
   onUpgradeStat,
   onRefundStat,
@@ -18,6 +19,8 @@ export default function CharacterInventoryDialog({
   const [selectedSlot, setSelectedSlot] = useState(null);
 
   if (!show) return null;
+
+  const essenceBalance = Math.max(0, Math.floor(Number(legendaryEssence) || 0));
 
   const inventoryGrid = [
     [null, { slot: 'helm', item: hero.helm }, { slot: 'amulet', item: hero.amulet }],
@@ -44,9 +47,18 @@ export default function CharacterInventoryDialog({
             <h3 className="rpg-modal-title">Stats &amp; Inventory</h3>
             <span className="inventory-sub">Tap a gear slot to inspect · Free stat respec in City</span>
           </div>
-          <button type="button" className="rpg-close-btn" onClick={onClose} aria-label="Close">
-            ✕
-          </button>
+          <div className="inventory-header-right">
+            <span
+              className="inventory-essence-pill"
+              aria-label={`${essenceBalance} Legendary Essence`}
+              title="Legendary Essence for same-slot Reforging"
+            >
+              ✨ {essenceBalance}
+            </span>
+            <button type="button" className="rpg-close-btn" onClick={onClose} aria-label="Close">
+              ✕
+            </button>
+          </div>
         </div>
 
         <div className="rpg-modal-body inventory-body">
@@ -153,6 +165,7 @@ CharacterInventoryDialog.propTypes = {
   show: PropTypes.bool.isRequired,
   hero: PropTypes.object.isRequired,
   heroStats: PropTypes.object.isRequired,
+  legendaryEssence: PropTypes.number,
   onClose: PropTypes.func.isRequired,
   onUpgradeStat: PropTypes.func.isRequired,
   onRefundStat: PropTypes.func.isRequired,

@@ -6,6 +6,7 @@ import {
   GENDER_FEMALE,
   GENDER_MALE,
   HERO_ARCHETYPES,
+  LEGENDARY_SALVAGE_ESSENCE,
   LEVELUP_HEAL_RATIO,
   LEVELUP_JACKPOT_CHANCE,
   LEVELUP_JACKPOT_MULT,
@@ -17,6 +18,9 @@ import {
   MAX_EVADE_CHANCE,
   MIN_ATTACK_SPEED,
   MINI_BOSS_HEAL_PCT,
+  PERFECT_LEGENDARY_AFFIX_COUNT,
+  PERFECT_LEGENDARY_SALVAGE_ESSENCE,
+  REFORGE_ESSENCE_COST,
   RUN_OUTCOMES,
   RUN_SUMMARY_INPUT_GUARD_MS,
   SAVE_COMPATIBILITY,
@@ -86,6 +90,7 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
       'archetype-enrager',
       'act-gauntlets',
       'gear-rarities',
+      'legendary-essence-reforge',
       'affix-caps',
       'crit-overflow',
       'stat-caps',
@@ -102,7 +107,7 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
 
   it('enforces strict 1-sentence scannable brevity across every entry', () => {
     const items = flattenGuide(buildMechanicsGuide());
-    expect(items.length).toBeGreaterThanOrEqual(20);
+    expect(items.length).toBeGreaterThanOrEqual(21);
 
     for (const item of items) {
       expect(item.badge).toBeTruthy();
@@ -218,6 +223,13 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     const rarities = findItem(tabs, 'gear-rarities').summary;
     expect(rarities).toContain(`${RARITY_AFFIX_COUNT.uncommon} trigger affix`);
     expect(rarities).toContain(`${RARITY_AFFIX_COUNT.epic}`);
+    expect(rarities).toContain(`${PERFECT_LEGENDARY_AFFIX_COUNT} unique affixes`);
+
+    const reforgeItem = findItem(tabs, 'legendary-essence-reforge');
+    expect(reforgeItem.badge).toBe(`${REFORGE_ESSENCE_COST} ✨ REFORGE`);
+    expect(reforgeItem.summary).toContain(`+${LEGENDARY_SALVAGE_ESSENCE} Essence`);
+    expect(reforgeItem.summary).toContain(`+${PERFECT_LEGENDARY_SALVAGE_ESSENCE} for Perfect`);
+    expect(reforgeItem.summary).toContain(`spend ${REFORGE_ESSENCE_COST} Essence`);
 
     const caps = findItem(tabs, 'affix-caps').summary;
     expect(caps).toContain(`${Math.round(AFFIX_CAPS.SKILL_REFUND_COST_RATIO * 100)}%`);
@@ -267,7 +279,7 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     expect(findItem(tabs, 'class-vanguard').summary).toContain('520 HP');
   });
 
-  it('reflects mocked module-level constant mutations (Mini-Boss Heal, Affix Caps, Evade Cap, Level-Up Boons, Rotation, Gauntlets)', async () => {
+  it('reflects mocked module-level constant mutations (Mini-Boss Heal, Affix Caps, Essence/Reforge, Evade Cap, Level-Up Boons, Rotation, Gauntlets)', async () => {
     vi.resetModules();
     vi.doMock('@/data/constants.js', async (importOriginal) => {
       const orig = await importOriginal();
@@ -285,6 +297,10 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
         UPGRADE_PER_LEVELUP: 4,
         LEVELUP_REROLLS_PER_ACT: 2,
         LEVELUP_HEAL_RATIO: 0.25,
+        PERFECT_LEGENDARY_AFFIX_COUNT: 4,
+        LEGENDARY_SALVAGE_ESSENCE: 2,
+        PERFECT_LEGENDARY_SALVAGE_ESSENCE: 6,
+        REFORGE_ESSENCE_COST: 8,
         AFFIX_CAPS: Object.freeze({
           ...orig.AFFIX_CAPS,
           SKILL_REFUND_COST_RATIO: 0.4,
@@ -326,6 +342,10 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     const { buildMechanicsGuide: buildMockedGuide } = await import('@/data/mechanicsGuide.js');
     const tabs = buildMockedGuide();
 
+    expect(findItem(tabs, 'gear-rarities').summary).toContain('4 unique affixes');
+    expect(findItem(tabs, 'legendary-essence-reforge').badge).toBe('8 ✨ REFORGE');
+    expect(findItem(tabs, 'legendary-essence-reforge').summary).toContain('+2 Essence (+6 for Perfect)');
+    expect(findItem(tabs, 'legendary-essence-reforge').summary).toContain('spend 8 Essence');
     expect(findItem(tabs, 'affix-caps').summary).toContain('40% Skill Refund');
     expect(findItem(tabs, 'affix-caps').summary).toContain('1250ms Parry Stagger');
     expect(findItem(tabs, 'affix-caps').summary).toContain('300% Combo Lightning');
@@ -378,13 +398,15 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     });
 
     const items = flattenGuide(tabs);
-    expect(items.length).toBeGreaterThanOrEqual(20);
+    expect(items.length).toBeGreaterThanOrEqual(21);
     for (const item of items) {
       expect(item.summary).not.toMatch(/NaN|undefined|null/);
     }
     expect(findItem(tabs, 'act-gauntlets').summary).toContain('12 fights');
     expect(findItem(tabs, 'act-gauntlets').summary).toContain('Mini-Boss 6/12');
     expect(findItem(tabs, 'act-gauntlets').summary).toContain('+40% Max HP Mini-Boss breather heal');
+    expect(findItem(tabs, 'gear-rarities').summary).toContain('3 unique affixes');
+    expect(findItem(tabs, 'legendary-essence-reforge').summary).toContain('spend 5 Essence');
   });
 
   it('filters mechanics across all tabs case-insensitively and returns null for empty queries', () => {
@@ -403,6 +425,11 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     const shockedMatches = filterMechanicsGuide(tabs, 'SHOCKED');
     expect(shockedMatches).toHaveLength(1);
     expect(shockedMatches[0].id).toBe('enchant-lightning');
+
+    const reforgeMatches = filterMechanicsGuide(tabs, 'reforge');
+    expect(reforgeMatches).toHaveLength(1);
+    expect(reforgeMatches[0].id).toBe('legendary-essence-reforge');
+    expect(reforgeMatches[0].tabLabel).toBe('Loot & Runs');
 
     expect(filterMechanicsGuide(tabs, 'BRITTLE')).toEqual([]);
     expect(filterMechanicsGuide(tabs, 'AEGIS')).toEqual([]);

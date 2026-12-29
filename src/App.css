@@ -2386,6 +2386,25 @@
   text-overflow: ellipsis;
 }
 
+.city-hero-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.city-essence-pill {
+  font-size: 0.72rem;
+  font-weight: 900;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .city-lvl-pill {
   font-size: 0.74rem;
   font-weight: 900;
@@ -4622,14 +4641,49 @@
   border-color: var(--rarity-color, var(--border-strong));
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.78), 0 0 28px var(--rarity-glow, rgba(255, 255, 255, 0.12));
   animation: loot-modal-reveal 0.28s cubic-bezier(0.22, 1.15, 0.36, 1) forwards;
+  max-height: 92dvh;
+  overflow-y: auto;
+}
+
+.loot-modal-header {
+  gap: 8px;
+}
+
+.loot-header-title {
+  min-width: 0;
+}
+
+.loot-header-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.loot-essence-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.7rem;
+  font-weight: 900;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.62);
+  border: 1px solid rgba(251, 191, 36, 0.65);
+  color: #fef08a;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: 0 0 10px rgba(250, 204, 21, 0.24);
 }
 
 .loot-verdict {
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   font-weight: 900;
-  padding: 4px 10px;
+  padding: 3px 9px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.35);
+  background: rgba(0, 0, 0, 0.38);
+  white-space: nowrap;
 }
 
 .loot-verdict.is-upgrade {
@@ -4648,6 +4702,7 @@
 }
 
 .loot-item-col {
+  position: relative;
   padding: 10px;
   border-radius: 12px;
   background: rgba(30, 41, 59, 0.7);
@@ -4657,11 +4712,64 @@
   align-items: center;
   gap: 6px;
   text-align: center;
+  overflow: hidden;
 }
 
 .loot-item-col.is-new {
   background: rgba(30, 41, 59, 0.95);
   border-color: rgba(255, 255, 255, 0.25);
+}
+
+.loot-item-col.is-new.is-reforging {
+  animation: loot-reforge-pop 0.34s cubic-bezier(0.22, 1.2, 0.36, 1) forwards;
+  border-color: rgba(251, 191, 36, 0.85);
+}
+
+.loot-item-col.is-new.is-reforge-perfect {
+  animation: loot-reforge-perfect-pop 0.48s cubic-bezier(0.22, 1.25, 0.36, 1) forwards;
+  border-color: #facc15;
+  box-shadow: 0 0 24px rgba(250, 204, 21, 0.45), inset 0 0 18px rgba(250, 204, 21, 0.18);
+}
+
+.loot-reforge-sweep {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(251, 191, 36, 0.42) 48%,
+    rgba(255, 255, 255, 0.52) 52%,
+    rgba(251, 146, 60, 0.32) 58%,
+    transparent 82%
+  );
+  transform: translate3d(-120%, 0, 0);
+  animation: loot-reforge-sweep-pass 0.46s ease-out forwards;
+}
+
+.loot-reforge-sweep.is-perfect {
+  background: linear-gradient(
+    115deg,
+    transparent 15%,
+    rgba(250, 204, 21, 0.58) 42%,
+    rgba(255, 255, 255, 0.78) 50%,
+    rgba(192, 132, 252, 0.48) 58%,
+    transparent 85%
+  );
+  animation: loot-reforge-sweep-pass 0.62s ease-out forwards;
+}
+
+.loot-perfect-upgrade-badge {
+  font-size: 0.64rem;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(250, 204, 21, 0.28), rgba(192, 132, 252, 0.28));
+  border: 1px solid rgba(250, 204, 21, 0.75);
+  color: #fef08a;
+  animation: loot-reforge-pop 0.34s ease-out forwards;
 }
 
 .loot-col-heading {
@@ -4680,6 +4788,7 @@
   overflow: hidden;
   display: grid;
   place-items: center;
+  flex-shrink: 0;
 }
 
 .loot-icon-frame img {
@@ -4727,6 +4836,71 @@
   color: #fef08a;
 }
 
+.loot-reforge-wrap {
+  padding: 0 14px 8px;
+}
+
+.loot-reforge-btn {
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 14px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-size: 0.86rem;
+  font-weight: 900;
+  letter-spacing: 0.01em;
+  transition: transform 0.12s ease, opacity 0.15s ease, box-shadow 0.15s ease;
+}
+
+.loot-reforge-btn.is-ready {
+  background: linear-gradient(135deg, #d97706, #b45309 55%, #92400e);
+  border: 1px solid rgba(251, 191, 36, 0.78);
+  color: #fffbeb;
+  box-shadow: 0 6px 18px rgba(217, 119, 6, 0.34), inset 0 1px 0 rgba(254, 240, 138, 0.35);
+}
+
+.loot-reforge-btn.is-perfect-ready {
+  background: linear-gradient(135deg, #ca8a04, #a16207 48%, #7e22ce);
+  border: 1px solid rgba(250, 204, 21, 0.88);
+  color: #fef9c3;
+  box-shadow: 0 6px 20px rgba(234, 179, 8, 0.38), inset 0 1px 0 rgba(254, 249, 195, 0.4);
+}
+
+.loot-reforge-btn.is-short {
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: rgba(203, 213, 225, 0.65);
+  box-shadow: none;
+}
+
+.loot-reforge-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.loot-reforge-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.72;
+}
+
+.loot-reforge-cost {
+  font-size: 0.78rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.95;
+}
+
+.loot-reforge-btn.is-short .loot-reforge-cost {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(251, 191, 36, 0.32);
+  color: #fcd34d;
+  font-size: 0.72rem;
+}
+
 .loot-actions {
   padding: 0 14px 14px;
   display: grid;
@@ -4734,9 +4908,122 @@
   gap: 10px;
 }
 
+.loot-action-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 46px;
+  padding: 8px 10px;
+  line-height: 1.15;
+}
+
+.loot-action-main {
+  font-size: 0.86rem;
+  font-weight: 800;
+}
+
+.loot-action-salvage {
+  font-size: 0.67rem;
+  font-weight: 800;
+  color: #fef08a;
+  opacity: 0.94;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Compact mobile fit for 3-affix Perfect Legendaries + Reforge bar (390x844 / 412x915) */
+.loot-modal.is-compact .loot-modal-header {
+  padding: 10px 14px;
+}
+
+.loot-modal.is-compact .loot-compare-grid {
+  padding: 10px 12px;
+  gap: 8px;
+}
+
+.loot-modal.is-compact .loot-item-col {
+  padding: 8px 7px;
+  gap: 4px;
+}
+
+.loot-modal.is-compact .loot-icon-frame {
+  width: 66px;
+  height: 66px;
+  border-radius: 12px;
+}
+
+.loot-modal.is-compact .loot-stats-list {
+  gap: 2px;
+}
+
+.loot-modal.is-compact .loot-stats-list p {
+  font-size: 0.71rem;
+  line-height: 1.24;
+}
+
+.loot-modal.is-compact .loot-affix-list {
+  margin-top: 3px;
+  padding-top: 4px;
+  gap: 2px;
+}
+
+.loot-modal.is-compact .loot-affix-chip {
+  font-size: 0.66rem;
+  line-height: 1.2;
+}
+
+.loot-modal.is-compact .loot-reforge-wrap {
+  padding: 0 12px 7px;
+}
+
+.loot-modal.is-compact .loot-actions {
+  padding: 0 12px 12px;
+  gap: 8px;
+}
+
+/* Floating Salvage Essence Gain Toast */
+.essence-salvage-toast {
+  position: fixed;
+  top: max(62px, calc(env(safe-area-inset-top) + 54px));
+  left: 50%;
+  transform: translate3d(-50%, 0, 0);
+  z-index: 150;
+  pointer-events: none;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(251, 191, 36, 0.78);
+  color: #fef08a;
+  font-size: 0.82rem;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55), 0 0 16px rgba(250, 204, 21, 0.32);
+  animation: essence-toast-float 1.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 /* Inventory & Stats */
 .inventory-header {
   background: linear-gradient(135deg, #991b1b, #7f1d1d);
+}
+
+.inventory-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.inventory-essence-pill {
+  font-size: 0.74rem;
+  font-weight: 900;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(251, 191, 36, 0.6);
+  color: #fef08a;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .inventory-sub {
@@ -5795,6 +6082,31 @@
   100% { opacity: 1; transform: scale(1) translateY(0); }
 }
 
+@keyframes loot-reforge-pop {
+  0% { opacity: 0.72; transform: scale(0.95); }
+  55% { opacity: 1; transform: scale(1.03); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes loot-reforge-perfect-pop {
+  0% { opacity: 0.65; transform: scale(0.92); }
+  48% { opacity: 1; transform: scale(1.055); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes loot-reforge-sweep-pass {
+  0% { opacity: 0; transform: translate3d(-120%, 0, 0); }
+  20% { opacity: 1; }
+  100% { opacity: 0; transform: translate3d(130%, 0, 0); }
+}
+
+@keyframes essence-toast-float {
+  0% { opacity: 0; transform: translate3d(-50%, 10px, 0) scale(0.94); }
+  16% { opacity: 1; transform: translate3d(-50%, 0, 0) scale(1); }
+  78% { opacity: 1; transform: translate3d(-50%, -4px, 0) scale(1); }
+  100% { opacity: 0; transform: translate3d(-50%, -14px, 0) scale(0.96); }
+}
+
 @keyframes backdrop-fade-calm {
   0% { opacity: 0; }
   100% { opacity: 1; }
@@ -6115,18 +6427,25 @@
   .pillar-jackpot-flash,
   .pillar-spark,
   .pillar-pick-burst,
-  .reroll-dice-icon.is-spinning {
+  .reroll-dice-icon.is-spinning,
+  .loot-item-col.is-new.is-reforging,
+  .loot-item-col.is-new.is-reforge-perfect,
+  .loot-reforge-sweep,
+  .loot-perfect-upgrade-badge,
+  .essence-salvage-toast {
     animation: none !important;
   }
 
   .upgrade-pillar,
-  .upgrade-reroll-btn {
+  .upgrade-reroll-btn,
+  .loot-reforge-btn {
     transition: none !important;
   }
 
   .upgrade-pillar.is-pressed,
   .upgrade-pillar:active:not(:disabled),
-  .upgrade-reroll-btn:active:not(:disabled) {
+  .upgrade-reroll-btn:active:not(:disabled),
+  .loot-reforge-btn:active:not(:disabled) {
     transform: none !important;
   }
 
@@ -6137,7 +6456,8 @@
   .pillar-jackpot-sheen,
   .pillar-jackpot-flash,
   .pillar-spark,
-  .upgrade-header::after {
+  .upgrade-header::after,
+  .loot-reforge-sweep {
     display: none;
   }
 

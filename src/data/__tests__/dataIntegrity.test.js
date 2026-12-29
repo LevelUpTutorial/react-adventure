@@ -79,11 +79,11 @@ describe('src/data helpers', () => {
     vi.restoreAllMocks();
   });
 
-  it('rollItemAffixes returns right count per rarity and formats every affix in AFFIX_POOL', () => {
+  it('rollItemAffixes returns right count per rarity (3 unique on Perfect Legendary, 2 on Epic/Legendary) and clamps tiny pools safely', () => {
     expect(rollItemAffixes('common')).toEqual([]);
     expect(rollItemAffixes('unknownRarity')).toEqual([]);
 
-    // Fixed shuffle order so we can deterministically inspect all 8 affixes
+    // Fixed shuffle order so we can deterministically inspect all affixes
     Math.random.mockReturnValue(0.99);
     const uncommon = rollItemAffixes('uncommon');
     const rare = rollItemAffixes('rare');
@@ -91,11 +91,16 @@ describe('src/data helpers', () => {
     const legendary = rollItemAffixes('legendary');
     const perfect = rollItemAffixes('perfectLegendary');
 
-    expect(uncommon).toHaveLength(RARITY_AFFIX_COUNT.uncommon);
-    expect(rare).toHaveLength(RARITY_AFFIX_COUNT.rare);
-    expect(epic).toHaveLength(RARITY_AFFIX_COUNT.epic);
-    expect(legendary).toHaveLength(RARITY_AFFIX_COUNT.legendary);
-    expect(perfect).toHaveLength(RARITY_AFFIX_COUNT.perfectLegendary);
+    expect(RARITY_AFFIX_COUNT.epic).toBe(2);
+    expect(RARITY_AFFIX_COUNT.legendary).toBe(2);
+    expect(RARITY_AFFIX_COUNT.perfectLegendary).toBe(3);
+
+    expect(uncommon).toHaveLength(1);
+    expect(rare).toHaveLength(1);
+    expect(epic).toHaveLength(2);
+    expect(legendary).toHaveLength(2);
+    expect(perfect).toHaveLength(3);
+    expect(new Set(perfect.map((a) => a.id)).size).toBe(3);
 
     // Exercise every formatter in AFFIX_POOL explicitly
     for (const def of AFFIX_POOL) {
@@ -104,11 +109,22 @@ describe('src/data helpers', () => {
       expect(text.length).toBeGreaterThan(5);
     }
 
-    // Exercise non-identity shuffle branch
+    // Exercise non-identity shuffle branch and verify zero duplicates across repeated rolls
     Math.random.mockReturnValue(0.1);
-    const shuffled = rollItemAffixes('epic');
-    expect(shuffled).toHaveLength(2);
-    expect(shuffled[0].id).not.toBe(shuffled[1].id);
+    const shuffledEpic = rollItemAffixes('epic');
+    expect(shuffledEpic).toHaveLength(2);
+    expect(new Set(shuffledEpic.map((a) => a.id)).size).toBe(2);
+
+    const shuffledPerfect = rollItemAffixes('perfectLegendary');
+    expect(shuffledPerfect).toHaveLength(3);
+    expect(new Set(shuffledPerfect.map((a) => a.id)).size).toBe(3);
+
+    // Safe clamping when eligible pool has fewer than 3 unique entries (even with duplicate pool defs)
+    const tinyPool = [AFFIX_POOL[0], AFFIX_POOL[0], AFFIX_POOL[1]];
+    const clampedPerfect = rollItemAffixes('perfectLegendary', tinyPool);
+    expect(clampedPerfect).toHaveLength(2);
+    expect(new Set(clampedPerfect.map((a) => a.id)).size).toBe(2);
+    expect(rollItemAffixes('perfectLegendary', [])).toEqual([]);
   });
 
   it('getEffectiveSkillRefund caps refunds at Math.floor(comboCost * 0.5)', () => {

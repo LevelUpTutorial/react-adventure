@@ -224,6 +224,7 @@ export function createInitialGameState(
       : null,
     activeRun: isActStart ? createActiveRun(startLocationId, 0) : null,
     lastRunSummary: null,
+    legendaryEssence: 0,
     pity: {
       item: 0,
       legendary: 0,

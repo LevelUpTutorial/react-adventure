@@ -178,20 +178,24 @@ describe('storage', () => {
     let progressed = createInitialGameState('Alden', GENDER_MALE, 'act2');
     progressed.hero = applyStatUpgrade(progressed.hero, UPGRADE_DAMAGE, false);
     progressed.hero.current_enchantment = ID_FIRE;
-    const epicSword = {
+    const perfectSword = {
       itemType: 'Sword',
-      itemRarity: 'epic',
+      itemRarity: 'perfectLegendary',
       subRarity: 'high',
-      statDescriptions: ['Attack 50 [40–60]'],
-      itemStats: { attack: 50, bonus_damage: 10, attack_speed: 90 },
+      statDescriptions: ['Attack 115 [90–120]', 'Bonus Damage 25% [24%–25%]', 'Cooldown -240ms [180–250ms]'],
+      itemStats: { attack: 115, bonus_damage: 25, attack_speed: 240 },
       affixes: [
-        { id: AFFIX_COMBO_LIGHTNING, value: 85, label: 'Every 3rd Combo hit triggers a free Lightning bolt (85% Atk)' },
-        { id: AFFIX_PERFECT_SHIELD, value: 30, label: 'Perfect Strikes restore 30 Shield' },
+        { id: AFFIX_COMBO_LIGHTNING, value: 125, label: 'Every 3rd Combo hit triggers a free Lightning bolt (125% Atk)' },
+        { id: AFFIX_PERFECT_SHIELD, value: 55, label: 'Perfect Strikes restore 55 Shield' },
+        { id: 'PARRY_STAGGER', value: 600, label: 'Parrying staggers enemy by +600ms' },
       ],
     };
-    progressed.hero = equipItemOnHero(progressed.hero, epicSword);
+    progressed.legendaryEssence = 12;
+    progressed.hero = equipItemOnHero(progressed.hero, perfectSword);
     progressed = syncActiveRun(progressed, { encounterStep: 7, combo: 22 });
-    progressed = recordRunEquippedUpgrade(progressed, epicSword);
+    progressed = recordRunEquippedUpgrade(progressed, perfectSword);
+    expect(progressed.activeRun.equippedUpgradesBySlot.sword.affixCount).toBe(3);
+    expect(progressed.activeRun.equippedUpgradesBySlot.sword.summaryTags).toContain('3 Affixes');
 
     const defeatSummaryState = stageRunSummary(progressed, {
       outcome: RUN_OUTCOMES.DEFEAT,
@@ -207,8 +211,9 @@ describe('storage', () => {
     });
     const retreatSummaryState = retreatWithRunSummary(progressed);
     const cityReset = returnToCity(defeatSummaryState);
+    expect(cityReset.legendaryEssence).toBe(12);
 
-    const chestState = createChestRevealState(progressed.hero, epicSword);
+    const chestState = createChestRevealState(progressed.hero, perfectSword);
     const level5Hero = { ...progressed.hero, level: 5 };
     const rolledChoices = rollLevelUpChoices(level5Hero);
 
@@ -229,7 +234,7 @@ describe('storage', () => {
     }
   });
 
-  it('migrates legacy v3 saves cleanly on loadGameState (none->Fire, gauntlet totals 10/15/20/25/30, strips legacy Aegis fields, missing rerolls->0, brittle->Frostbit, stat clamps)', () => {
+  it('migrates legacy v3 saves cleanly on loadGameState (none->Fire, gauntlet totals 10/15/20/25/30, strips legacy Aegis fields, missing rerolls/legendaryEssence->0, brittle->Frostbit, stat clamps)', () => {
     const legacyAct2 = createInitialGameState('Alden', GENDER_MALE, 'act2');
     legacyAct2.hero.current_enchantment = ID_NONE;
     legacyAct2.hero.health = 9999;
@@ -238,8 +243,9 @@ describe('storage', () => {
     legacyAct2.combo_shield = true;
     legacyAct2.shield_charge = 42;
     legacyAct2.gauntlet = { actId: 'act2', step: 6, total: 10 };
-    // Simulate older v3 save where activeRun had no levelupRerollsLeft field
+    // Simulate older v3 save lacking levelupRerollsLeft and legendaryEssence
     delete legacyAct2.activeRun.levelupRerollsLeft;
+    delete legacyAct2.legendaryEssence;
     legacyAct2.active_enemy = {
       ...createActiveEnemy('WILD_BOAR'),
       burn_ticks: 3,
@@ -258,6 +264,7 @@ describe('storage', () => {
     expect('shield_charge' in loaded).toBe(false);
     expect(loaded.gauntlet).toEqual({ actId: 'act2', step: 6, total: 15 });
     expect(loaded.activeRun.levelupRerollsLeft).toBe(0);
+    expect(loaded.legendaryEssence).toBe(0);
     expect(loaded.active_enemy.burn_stacks).toBe(1);
     expect(loaded.active_enemy.status).toEqual({
       slowed: 600,
@@ -270,6 +277,12 @@ describe('storage', () => {
     });
     expect('brittle' in loaded.active_enemy.status).toBe(false);
     assertNoNonSerializableArtifacts(loaded);
+
+    // Clamps invalid/negative/fractional legendaryEssence while preserving valid banked Essence
+    const negativeEssenceSave = { ...createInitialGameState('Alden', GENDER_MALE, 'city'), legendaryEssence: -7 };
+    expect(migrateGameState(negativeEssenceSave).legendaryEssence).toBe(0);
+    const fractionalEssenceSave = { ...createInitialGameState('Alden', GENDER_MALE, 'city'), legendaryEssence: 9.8 };
+    expect(migrateGameState(fractionalEssenceSave).legendaryEssence).toBe(9);
 
     // Preserves Ice enchantment, upgrades Act 8 total to 30 (clamping step > 30), strips legacy Aegis, preserves valid rerolls, and migrates brittle -> Frostbit cleanly
     const legacyAct8 = createInitialGameState('Lyra', GENDER_FEMALE, 'act8');

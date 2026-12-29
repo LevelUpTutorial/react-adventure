@@ -58,6 +58,7 @@ describe('createInitialGameState', () => {
       levelupRerollsLeft: 1,
     });
     expect(state.lastRunSummary).toBeNull();
+    expect(state.legendaryEssence).toBe(0);
     expect(state.pity).toEqual({ item: 0, legendary: 0 });
     expect(state.active_enemy).toBeNull();
 

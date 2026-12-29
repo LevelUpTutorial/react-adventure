@@ -44,11 +44,13 @@ A mobile-first browser active-timing rhythm-RPG built with React and Vite, optim
      - *Guard & Recover (5x Combo)*: Restores `22%` Max HP, generates `35%` Max Shield, and cleanses timing hexes.
      - *Astral Overdrive (8x Combo)*: Guaranteed-Crit `3.2×` barrage that pierces Counter-Stance and Armor Shields.
      - *Breaker & Stun (10x Combo)*: `2.3×` impact + shatters `100%` of Enemy Shield, breaks Stance/Hex, and Stuns.
-   - **Trigger-Based Gear Affixes & Stacking Caps**: **6 gear slots** × **6 rarities** (Common → Perfect Legendary, with Legendary pity active on level `41+` drop tiers). **Uncommon+** drops roll **1–2 trigger-based affixes**, summarized cleanly in the Inventory modal with `MAX` cap badges:
+   - **Trigger-Based Gear Affixes, Legendary Essence & Same-Slot Reforging**: **6 gear slots** × **6 rarities** (Common → Perfect Legendary, with Legendary pity active on level `41+` drop tiers). **Uncommon/Rare** drops roll **1** trigger affix, **Epic/Legendary** roll **2**, and **Perfect Legendaries** roll **3 strictly unique active affixes**, summarized cleanly in the Inventory modal with `MAX` cap badges:
      - `SKILL_REFUND`: capped at `50%` of skill cost (`5x` → max `2x`, `8x` → max `4x`, `10x` → max `5x`)
      - `PARRY_STAGGER`: capped at `1000ms` total
      - `COMBO_LIGHTNING`: capped at `250%` Attack (mitigated by active Armored shields, amplified `+45%` by Frostbit or Scorched)
-     - `PARRY_BURN`: highest base duration + `1s` per extra piece, capped at `8s`
+     - `PARRY_BURN` / `PARRY_CHILL` / `PARRY_STATIC`: highest base duration + `1s` per extra piece capped at `8s` (`PARRY_STATIC` capped at `2` stacks)
+     - **Legendary Essence Salvage (`✨`)**: Discarding a Legendary (`+1` Essence) or Perfect Legendary (`+3` Essence)—either via **Keep Equipped** or by replacing an already-equipped Legendary/Perfect Legendary when tapping **Equip**—banks persistent Legendary Essence tracked across **City Hub**, **Stats & Inventory**, and `LootPopup`.
+     - **Repeatable Same-Slot Reforge (`⚒️ · 5 ✨`)**: Spend **`5` Legendary Essence** directly in `LootPopup` on any Legendary or Perfect Legendary drop to re-roll a brand-new item in the **exact same gear slot**. Reforging a Legendary is guaranteed to stay at least Legendary with the natural `DROP_CHANCES` conditional chance (`~9.09%`, `1/11`) to promote into a 3-affix **Perfect Legendary**, while reforging a Perfect Legendary is **guaranteed to remain Perfect Legendary**. Repeat as many times as your Essence allows before choosing **Keep Equipped** or **Equip**.
 6. **Procedural Web Audio SFX, Multi-Voice Biome Music Sequencer & Compact Icon Audio Pills**:
    - **100% Procedural Web Audio API (Zero External Audio Files)**: Synthesizes all combat cues (Hero slashes vs dull Enemy impacts, Normal vs higher-pitched Tight Parry chimes, Parry lockout clacks, Shield shatters, Mini-Boss `+40%` Max HP breather heal chime, Duelist Double-Beat chimes, Vanguard Heavy Charge whoosh + slam, Caster & Counter-Stance telegraphs, Enchantment swaps, Skill stings, escalating interactive Chest taps & rarity-scaled Loot chimes, Boss entry thuds, `15x/25x/50x` Combo milestones, standard / golden `3×` Pity / radiant `5×` Jackpot Upgrade chimes, and Victory/Defeat/Retreat cadences) routed through separate **SFX** and **Music** gain buses into a soft compressor/limiter.
    - **Multi-Voice Lookahead Fantasy Sequencer (Decoupled from `ClashTimingBar`)**: Sample-accurate lookahead Web Audio scheduler (`95ms` tick, `155ms` lookahead, `onended` voice cleanup, and `28`-voice mobile polyphony cap) combining LFO-filtered detuned fifth pads, rhythmic ostinato bass, plucked leads/arpeggios & horn/brass/woodwind swells, humanized percussion with swing, stereo ping-pong `DelayNode` reflections, and space-distortion FX sweeps:
@@ -122,24 +124,24 @@ npm run dev
     ├── engine/                          # Pure, DOM-free game logic
     │   ├── gameStateFactory.js          # Fresh state creation, dynamic activeRun init + derived `computeHeroStats`
     │   ├── combat.js                    # Dynamic timing, Parry, Heavy/Double-Beat, Fire/Ice/Lightning, Skills, Mini-Boss heal, death causes
-    │   ├── loot.js                      # Pure loot & affix rolls, pity counters, equipment swaps
+    │   ├── loot.js                      # Pure loot & 3-affix Perfect rolls, Essence salvage, same-slot Reforge, pity & equip swaps
     │   ├── chestReveal.js               # Pure interactive rarity chest state machine, upgrade detection, tap rules & modal gating
     │   ├── progression.js               # XP curve, non-compounded enemy scaling, dynamic Act Gauntlet scheduler, 5x/3x boons, Run Summary
     │   ├── storage.js                   # localStorage save/load, v3 migration (`migrateGameState`) & split audio prefs persistence
-    │   └── audio.js                     # 100% procedural Web Audio SFX, lookahead multi-voice biome sequencer, tension, haptics, confetti
+    │   └── audio.js                     # 100% procedural Web Audio SFX (incl. Reforge/Salvage), lookahead biome music, haptics, confetti
     ├── hooks/
-    │   └── useGameEngine.js             # rAF delta-time loop, zero-pause 1-tap swaps, Chill/Burn/AI timers, VFX/chest/music wiring
+    │   └── useGameEngine.js             # rAF delta-time loop, zero-pause 1-tap swaps, Chill/Burn/AI timers, VFX/chest/music/Reforge wiring
     └── components/                      # Focused, mobile-first React components
-        ├── GameShell.jsx                # Responsive Top HUD (Act titles + icon-only SFX/Music/? pills), screen-edge FX & modals
-        ├── CityHub.jsx                  # Hero summary, inventory trigger, dynamic 10–30-fight Act Gauntlet grid
+        ├── GameShell.jsx                # Responsive Top HUD (Act titles + icon-only SFX/Music/? pills), screen-edge FX, toasts & modals
+        ├── CityHub.jsx                  # Hero summary, banked Essence badge, inventory trigger, dynamic 10–30-fight Act Gauntlet grid
         ├── CombatArena.jsx              # Fighters, GPU motion/flash/telegraph layers, Burn/Chill/Static & Payoff/Interrupt FX
         ├── ClashTimingBar.jsx           # 60/120fps rAF Clash Bar with Shield micro-bar, status chips & state-morphing lanes
         ├── CombatControls.jsx           # Zero-latency tap/hold Strike, Counter, 1-tap 🔥|❄️|⚡ switcher, City/Skills & XP dock
         ├── SkillsSheet.jsx              # Touch bottom-sheet for spending Combo on active skills
         ├── UpgradeModal.jsx             # 3-pillar CSS subgrid Level-Up picker with 5× Jackpots, 3× Pity, live previews & Act Reroll
         ├── ChestRevealOverlay.jsx       # Interactive tap-to-open rarity chest reveal with mount guard, sparks & Skip
-        ├── LootPopup.jsx                # Side-by-side gear & trigger-affix comparison modal
-        ├── CharacterInventoryDialog.jsx # 3×3 equipment grid, affix summary, inspector & respec modal
+        ├── LootPopup.jsx                # Side-by-side gear & affix comparison modal with Essence pill, salvage hints & same-slot Reforge
+        ├── CharacterInventoryDialog.jsx # 3×3 equipment grid, Essence pill, affix summary, inspector & respec modal
         ├── ListHeroStats.jsx            # Derived stats table (active Element) & +/- respec controls
         ├── StoryDialog.jsx              # Narrative & tutorial modal
         ├── CityConfirmModal.jsx         # Combat-pausing City retreat safety confirmation prompt

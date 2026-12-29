@@ -3178,6 +3178,112 @@ export function playBossEntryFeedback(isActBoss = true) {
   vibrate(isActBoss ? [24, 24, 38] : [16, 18]);
 }
 
+/* Same-Slot Legendary Reforge: crisp metallic anvil ring + spark hiss (+ radiant shimmer on Perfect upgrade) */
+export function playReforgeFeedback({ upgradedToPerfect = false } = {}) {
+  const graph = getSfxGraph();
+  if (graph) {
+    // Metallic anvil strike fundamental + inharmonic steel overtone
+    scheduleTone(graph, graph.sfxGain, {
+      freq: 220,
+      endFreq: 138,
+      startOffset: 0,
+      duration: 0.11,
+      type: 'triangle',
+      gain: 0.2,
+    });
+    scheduleTone(graph, graph.sfxGain, {
+      freq: 1480,
+      endFreq: 1290,
+      startOffset: 0,
+      duration: 0.22,
+      type: 'sine',
+      gain: 0.14,
+      filterType: 'bandpass',
+      filterFreq: 1800,
+      filterQ: 4.5,
+    });
+    scheduleTone(graph, graph.sfxGain, {
+      freq: 2490,
+      endFreq: 2240,
+      startOffset: 0.008,
+      duration: 0.18,
+      type: 'triangle',
+      gain: 0.09,
+    });
+    // Hot forge spark burst
+    scheduleNoise(graph, graph.sfxGain, {
+      startOffset: 0,
+      duration: 0.09,
+      gain: 0.12,
+      filterType: 'bandpass',
+      filterFreq: 3400,
+      filterEndFreq: 5800,
+      filterQ: 1.8,
+    });
+
+    if (upgradedToPerfect) {
+      // Upgraded celebratory golden/mythic arpeggio shimmer
+      const notes = [659.25, 880, 1174.66, 1567.98, 2093, 2637.02];
+      notes.forEach((freq, idx) => {
+        scheduleTone(graph, graph.sfxGain, {
+          freq,
+          startOffset: 0.065 + idx * 0.04,
+          duration: idx === notes.length - 1 ? 0.36 : 0.18,
+          type: idx % 2 === 0 ? 'triangle' : 'sine',
+          gain: 0.15,
+        });
+      });
+      scheduleNoise(graph, graph.sfxGain, {
+        startOffset: 0.12,
+        duration: 0.18,
+        gain: 0.085,
+        filterType: 'highpass',
+        filterFreq: 6200,
+      });
+    } else {
+      // Crisp forged fifth confirmation chime
+      scheduleTone(graph, graph.sfxGain, {
+        freq: 587.33,
+        endFreq: 659.25,
+        startOffset: 0.055,
+        duration: 0.12,
+        type: 'triangle',
+        gain: 0.12,
+      });
+      scheduleTone(graph, graph.sfxGain, {
+        freq: 880,
+        endFreq: 1046.5,
+        startOffset: 0.095,
+        duration: 0.16,
+        type: 'sine',
+        gain: 0.13,
+      });
+    }
+  }
+  vibrate(upgradedToPerfect ? [20, 14, 20, 14, 34] : [16, 14, 18]);
+}
+
+/* Salvage Essence gain: brief crystalline pickup chime scaled to +1 or +3 Essence */
+export function playSalvageEssenceFeedback(essenceGained = 1) {
+  const amount = Math.max(0, Number(essenceGained) || 0);
+  if (amount <= 0) return;
+  const isPerfectSalvage = amount >= 3;
+  const graph = getSfxGraph();
+  if (graph) {
+    const notes = isPerfectSalvage ? [659.25, 880, 1318.51] : [587.33, 880];
+    notes.forEach((freq, idx) => {
+      scheduleTone(graph, graph.sfxGain, {
+        freq,
+        startOffset: idx * 0.045,
+        duration: idx === notes.length - 1 ? 0.22 : 0.12,
+        type: 'sine',
+        gain: isPerfectSalvage ? 0.13 : 0.11,
+      });
+    });
+  }
+  vibrate(isPerfectSalvage ? [12, 16, 18] : 10);
+}
+
 /* Motion accessibility check (respects prefers-reduced-motion) */
 export function prefersReducedMotion() {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {

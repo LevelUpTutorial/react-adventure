@@ -9,6 +9,7 @@ import {
   GENDER_FEMALE,
   GENDER_MALE,
   HERO_ARCHETYPES,
+  LEGENDARY_SALVAGE_ESSENCE,
   LEVELUP_HEAL_RATIO,
   LEVELUP_JACKPOT_CHANCE,
   LEVELUP_JACKPOT_MULT,
@@ -20,6 +21,9 @@ import {
   MAX_EVADE_CHANCE,
   MIN_ATTACK_SPEED,
   MINI_BOSS_HEAL_PCT,
+  PERFECT_LEGENDARY_AFFIX_COUNT,
+  PERFECT_LEGENDARY_SALVAGE_ESSENCE,
+  REFORGE_ESSENCE_COST,
   RUN_OUTCOMES,
   RUN_SUMMARY_INPUT_GUARD_MS,
   STUN_RULES,
@@ -258,6 +262,22 @@ export function buildMechanicsGuide(sources = {}) {
   const rarityCount = Object.keys(rarityMeta || {}).length || 6;
   const uncommonAffixes = numOr(rarityAffixCount?.uncommon, 1);
   const epicAffixes = numOr(rarityAffixCount?.epic, 2);
+  const perfectAffixes = numOr(
+    c ? c.PERFECT_LEGENDARY_AFFIX_COUNT : rarityAffixCount?.perfectLegendary,
+    numOr(PERFECT_LEGENDARY_AFFIX_COUNT, 3),
+  );
+  const legendarySalvage = numOr(
+    c ? c.LEGENDARY_SALVAGE_ESSENCE : LEGENDARY_SALVAGE_ESSENCE,
+    1,
+  );
+  const perfectSalvage = numOr(
+    c ? c.PERFECT_LEGENDARY_SALVAGE_ESSENCE : PERFECT_LEGENDARY_SALVAGE_ESSENCE,
+    3,
+  );
+  const reforgeCost = numOr(
+    c ? c.REFORGE_ESSENCE_COST : REFORGE_ESSENCE_COST,
+    5,
+  );
 
   const skillRefundPct = Math.round(numOr(affixCaps?.SKILL_REFUND_COST_RATIO, 0.5) * 100);
   const parryStaggerMs = numOr(affixCaps?.PARRY_STAGGER_MS, 1000);
@@ -470,7 +490,14 @@ export function buildMechanicsGuide(sources = {}) {
           badge: `${slotCount} SLOTS`,
           title: 'Rarities & Affixes',
           accent: '#c084fc',
-          summary: `${slotCount} gear slots roll across ${rarityCount} rarities, with Uncommon/Rare carrying ${uncommonAffixes} trigger affix and Epic+ carrying ${epicAffixes}.`,
+          summary: `${slotCount} gear slots roll across ${rarityCount} rarities: Uncommon/Rare carry ${uncommonAffixes} trigger affix, Epic/Legendary carry ${epicAffixes}, and Perfect Legendaries carry ${perfectAffixes} unique affixes.`,
+        },
+        {
+          id: 'legendary-essence-reforge',
+          badge: `${reforgeCost} ✨ REFORGE`,
+          title: 'Essence & Same-Slot Reforge',
+          accent: '#facc15',
+          summary: `Discarding or replacing Legendaries grants +${legendarySalvage} Essence (+${perfectSalvage} for Perfect); spend ${reforgeCost} Essence to repeatedly Reforge Legendary+ drops in the same slot (Perfects stay Perfect).`,
         },
         {
           id: 'affix-caps',

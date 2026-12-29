@@ -265,18 +265,32 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
         show={modals.showLootPopup}
         hero={gameState.hero}
         newItem={modals.pendingLoot}
+        legendaryEssence={gameState.legendaryEssence || 0}
         onEquip={actions.handleEquipLoot}
         onKeep={actions.handleKeepLoot}
+        onReforge={actions.handleReforgeLoot}
       />
 
       <CharacterInventoryDialog
         show={modals.isInventoryOpen}
         hero={gameState.hero}
         heroStats={heroStats}
+        legendaryEssence={gameState.legendaryEssence || 0}
         onClose={actions.handleCloseInventory}
         onUpgradeStat={actions.handleAllocateStat}
         onRefundStat={actions.handleRefundStat}
       />
+
+      {fx.essenceToast && (
+        <div
+          key={fx.essenceToast.id}
+          className="essence-salvage-toast"
+          role="status"
+          aria-live="polite"
+        >
+          +{fx.essenceToast.amount} ✨ Essence
+        </div>
+      )}
 
       <SkillsSheet
         show={modals.isSkillsOpen}

@@ -49,7 +49,11 @@ import {
   resolveHeroTimeout,
   selectHeroEnchantment,
 } from '../engine/combat.js';
-import { equipItemOnHero } from '../engine/loot.js';
+import {
+  reforgeLootItem,
+  resolveEquipLoot,
+  resolveKeepLoot,
+} from '../engine/loot.js';
 import {
   applyStatUpgrade,
   canRerollLevelUpChoices,
@@ -93,7 +97,9 @@ import {
   playParryFeedback,
   playParryWhiffFeedback,
   playRarityConfetti,
+  playReforgeFeedback,
   playRunOutcomeFeedback,
+  playSalvageEssenceFeedback,
   playShieldShatterFeedback,
   playSkillFeedback,
   playUpgradeConfirmFeedback,
@@ -188,6 +194,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
   const [edgeJolt, setEdgeJolt] = useState(null);
   const [screenShake, setScreenShake] = useState(null);
   const [timingBanner, setTimingBanner] = useState(null);
+  const [essenceToast, setEssenceToast] = useState(null);
 
   const upgradeOptionsRef = useRef(upgradeOptions);
   upgradeOptionsRef.current = upgradeOptions;
@@ -196,6 +203,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
   const chestAutoOpenTimerRef = useRef(null);
   const chestBurstTimerRef = useRef(null);
   const deathTimerRef = useRef(null);
+  const essenceToastTimerRef = useRef(null);
 
   const hasQueuedVictoryStory = Boolean(
     gameState.lastRunSummary?.outcome === RUN_OUTCOMES.VICTORY
@@ -310,6 +318,10 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     return () => {
       window.removeEventListener('pointerdown', handleGestureUnlock);
       window.removeEventListener('keydown', handleGestureUnlock);
+      if (essenceToastTimerRef.current) {
+        clearTimeout(essenceToastTimerRef.current);
+        essenceToastTimerRef.current = null;
+      }
       stopMusic();
       resetLowHpPulseCooldown();
     };
@@ -461,6 +473,19 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     setTimeout(() => {
       setTimingBanner((prev) => (prev?.id === id ? null : prev));
     }, 620);
+  }, []);
+
+  const triggerEssenceToast = useCallback((amount) => {
+    if (!amount || amount <= 0) return;
+    if (essenceToastTimerRef.current) {
+      clearTimeout(essenceToastTimerRef.current);
+    }
+    const id = nextFxId();
+    setEssenceToast({ id, amount });
+    essenceToastTimerRef.current = setTimeout(() => {
+      essenceToastTimerRef.current = null;
+      setEssenceToast((prev) => (prev?.id === id ? null : prev));
+    }, 1350);
   }, []);
 
   const clearChestTimers = useCallback(() => {
@@ -2021,17 +2046,55 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
   const handleEquipLoot = useCallback(() => {
     if (!pendingLoot) return;
     const cur = stateRef.current;
-    const updatedHero = equipItemOnHero(cur.hero, pendingLoot);
-    const nextState = recordRunEquippedUpgrade({ ...cur, hero: updatedHero }, pendingLoot);
+    const { nextState: equippedState, essenceGained, equipped } = resolveEquipLoot(cur, pendingLoot);
+    if (!equipped) return;
+    const nextState = recordRunEquippedUpgrade(equippedState, pendingLoot);
     playUpgradeConfirmFeedback();
+    if (essenceGained > 0) {
+      playSalvageEssenceFeedback(essenceGained);
+      triggerEssenceToast(essenceGained);
+    }
     commitState(nextState);
     setPendingLoot(null);
     saveGameState(nextState);
-  }, [commitState, pendingLoot]);
+  }, [commitState, pendingLoot, triggerEssenceToast]);
 
   const handleKeepLoot = useCallback(() => {
+    if (!pendingLoot) return;
+    const cur = stateRef.current;
+    const { nextState, essenceGained } = resolveKeepLoot(cur, pendingLoot);
+    if (essenceGained > 0) {
+      playSalvageEssenceFeedback(essenceGained);
+      triggerEssenceToast(essenceGained);
+      commitState(nextState);
+      saveGameState(nextState);
+    }
     setPendingLoot(null);
-  }, []);
+  }, [commitState, pendingLoot, triggerEssenceToast]);
+
+  const handleReforgeLoot = useCallback(() => {
+    if (!pendingLoot) {
+      return { didReforge: false, upgradedToPerfect: false, item: null };
+    }
+    const cur = stateRef.current;
+    const result = reforgeLootItem(cur, pendingLoot);
+    if (!result.didReforge) {
+      return { didReforge: false, upgradedToPerfect: false, item: pendingLoot };
+    }
+    unlockAudio();
+    playReforgeFeedback({ upgradedToPerfect: result.upgradedToPerfect });
+    if (result.upgradedToPerfect) {
+      playRarityConfetti('perfectLegendary');
+    }
+    commitState(result.nextState);
+    setPendingLoot(result.item);
+    saveGameState(result.nextState);
+    return {
+      didReforge: true,
+      upgradedToPerfect: result.upgradedToPerfect,
+      item: result.item,
+    };
+  }, [commitState, pendingLoot]);
 
   const toggleSfxMute = useCallback(() => {
     unlockAudio();
@@ -2135,6 +2198,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
       lowHpMode,
       screenShake,
       timingBanner,
+      essenceToast,
     },
     modals: {
       activeStory,
@@ -2177,6 +2241,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
       handleSkipChest,
       handleEquipLoot,
       handleKeepLoot,
+      handleReforgeLoot,
       setInventoryOpen,
       setSkillsOpen,
       setGuideOpen,

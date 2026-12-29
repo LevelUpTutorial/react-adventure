@@ -18,6 +18,7 @@ export default function CityHub({
   const minFights = Math.min(...actTotals);
   const maxFights = Math.max(...actTotals);
   const miniBossHealPct = Math.round(MINI_BOSS_HEAL_PCT * 100);
+  const legendaryEssence = Math.max(0, Math.floor(Number(gameState.legendaryEssence) || 0));
 
   return (
     <div className="city-hub">
@@ -27,7 +28,16 @@ export default function CityHub({
         <div className="city-hero-info">
           <div className="city-hero-top">
             <h2 className="city-hero-name">{hero.name}</h2>
-            <span className="city-lvl-pill">Lv {hero.level}</span>
+            <div className="city-hero-badges">
+              <span
+                className="city-essence-pill"
+                aria-label={`${legendaryEssence} Legendary Essence`}
+                title="Legendary Essence · Salvage Legendaries (+1) or Perfects (+3) to Reforge drops (5 Essence)"
+              >
+                ✨ {legendaryEssence}
+              </span>
+              <span className="city-lvl-pill">Lv {hero.level}</span>
+            </div>
           </div>
           <div className="city-stat-chips">
             <span>⚔ {heroStats.attack}</span>

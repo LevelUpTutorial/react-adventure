@@ -1,7 +1,7 @@
 /* Declarative Trigger-Based Gear Affixes for Uncommon+ items.
  * Stored on items as plain JSON `{ id, value, label }` (zero functions in save state). */
 
-import { AFFIX_CAPS } from './constants.js';
+import { AFFIX_CAPS, PERFECT_LEGENDARY_AFFIX_COUNT } from './constants.js';
 
 export const AFFIX_PERFECT_SHIELD = 'PERFECT_SHIELD';
 export const AFFIX_PARRY_BURN = 'PARRY_BURN';
@@ -20,7 +20,7 @@ export const RARITY_AFFIX_COUNT = Object.freeze({
   rare: 1,
   epic: 2,
   legendary: 2,
-  perfectLegendary: 2,
+  perfectLegendary: PERFECT_LEGENDARY_AFFIX_COUNT,
 });
 
 export const AFFIX_POOL = Object.freeze([
@@ -85,11 +85,23 @@ export function getEffectiveSkillRefund(skillRefund, comboCost) {
   return Math.min(maxRefund, Math.max(0, skillRefund || 0));
 }
 
-export function rollItemAffixes(rarity) {
-  const count = RARITY_AFFIX_COUNT[rarity] || 0;
+export function rollItemAffixes(rarity, pool = AFFIX_POOL) {
+  const requested = RARITY_AFFIX_COUNT[rarity] || 0;
+  if (requested <= 0 || !Array.isArray(pool) || pool.length === 0) return [];
+
+  const seen = new Set();
+  const eligible = [];
+  for (const def of pool) {
+    if (!def?.id || seen.has(def.id)) continue;
+    if (def.values?.[rarity] === undefined) continue;
+    seen.add(def.id);
+    eligible.push(def);
+  }
+
+  const count = Math.min(requested, eligible.length);
   if (count <= 0) return [];
 
-  const shuffled = [...AFFIX_POOL];
+  const shuffled = [...eligible];
   for (let i = shuffled.length - 1; i > 0; i -= 1) {
     const j = Math.floor(Math.random() * (i + 1));
     [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];

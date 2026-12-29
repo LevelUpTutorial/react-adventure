@@ -47,6 +47,12 @@ export const AFFIX_CAPS = Object.freeze({
   MAX_SKILL_REFUND_DISPLAY: 5,  // Max effective refund on highest-cost (10x) skill
 });
 
+/* Endgame loot: Perfect Legendary affixes, Legendary Essence salvage & same-slot Reforge */
+export const PERFECT_LEGENDARY_AFFIX_COUNT = 3;
+export const LEGENDARY_SALVAGE_ESSENCE = 1;
+export const PERFECT_LEGENDARY_SALVAGE_ESSENCE = 3;
+export const REFORGE_ESSENCE_COST = 5;
+
 /* Anti-stunlock diminishing returns & encounter cap */
 export const STUN_RULES = Object.freeze({
   MAX_STUNS_PER_ENCOUNTER: 3,    // Hard cap on stuns per enemy encounter

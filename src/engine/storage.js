@@ -120,12 +120,18 @@ export function migrateGameState(saved) {
     }
   }
 
+  const rawEssence = saved.legendaryEssence;
+  const legendaryEssence = typeof rawEssence === 'number' && Number.isFinite(rawEssence)
+    ? Math.max(0, Math.floor(rawEssence))
+    : 0;
+
   const cleanedSaved = { ...saved };
   delete cleanedSaved.combo_shield;
   delete cleanedSaved.shield_charge;
 
   return {
     ...cleanedSaved,
+    legendaryEssence,
     gauntlet: nextGauntlet,
     activeRun: nextActiveRun,
     hero: clampedHero,
