@@ -1,10 +1,15 @@
-/* Unified Run Summary modal shown for all three Act gauntlet endings:
- * Act Boss (10/15/20/25/30) Victory, Hero Defeat, and confirmed voluntary City Retreat.
+/* Unified Run Summary modal shown for all Act gauntlet endings:
+ * Act Boss (10/15/20/25/30) Victory, Hero Defeat (including Hardcore Permadeath),
+ * and confirmed voluntary City Retreat (Softcore only).
  * Includes a brief ~600ms input guard on the primary action to prevent accidental dismissal. */
 import { useEffect, useState } from 'react';
 import PropTypes from 'prop-types';
 import { getItemImage } from '../assets/index.js';
-import { RUN_OUTCOMES, RUN_SUMMARY_INPUT_GUARD_MS } from '../data/constants.js';
+import {
+  GAME_MODES,
+  RUN_OUTCOMES,
+  RUN_SUMMARY_INPUT_GUARD_MS,
+} from '../data/constants.js';
 import { RARITY_META } from '../data/items.js';
 
 const OUTCOME_META = {
@@ -35,6 +40,7 @@ export default function RunSummaryModal({
   show,
   summary,
   onReturnToCity,
+  onHardcoreExit,
   guardMs = RUN_SUMMARY_INPUT_GUARD_MS,
 }) {
   const [isGuarded, setIsGuarded] = useState(true);
@@ -56,31 +62,56 @@ export default function RunSummaryModal({
   const meta = OUTCOME_META[summary.outcome] || OUTCOME_META[RUN_OUTCOMES.RETREAT];
   const isDefeat = summary.outcome === RUN_OUTCOMES.DEFEAT;
   const isVictory = summary.outcome === RUN_OUTCOMES.VICTORY;
+  const isHardcore = Boolean(summary.isHardcore || summary.gameMode === GAME_MODES.HARDCORE);
+  const isHardcoreDeath = isDefeat && isHardcore;
   const upgrades = Array.isArray(summary.equippedUpgrades) ? summary.equippedUpgrades : [];
   const modeSuffix = summary.mode === 'challenge' && (summary.heat || 0) > 0
     ? ` · 🔥 Heat ${summary.heat}`
     : (summary.mode === 'assisted' ? ' · Assisted' : '');
+  const hardcoreSuffix = isHardcore && !isHardcoreDeath ? ' · 💀 Hardcore' : '';
+  const kickerText = isHardcoreDeath
+    ? `Hardcore Permadeath${modeSuffix}`
+    : `${meta.kicker}${hardcoreSuffix}${modeSuffix}`;
+  const badgeIcon = isHardcoreDeath ? '☠' : meta.icon;
+  const badgeLabel = isHardcoreDeath ? 'Permanent Death' : meta.badge;
+  const variantClasses = `${meta.variant} ${isHardcoreDeath ? 'is-hardcore-death' : ''}`.trim();
+  const handlePrimaryAction = isHardcoreDeath
+    ? (onHardcoreExit || onReturnToCity)
+    : onReturnToCity;
 
   return (
-    <div className={`rpg-modal-backdrop run-summary-backdrop ${meta.variant}`}>
+    <div className={`rpg-modal-backdrop run-summary-backdrop ${variantClasses}`}>
       <div
-        className={`rpg-modal run-summary-modal ${meta.variant}`}
+        className={`rpg-modal run-summary-modal ${variantClasses}`}
         role="dialog"
         aria-modal="true"
-        aria-label={`Run Summary — ${meta.badge}`}
+        aria-label={`Run Summary — ${badgeLabel}`}
       >
-        <div className={`rpg-modal-header run-summary-header ${meta.variant}`}>
+        <div className={`rpg-modal-header run-summary-header ${variantClasses}`}>
           {isVictory && <span className="run-summary-shimmer" aria-hidden="true" />}
           <div>
-            <span className="run-summary-kicker">{meta.kicker}{modeSuffix}</span>
-            <h3 className="rpg-modal-title">{summary.actName}</h3>
+            <span className="run-summary-kicker">{kickerText}</span>
+            <h3 className="rpg-modal-title">
+              {isHardcoreDeath && summary.heroName
+                ? `${summary.heroName} (Lv ${summary.heroLevel || 1})`
+                : summary.actName}
+            </h3>
           </div>
-          <span className={`run-outcome-badge ${meta.variant}`}>
-            {meta.icon} {meta.badge}
+          <span className={`run-outcome-badge ${variantClasses}`}>
+            {badgeIcon} {badgeLabel}
           </span>
         </div>
 
         <div className="rpg-modal-body run-summary-body">
+          {isHardcoreDeath && (
+            <div className="hardcore-death-banner" role="alert">
+              <span className="hardcore-death-banner-icon" aria-hidden="true">☠</span>
+              <p>
+                <strong>Fallen Forever.</strong> This Hardcore hero&apos;s save slot has been permanently erased.
+              </p>
+            </div>
+          )}
+
           {/* Core Run Stats */}
           <div className="run-summary-metrics">
             <div className="run-metric-card">
@@ -99,7 +130,7 @@ export default function RunSummaryModal({
           </div>
 
           {/* Outcome / Cause of Death Panel */}
-          <div className={`run-cause-card ${meta.variant}`}>
+          <div className={`run-cause-card ${variantClasses}`}>
             <span className="run-cause-label">
               {isDefeat ? 'Cause of Death' : 'Run Outcome'}
             </span>
@@ -177,11 +208,13 @@ export default function RunSummaryModal({
         <div className="rpg-modal-footer run-summary-footer">
           <button
             type="button"
-            className={`rpg-btn rpg-btn-primary run-summary-cta ${isGuarded ? 'is-guarded' : ''}`}
+            className={`rpg-btn ${isHardcoreDeath ? 'rpg-btn-hardcore' : 'rpg-btn-primary'} run-summary-cta ${isGuarded ? 'is-guarded' : ''}`}
             disabled={isGuarded}
-            onClick={onReturnToCity}
+            onClick={handlePrimaryAction}
           >
-            {isGuarded ? 'Return to City…' : 'Return to City'}
+            {isHardcoreDeath
+              ? (isGuarded ? 'Return to Start Screen…' : 'Return to Start Screen')
+              : (isGuarded ? 'Return to City…' : 'Return to City')}
           </button>
         </div>
       </div>
@@ -197,6 +230,10 @@ RunSummaryModal.propTypes = {
       RUN_OUTCOMES.DEFEAT,
       RUN_OUTCOMES.RETREAT,
     ]).isRequired,
+    gameMode: PropTypes.string,
+    isHardcore: PropTypes.bool,
+    heroName: PropTypes.string,
+    heroLevel: PropTypes.number,
     actId: PropTypes.string.isRequired,
     actNumber: PropTypes.number,
     actName: PropTypes.string.isRequired,
@@ -224,5 +261,6 @@ RunSummaryModal.propTypes = {
     ),
   }),
   onReturnToCity: PropTypes.func.isRequired,
+  onHardcoreExit: PropTypes.func,
   guardMs: PropTypes.number,
 };

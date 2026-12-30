@@ -102,6 +102,7 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
       'stat-caps',
       'levelup-boons',
       'run-flow',
+      'hardcore-mode',
     ];
 
     for (const id of requiredIds) {
@@ -464,6 +465,13 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     expect(parryMatches.length).toBeGreaterThanOrEqual(3);
     expect(parryMatches.some((item) => item.id === 'active-parry')).toBe(true);
     expect(parryMatches.some((item) => item.id === 'parry-lockout')).toBe(true);
+
+    const hardcoreMatches = filterMechanicsGuide(tabs, 'hardcore');
+    expect(hardcoreMatches).toHaveLength(1);
+    expect(hardcoreMatches[0].id).toBe('hardcore-mode');
+    expect(hardcoreMatches[0].tabLabel).toBe('Loot & Runs');
+    expect(hardcoreMatches[0].summary).toContain('4 total');
+    expect(hardcoreMatches[0].summary).toMatch(/Pause/);
 
     expect(filterMechanicsGuide(tabs, 'zzzz-no-match')).toEqual([]);
   });

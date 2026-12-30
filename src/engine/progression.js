@@ -6,9 +6,11 @@ import {
   CRIT_CHANCE_INCREMENT,
   CRIT_DAMAGE_INCREMENT,
   DAMAGE_INCREMENT,
+  DEFAULT_GAME_MODE,
   ENEMY_DURABILITY_MULT,
   ENEMY_XP_REWARD_MULT,
   EVADE_CHANCE_INCREMENT,
+  GAME_MODES,
   LEVELUP_HEAL_RATIO,
   LEVELUP_JACKPOT_CHANCE,
   LEVELUP_JACKPOT_MULT,
@@ -31,6 +33,8 @@ import {
   ENEMY_SCALING,
   MIN_ENEMY_ATTACK_SPEED,
   TIMING,
+  isHardcoreMode,
+  normalizeGameMode,
 } from '../data/constants.js';
 import { normalizeCombatEnchantment } from '../data/enchantments.js';
 import { ENEMIES } from '../data/enemies.js';
@@ -53,7 +57,7 @@ import {
 } from '../data/encounters.js';
 import { ITEM_SLOT_KEYS, RARITY_META } from '../data/items.js';
 import { CITY_ID, getLocationById } from '../data/locations.js';
-import { computeHeroStats, createActiveRun } from './gameStateFactory.js';
+import { computeHeroStats, createActiveRun, createInitialGameState } from './gameStateFactory.js';
 import {
   evaluateRunModifiers,
   getEnemyTempoSpeedMult,
@@ -873,6 +877,36 @@ export function classifyEnemyStrikeCauseOfDeath({
   return CAUSE_OF_DEATH.ENEMY_STRIKE;
 }
 
+export function canRetreatFromRun(state) {
+  return !isHardcoreMode(state);
+}
+
+export function deriveIsCombatPaused({
+  activeStory = null,
+  pendingUpgrades = 0,
+  chestReveal = null,
+  pendingLoot = null,
+  isInventoryOpen = false,
+  isSkillsOpen = false,
+  isCityConfirmOpen = false,
+  isPauseOpen = false,
+  isGuideOpen = false,
+  hasRunSummary = false,
+} = {}) {
+  return Boolean(
+    activeStory
+    || pendingUpgrades > 0
+    || chestReveal
+    || pendingLoot
+    || isInventoryOpen
+    || isSkillsOpen
+    || isCityConfirmOpen
+    || isPauseOpen
+    || isGuideOpen
+    || hasRunSummary,
+  );
+}
+
 export function buildRunSummary(
   state,
   { outcome = RUN_OUTCOMES.RETREAT, enemyName = null, enemyId = null, causeOfDeath = null } = {},
@@ -897,9 +931,14 @@ export function buildRunSummary(
   const normalizedCause = outcome === RUN_OUTCOMES.DEFEAT
     ? (causeOfDeath || CAUSE_OF_DEATH.ENEMY_STRIKE)
     : null;
+  const gameMode = normalizeGameMode(state?.gameMode);
 
   return {
     outcome,
+    gameMode,
+    isHardcore: gameMode === GAME_MODES.HARDCORE,
+    heroName: state?.hero?.name || null,
+    heroLevel: state?.hero?.level || 1,
     actId,
     actNumber,
     actName: actLocation?.name || actId,
@@ -919,8 +958,10 @@ export function buildRunSummary(
 
 export function stageRunSummary(state, summaryOptions) {
   const summary = buildRunSummary(state, summaryOptions);
+  const isHardcoreDefeat = summary.isHardcore && summary.outcome === RUN_OUTCOMES.DEFEAT;
   return {
     ...state,
+    ...(isHardcoreDefeat ? { hardcoreDead: true } : {}),
     parry_tight_active: false,
     followup_active: false,
     disruption: null,
@@ -933,6 +974,9 @@ export function stageRunSummary(state, summaryOptions) {
 }
 
 export function retreatWithRunSummary(state) {
+  if (!canRetreatFromRun(state)) {
+    return state;
+  }
   return stageRunSummary(state, {
     outcome: RUN_OUTCOMES.RETREAT,
     enemyName: null,
@@ -1119,6 +1163,35 @@ export function enterAct(state, actId, { modifiers = null, savePreset = false } 
       shield: Math.min(normalizedHero.shield || 0, stats.shield_max),
       attack_cooldown: stats.attack_speed,
     },
+  };
+}
+
+export function resolveInitialSessionState({
+  heroName,
+  gender,
+  gameMode = DEFAULT_GAME_MODE,
+  savedGameState = null,
+}) {
+  if (savedGameState) {
+    const isHardcore = isHardcoreMode(savedGameState);
+    const isMidRunHardcore = isHardcore
+      && savedGameState.locationId
+      && savedGameState.locationId !== CITY_ID
+      && savedGameState.lastRunSummary?.outcome !== RUN_OUTCOMES.VICTORY;
+    if (isMidRunHardcore) {
+      return {
+        initialState: savedGameState,
+        startPaused: Boolean(savedGameState.hero?.isInCombat && savedGameState.active_enemy),
+      };
+    }
+    return {
+      initialState: returnToCity(savedGameState),
+      startPaused: false,
+    };
+  }
+  return {
+    initialState: createInitialGameState(heroName, gender, 'act1', gameMode),
+    startPaused: false,
   };
 }
 

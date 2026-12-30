@@ -6,7 +6,7 @@
  *   4. Bottom XP Progress Strip */
 import { useCallback, useLayoutEffect, useRef } from 'react';
 import PropTypes from 'prop-types';
-import { STUN_RULES } from '../data/constants.js';
+import { STUN_RULES, isHardcoreMode } from '../data/constants.js';
 import { COMBAT_ENCHANTMENT_LIST, getEnchantment, normalizeCombatEnchantment } from '../data/enchantments.js';
 import { ARCHETYPE_FLURRY, ENEMY_ARCHETYPE_TIMING } from '../data/enemyArchetypes.js';
 import { SKILL_LIST } from '../data/skills.js';
@@ -42,6 +42,7 @@ export default function CombatControls({
   onSelectEnchantment,
   onOpenSkills,
   onReturnToCity,
+  onPause,
 }) {
   const strikeBtnRef = useRef(null);
   const strikeSubRef = useRef(null);
@@ -264,15 +265,27 @@ export default function CombatControls({
           })}
         </div>
 
-        <button
-          type="button"
-          className="btn-utility btn-city-retreat"
-          title="Return to City (restores full HP, resets current Act gauntlet)"
-          onClick={onReturnToCity}
-        >
-          <span aria-hidden="true">🏰</span>
-          <span>City</span>
-        </button>
+        {isHardcoreMode(gameState) ? (
+          <button
+            type="button"
+            className="btn-utility btn-hardcore-pause"
+            title="Pause combat (mid-run City retreat is disabled in Hardcore)"
+            onClick={onPause}
+          >
+            <span aria-hidden="true">⏸</span>
+            <span>Pause</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn-utility btn-city-retreat"
+            title="Return to City (restores full HP, resets current Act gauntlet)"
+            onClick={onReturnToCity}
+          >
+            <span aria-hidden="true">🏰</span>
+            <span>City</span>
+          </button>
+        )}
 
         <button
           ref={skillsBtnRef}
@@ -367,4 +380,5 @@ CombatControls.propTypes = {
   onSelectEnchantment: PropTypes.func.isRequired,
   onOpenSkills: PropTypes.func.isRequired,
   onReturnToCity: PropTypes.func.isRequired,
+  onPause: PropTypes.func,
 };

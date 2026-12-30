@@ -2,6 +2,7 @@
  * CombatControls, and modals. Replaces the legacy 1,400-line Game.jsx monolith. */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
+import { DEFAULT_GAME_MODE, isHardcoreMode } from '../data/constants.js';
 import { CITY_ID } from '../data/locations.js';
 import { getActGauntletMeta } from '../data/encounters.js';
 import { RUN_MODES } from '../data/modifiers.js';
@@ -16,12 +17,19 @@ import ChestRevealOverlay from './ChestRevealOverlay.jsx';
 import LootPopup from './LootPopup.jsx';
 import CharacterInventoryDialog from './CharacterInventoryDialog.jsx';
 import CityConfirmModal from './CityConfirmModal.jsx';
+import PauseModal from './PauseModal.jsx';
 import RunSummaryModal from './RunSummaryModal.jsx';
 import MechanicsGuideModal from './MechanicsGuideModal.jsx';
 import RunModifiersModal from './RunModifiersModal.jsx';
 import TrialMasterModal from './TrialMasterModal.jsx';
 
-export default function GameShell({ heroName, gender, savedGameState, onExitToTitle }) {
+export default function GameShell({
+  heroName,
+  gender,
+  gameMode = DEFAULT_GAME_MODE,
+  savedGameState,
+  onExitToTitle,
+}) {
   const {
     gameState,
     heroStats,
@@ -45,7 +53,7 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
     fx,
     modals,
     actions,
-  } = useGameEngine({ heroName, gender, savedGameState });
+  } = useGameEngine({ heroName, gender, gameMode, savedGameState, onExitToTitle });
 
   const enemyStageRef = useRef(null);
   const [isTrialMasterOpen, setTrialMasterOpen] = useState(false);
@@ -95,6 +103,7 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
 
   const bgUrl = isWidescreen ? location.bg_widescreen : location.bg_portrait;
   const isCity = gameState.locationId === CITY_ID;
+  const isHardcore = isHardcoreMode(gameState);
   const gauntletMeta = getActGauntletMeta(gameState.locationId);
   const gauntletStep = Math.max(1, gameState.gauntlet?.step || 1);
   const gauntletTotal = gameState.gauntlet?.total || gauntletMeta.total;
@@ -124,14 +133,32 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
         <header className="top-hud">
           <div className="top-hud-left">
             <div className="top-hud-location">
-              <span className="location-dot" />
+              <span className={`location-dot ${isHardcore ? 'is-hardcore' : ''}`} />
               <span className="location-title" title={location.name}>{location.name}</span>
+              {isCity && isHardcore && (
+                <span
+                  className="run-mode-hud-pill is-hardcore"
+                  title="Hardcore Mode: Permadeath on defeat · No mid-run City retreat"
+                >
+                  💀 HC
+                </span>
+              )}
             </div>
             {!isCity && (
               <div className="top-hud-pills">
+                {isHardcore && (
+                  <span
+                    className="run-mode-hud-pill is-hardcore"
+                    title="Hardcore Mode: Permadeath on defeat · No mid-run City retreat"
+                  >
+                    💀 HC
+                  </span>
+                )}
                 <span
                   className={`gauntlet-hud-pill ${isBossStep ? 'is-boss' : (isMiniBossStep ? 'is-miniboss' : '')}`}
-                  title="Returning to City restores full HP and resets Act gauntlet progress"
+                  title={isHardcore
+                    ? 'Hardcore Gauntlet: Defeat the Act Boss to return safely to City'
+                    : 'Returning to City restores full HP and resets Act gauntlet progress'}
                 >
                   Encounter {gauntletStep}/{gauntletTotal}
                   {isBossStep ? ' · BOSS' : (isMiniBossStep ? ' · ELITE' : '')}
@@ -282,6 +309,7 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
               onSelectEnchantment={actions.handleSelectEnchantment}
               onOpenSkills={() => actions.setSkillsOpen(true)}
               onReturnToCity={actions.handleRequestCityRetreat}
+              onPause={actions.handleOpenPause}
             />
           </div>
         )}
@@ -392,7 +420,7 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
       />
 
       <CityConfirmModal
-        show={modals.isCityConfirmOpen && !modals.showRunSummary}
+        show={!isHardcore && modals.isCityConfirmOpen && !modals.showRunSummary}
         actName={location.name}
         encounterStep={gauntletStep}
         encounterTotal={gauntletTotal}
@@ -401,10 +429,20 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
         onConfirmRetreat={actions.handleConfirmCityRetreat}
       />
 
+      <PauseModal
+        show={isHardcore && modals.isPauseOpen && !modals.showRunSummary}
+        actName={location.name}
+        encounterStep={gauntletStep}
+        encounterTotal={gauntletTotal}
+        combo={gameState.attack_combo}
+        onResume={actions.handleClosePause}
+      />
+
       <RunSummaryModal
         show={modals.showRunSummary}
         summary={modals.runSummary}
         onReturnToCity={actions.handleFinalizeReturnToCity}
+        onHardcoreExit={actions.handleHardcoreDeathExit}
       />
 
       <MechanicsGuideModal
@@ -419,6 +457,7 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
 GameShell.propTypes = {
   heroName: PropTypes.string.isRequired,
   gender: PropTypes.string.isRequired,
+  gameMode: PropTypes.string,
   savedGameState: PropTypes.object,
   onExitToTitle: PropTypes.func,
 };

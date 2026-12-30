@@ -169,6 +169,18 @@ describe('createInitialGameState', () => {
     state.random_encounters.act1[0].weight = 999;
     expect(ACT_ENCOUNTERS.act1.phase1[0].weight).toBe(50);
   });
+
+  it('defaults gameMode to softcore, supports hardcore, and normalizes unknown modes safely', () => {
+    const defaultState = createInitialGameState('Alden', GENDER_MALE);
+    expect(defaultState.gameMode).toBe('softcore');
+
+    const hcState = createInitialGameState('Grim', GENDER_FEMALE, 'act1', 'hardcore');
+    expect(hcState.gameMode).toBe('hardcore');
+    expect(hcState.hero.gender).toBe(GENDER_FEMALE);
+
+    const invalidState = createInitialGameState('Alden', GENDER_MALE, 'city', 'invalid-mode');
+    expect(invalidState.gameMode).toBe('softcore');
+  });
 });
 
 describe('computeHeroStats', () => {

@@ -3,6 +3,8 @@ import {
   CAUSE_OF_DEATH,
   ENEMY_DURABILITY_MULT,
   ENEMY_XP_REWARD_MULT,
+  GAME_MODES,
+  GENDER_FEMALE,
   GENDER_MALE,
   LEVELUP_JACKPOT_CHANCE,
   LEVELUP_JACKPOT_MULT,
@@ -38,10 +40,12 @@ import {
   buildRunSummary,
   calculateXpToLevelUp,
   canRerollLevelUpChoices,
+  canRetreatFromRun,
   classifyEnemyStrikeCauseOfDeath,
   computeUpgradePreview,
   createActiveEnemy,
   createEquippedUpgradeSnapshot,
+  deriveIsCombatPaused,
   enterAct,
   formatUpgradeDelta,
   getEligibleUpgradeCount,
@@ -55,6 +59,7 @@ import {
   recordRunEquippedUpgrade,
   refundStatUpgrade,
   rerollLevelUpChoices,
+  resolveInitialSessionState,
   resolveNextGauntletEncounter,
   respecAllHeroStats,
   retreatWithRunSummary,
@@ -1479,6 +1484,10 @@ describe('Unified Run Summary & Run Tracking', () => {
     });
     expect(victory).toEqual({
       outcome: RUN_OUTCOMES.VICTORY,
+      gameMode: GAME_MODES.SOFTCORE,
+      isHardcore: false,
+      heroName: 'Alden',
+      heroLevel: 1,
       actId: 'act2',
       actNumber: 2,
       actName: 'Act 2: The Crimson Dunes',
@@ -1583,5 +1592,89 @@ describe('Unified Run Summary & Run Tracking', () => {
     expect(classifyEnemyStrikeCauseOfDeath({ isHeavySwing: false, isParryable: false }))
       .toBe(CAUSE_OF_DEATH.ENEMY_STRIKE);
     expect(classifyEnemyStrikeCauseOfDeath()).toBe(CAUSE_OF_DEATH.ENEMY_STRIKE);
+  });
+
+  it('blocks mid-run City retreat in Hardcore while allowing Victory returns and Pause state', () => {
+    const hcCombat = {
+      ...enterAct(createInitialGameState('Grim', GENDER_MALE, CITY_ID, GAME_MODES.HARDCORE), 'act2'),
+      active_enemy: createActiveEnemy('DUNE_WRAITH'),
+      gauntlet: { actId: 'act2', step: 5, total: 15 },
+      attack_combo: 12,
+    };
+    hcCombat.hero = { ...hcCombat.hero, isInCombat: true, health: 120 };
+
+    expect(canRetreatFromRun(hcCombat)).toBe(false);
+    expect(canRetreatFromRun(createInitialGameState('Alden', GENDER_MALE, 'act2', GAME_MODES.SOFTCORE))).toBe(true);
+
+    // retreatWithRunSummary is strictly blocked in Hardcore
+    const blockedRetreat = retreatWithRunSummary(hcCombat);
+    expect(blockedRetreat).toBe(hcCombat);
+    expect(blockedRetreat.lastRunSummary).toBeNull();
+    expect(blockedRetreat.hero.isInCombat).toBe(true);
+
+    // Act Boss Victory in Hardcore stages victory summary (not dead) and returns cleanly to CityHub preserving gameMode
+    const hcVictory = stageRunSummary(hcCombat, {
+      outcome: RUN_OUTCOMES.VICTORY,
+      enemyName: 'The Ashbinder Priestess',
+      enemyId: 'A2B2_THE_ASHBINDER_PRIESTESS',
+    });
+    expect(hcVictory.hardcoreDead).toBeUndefined();
+    expect(hcVictory.lastRunSummary.isHardcore).toBe(true);
+    expect(hcVictory.lastRunSummary.gameMode).toBe(GAME_MODES.HARDCORE);
+    const backInCity = returnToCity(hcVictory);
+    expect(backInCity.locationId).toBe(CITY_ID);
+    expect(backInCity.gameMode).toBe(GAME_MODES.HARDCORE);
+    expect(backInCity.lastRunSummary).toBeNull();
+
+    // Pause state toggles declarative combat pause cleanly
+    expect(deriveIsCombatPaused()).toBe(false);
+    expect(deriveIsCombatPaused({ isPauseOpen: false })).toBe(false);
+    expect(deriveIsCombatPaused({ isPauseOpen: true })).toBe(true);
+    expect(deriveIsCombatPaused({ isGuideOpen: true })).toBe(true);
+    expect(deriveIsCombatPaused({ hasRunSummary: true })).toBe(true);
+
+    // Session initialization prevents refresh-to-City escape on mid-run Hardcore saves while starting paused
+    const resumedHc = resolveInitialSessionState({
+      heroName: 'Grim',
+      gender: GENDER_MALE,
+      gameMode: GAME_MODES.HARDCORE,
+      savedGameState: hcCombat,
+    });
+    expect(resumedHc.initialState.locationId).toBe('act2');
+    expect(resumedHc.initialState.hero.health).toBe(120);
+    expect(resumedHc.startPaused).toBe(true);
+
+    // Hardcore victory or City save returns cleanly to City with startPaused: false
+    const resumedHcVictory = resolveInitialSessionState({
+      heroName: 'Grim',
+      gender: GENDER_MALE,
+      gameMode: GAME_MODES.HARDCORE,
+      savedGameState: hcVictory,
+    });
+    expect(resumedHcVictory.initialState.locationId).toBe(CITY_ID);
+    expect(resumedHcVictory.startPaused).toBe(false);
+
+    // Softcore mid-run save still returns to City with startPaused: false
+    const scMidRun = enterAct(createInitialGameState('Alden', GENDER_MALE, CITY_ID, GAME_MODES.SOFTCORE), 'act2');
+    const resumedSc = resolveInitialSessionState({
+      heroName: 'Alden',
+      gender: GENDER_MALE,
+      gameMode: GAME_MODES.SOFTCORE,
+      savedGameState: scMidRun,
+    });
+    expect(resumedSc.initialState.locationId).toBe(CITY_ID);
+    expect(resumedSc.startPaused).toBe(false);
+
+    // New Hardcore character starts in Act 1 with hardcore gameMode and startPaused: false
+    const freshHc = resolveInitialSessionState({
+      heroName: 'Vex',
+      gender: GENDER_FEMALE,
+      gameMode: GAME_MODES.HARDCORE,
+      savedGameState: null,
+    });
+    expect(freshHc.initialState.gameMode).toBe(GAME_MODES.HARDCORE);
+    expect(freshHc.initialState.hero.gender).toBe(GENDER_FEMALE);
+    expect(freshHc.initialState.locationId).toBe('act1');
+    expect(freshHc.startPaused).toBe(false);
   });
 });

@@ -8,6 +8,8 @@ import {
   COMMON_SALVAGE_ESSENCE,
   CRIT_OVERFLOW_TO_DAMAGE_RATIO,
   EPIC_SALVAGE_ESSENCE,
+  GAME_MODES,
+  GAME_MODE_META,
   GENDER_FEMALE,
   GENDER_MALE,
   HERO_ARCHETYPES,
@@ -156,6 +158,8 @@ export function buildMechanicsGuide(sources = {}) {
   const affixCaps = c?.AFFIX_CAPS ?? AFFIX_CAPS;
   const stunRules = c?.STUN_RULES ?? STUN_RULES;
   const runOutcomes = c?.RUN_OUTCOMES ?? RUN_OUTCOMES;
+  const gameModes = c?.GAME_MODES ?? GAME_MODES;
+  const gameModeMeta = c?.GAME_MODE_META ?? GAME_MODE_META;
   const comboMilestones = Array.isArray(c?.COMBO_MILESTONES) ? c.COMBO_MILESTONES : COMBO_MILESTONES;
 
   const enchRules = sources.enchantments?.ENCHANTMENT_RULES ?? ENCHANTMENT_RULES;
@@ -565,6 +569,13 @@ export function buildMechanicsGuide(sources = {}) {
           title: 'Run Summary & City Retreat',
           accent: '#22c55e',
           summary: `Every ${outcomeList} opens Run Summary (${inputGuardMs}ms guard), and tapping City pauses for retreat confirmation before restoring full HP and resetting gauntlet progress.`,
+        },
+        {
+          id: 'hardcore-mode',
+          badge: `${(gameModeMeta?.[gameModes?.HARDCORE || 'hardcore']?.icon || '💀')} ${(gameModeMeta?.[gameModes?.HARDCORE || 'hardcore']?.label || 'Hardcore').toUpperCase()}`,
+          title: `${gameModeMeta?.[gameModes?.HARDCORE || 'hardcore']?.label || 'Hardcore'} Mode`,
+          accent: '#f87171',
+          summary: `${gameModeMeta?.[gameModes?.HARDCORE || 'hardcore']?.label || 'Hardcore'} uses dedicated save slots per class (${Object.keys(gameModes || { SOFTCORE: 'softcore', HARDCORE: 'hardcore' }).length * Object.keys(archetypes || { male: {}, female: {} }).length} total), erases the hero save immediately on defeat, and replaces mid-run City retreat with Pause until the Act Boss falls.`,
         },
       ],
     },

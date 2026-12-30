@@ -2667,5 +2667,66 @@ describe('Run Modifiers, Respec Points, Challenge Tracking & Act 8 One-Time Endi
       heat: 2,
     });
   });
+
+  it('marks Hardcore heroDefeated events and sets hardcoreDead on both Enemy Strike and Counter-Stance Reflect', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+
+    // 1. Lethal Enemy Strike in Hardcore mode
+    const hcEnemyStrikeState = {
+      ...createInitialGameState('Grim', GENDER_MALE, 'act1', CONSTANTS.GAME_MODES.HARDCORE),
+      active_enemy: { ...createActiveEnemy('WILD_BOAR'), attack: 999 },
+      gauntlet: { actId: 'act1', step: 3, total: 10 },
+      hero: {
+        ...createInitialGameState('Grim', GENDER_MALE, 'act1', CONSTANTS.GAME_MODES.HARDCORE).hero,
+        health: 10,
+        shield: 0,
+        isInCombat: true,
+      },
+    };
+    const enemyStrikeRes = resolveEnemyStrike(hcEnemyStrikeState);
+    const enemyDefeatEv = enemyStrikeRes.events.find((e) => e.type === 'heroDefeated');
+    expect(enemyDefeatEv).toBeDefined();
+    expect(enemyDefeatEv.isHardcore).toBe(true);
+    expect(enemyStrikeRes.nextState.hardcoreDead).toBe(true);
+    expect(enemyStrikeRes.nextState.lastRunSummary).toMatchObject({
+      outcome: RUN_OUTCOMES.DEFEAT,
+      gameMode: CONSTANTS.GAME_MODES.HARDCORE,
+      isHardcore: true,
+      heroName: 'Grim',
+      causeOfDeath: CAUSE_OF_DEATH.MISSED_NORMAL_PARRY,
+    });
+
+    // 2. Lethal Counter-Stance Reflect in Hardcore mode
+    const hcReflectBase = createInitialGameState('Vex', GENDER_FEMALE, 'act1', CONSTANTS.GAME_MODES.HARDCORE);
+    const hcReflectState = {
+      ...hcReflectBase,
+      active_enemy: {
+        ...createActiveEnemy('WILD_BOAR'),
+        archetype: ARCHETYPE_COUNTER,
+        stance_state: 'active',
+        attack: 999,
+      },
+      gauntlet: { actId: 'act1', step: 4, total: 10 },
+      hero: {
+        ...hcReflectBase.hero,
+        health: 5,
+        shield: 0,
+        isInCombat: true,
+      },
+    };
+    const reflectRes = resolveHeroStrike(hcReflectState, { timingTier: 'good' });
+    const reflectDefeatEv = reflectRes.events.find((e) => e.type === 'heroDefeated');
+    expect(reflectDefeatEv).toBeDefined();
+    expect(reflectDefeatEv.isHardcore).toBe(true);
+    expect(reflectDefeatEv.causeOfDeath).toBe(CAUSE_OF_DEATH.COUNTER_STANCE_REFLECT);
+    expect(reflectRes.nextState.hardcoreDead).toBe(true);
+    expect(reflectRes.nextState.lastRunSummary).toMatchObject({
+      outcome: RUN_OUTCOMES.DEFEAT,
+      gameMode: CONSTANTS.GAME_MODES.HARDCORE,
+      isHardcore: true,
+      heroName: 'Vex',
+      causeOfDeath: CAUSE_OF_DEATH.COUNTER_STANCE_REFLECT,
+    });
+  });
 });
 

@@ -2,6 +2,40 @@
 
 export const SAVE_COMPATIBILITY = 3;
 
+export const GAME_MODES = Object.freeze({
+  SOFTCORE: 'softcore',
+  HARDCORE: 'hardcore',
+});
+export const DEFAULT_GAME_MODE = GAME_MODES.SOFTCORE;
+
+export const GAME_MODE_META = Object.freeze({
+  [GAME_MODES.SOFTCORE]: Object.freeze({
+    id: GAME_MODES.SOFTCORE,
+    label: 'Softcore',
+    shortLabel: 'SC',
+    icon: '🛡',
+    tagline: 'Keep hero on death · City retreat enabled',
+  }),
+  [GAME_MODES.HARDCORE]: Object.freeze({
+    id: GAME_MODES.HARDCORE,
+    label: 'Hardcore',
+    shortLabel: 'HC',
+    icon: '💀',
+    tagline: 'True permadeath · Save erased on death · No mid-run retreat',
+  }),
+});
+
+export function normalizeGameMode(gameMode) {
+  return gameMode === GAME_MODES.HARDCORE ? GAME_MODES.HARDCORE : GAME_MODES.SOFTCORE;
+}
+
+export function isHardcoreMode(stateOrMode) {
+  if (typeof stateOrMode === 'string') {
+    return stateOrMode === GAME_MODES.HARDCORE;
+  }
+  return stateOrMode?.gameMode === GAME_MODES.HARDCORE;
+}
+
 export const DEFAULT_NAME = 'Unnamed Hero';
 export const GENDER_MALE = 'male';
 export const GENDER_FEMALE = 'female';

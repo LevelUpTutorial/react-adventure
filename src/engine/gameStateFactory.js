@@ -2,11 +2,13 @@
  * Keeping derived stats computed from (archetype + upgrades + equipment + enchantment)
  * eliminates floating-point drift, equip bugs, and enchantment-revert bugs. */
 import {
+  DEFAULT_GAME_MODE,
   DEFAULT_NAME,
   DEFAULT_GENDER,
   HERO_ARCHETYPES,
   LEVELUP_REROLLS_PER_ACT,
   SAVE_COMPATIBILITY,
+  normalizeGameMode,
   XP_TO_LEVEL2,
   MIN_ATTACK_SPEED,
   MAX_DAMAGE_REDUCTION,
@@ -195,6 +197,7 @@ export function createInitialGameState(
   heroName = DEFAULT_NAME,
   gender = DEFAULT_GENDER,
   startLocationId = 'act1',
+  gameMode = DEFAULT_GAME_MODE,
 ) {
   const equipment = createStarterEquipment();
   const baseHero = {
@@ -224,6 +227,7 @@ export function createInitialGameState(
 
   return {
     compatability: SAVE_COMPATIBILITY,
+    gameMode: normalizeGameMode(gameMode),
     locationId: startLocationId,
     acts_progression: 1,
     playtime: 0,

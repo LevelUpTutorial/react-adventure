@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   CAUSE_OF_DEATH,
+  GAME_MODES,
   GENDER_FEMALE,
   GENDER_MALE,
   RUN_OUTCOMES,
@@ -25,7 +26,13 @@ import {
 import {
   AUDIO_PREFS_STORAGE_KEY,
   DEFAULT_AUDIO_PREFERENCES,
+  clearSaveSlot,
+  deleteGameState,
+  getSaveKey,
+  isHardcoreSaveDead,
   isSaveCompatible,
+  isSaveLoadable,
+  loadAllSaveSlots,
   loadAudioPreferences,
   loadGameState,
   migrateGameState,
@@ -472,5 +479,132 @@ describe('storage', () => {
       storyCleared: false,
       maxHeatCleared: 0,
     });
+  });
+
+  it('routes all 4 save slots independently via getSaveKey, loadAllSaveSlots, and deleteGameState/clearSaveSlot', () => {
+    expect(getSaveKey(GENDER_MALE)).toBe('react-adventure-male');
+    expect(getSaveKey(GENDER_FEMALE)).toBe('react-adventure-female');
+    expect(getSaveKey(GENDER_MALE, GAME_MODES.SOFTCORE)).toBe('react-adventure-male');
+    expect(getSaveKey(GENDER_FEMALE, GAME_MODES.SOFTCORE)).toBe('react-adventure-female');
+    expect(getSaveKey(GENDER_MALE, GAME_MODES.HARDCORE)).toBe('react-adventure-male-hardcore');
+    expect(getSaveKey(GENDER_FEMALE, GAME_MODES.HARDCORE)).toBe('react-adventure-female-hardcore');
+
+    const scMale = createInitialGameState('Alden', GENDER_MALE, 'city', GAME_MODES.SOFTCORE);
+    const scFemale = createInitialGameState('Lyra', GENDER_FEMALE, 'city', GAME_MODES.SOFTCORE);
+    const hcMale = createInitialGameState('Grim', GENDER_MALE, 'city', GAME_MODES.HARDCORE);
+    const hcFemale = createInitialGameState('Vex', GENDER_FEMALE, 'act2', GAME_MODES.HARDCORE);
+
+    saveGameState(scMale);
+    saveGameState(scFemale);
+    saveGameState(hcMale);
+    saveGameState(hcFemale);
+
+    expect(mockStorage._store.has('react-adventure-male')).toBe(true);
+    expect(mockStorage._store.has('react-adventure-female')).toBe(true);
+    expect(mockStorage._store.has('react-adventure-male-hardcore')).toBe(true);
+    expect(mockStorage._store.has('react-adventure-female-hardcore')).toBe(true);
+
+    const allSlots = loadAllSaveSlots();
+    expect(allSlots[GAME_MODES.SOFTCORE][GENDER_MALE].hero.name).toBe('Alden');
+    expect(allSlots[GAME_MODES.SOFTCORE][GENDER_MALE].gameMode).toBe(GAME_MODES.SOFTCORE);
+    expect(allSlots[GAME_MODES.SOFTCORE][GENDER_FEMALE].hero.name).toBe('Lyra');
+    expect(allSlots[GAME_MODES.HARDCORE][GENDER_MALE].hero.name).toBe('Grim');
+    expect(allSlots[GAME_MODES.HARDCORE][GENDER_MALE].gameMode).toBe(GAME_MODES.HARDCORE);
+    expect(allSlots[GAME_MODES.HARDCORE][GENDER_FEMALE].hero.name).toBe('Vex');
+    expect(allSlots[GAME_MODES.HARDCORE][GENDER_FEMALE].gameMode).toBe(GAME_MODES.HARDCORE);
+
+    // Deleting one Hardcore slot leaves the other 3 slots intact
+    deleteGameState(GENDER_MALE, GAME_MODES.HARDCORE);
+    expect(loadGameState(GENDER_MALE, GAME_MODES.HARDCORE)).toBeNull();
+    expect(loadGameState(GENDER_MALE, GAME_MODES.SOFTCORE)?.hero.name).toBe('Alden');
+    expect(loadGameState(GENDER_FEMALE, GAME_MODES.HARDCORE)?.hero.name).toBe('Vex');
+
+    clearSaveSlot(GENDER_FEMALE, GAME_MODES.HARDCORE);
+    expect(loadGameState(GENDER_FEMALE, GAME_MODES.HARDCORE)).toBeNull();
+    expect(loadGameState(GENDER_FEMALE, GAME_MODES.SOFTCORE)?.hero.name).toBe('Lyra');
+  });
+
+  it('defaults legacy v3 saves without gameMode to softcore while preserving hardcore saves', () => {
+    const legacy = createInitialGameState('OldHero', GENDER_MALE, 'city');
+    delete legacy.gameMode;
+    mockStorage._store.set('react-adventure-male', JSON.stringify(legacy));
+
+    const loadedSoftcore = loadGameState(GENDER_MALE);
+    expect(loadedSoftcore.gameMode).toBe(GAME_MODES.SOFTCORE);
+    expect(isSaveLoadable(loadedSoftcore)).toBe(true);
+
+    const hc = createInitialGameState('IronHero', GENDER_FEMALE, 'city', GAME_MODES.HARDCORE);
+    saveGameState(hc);
+    const loadedHc = loadGameState(GENDER_FEMALE, GAME_MODES.HARDCORE);
+    expect(loadedHc.gameMode).toBe(GAME_MODES.HARDCORE);
+    expect(isSaveLoadable(loadedHc)).toBe(true);
+    assertNoNonSerializableArtifacts(loadedHc);
+  });
+
+  it('immediately deletes Hardcore saves on death, blocks re-saving dead Hardcore state, and refuses loading dead Hardcore slots', () => {
+    const hcMale = createInitialGameState('Grim', GENDER_MALE, 'act1', GAME_MODES.HARDCORE);
+    const scMale = createInitialGameState('Alden', GENDER_MALE, 'act1', GAME_MODES.SOFTCORE);
+    saveGameState(hcMale);
+    saveGameState(scMale);
+
+    expect(mockStorage._store.has('react-adventure-male-hardcore')).toBe(true);
+    expect(mockStorage._store.has('react-adventure-male')).toBe(true);
+
+    // Stage a Hardcore defeat (permadeath)
+    const deadHc = stageRunSummary(
+      {
+        ...hcMale,
+        hero: { ...hcMale.hero, health: 0 },
+      },
+      {
+        outcome: RUN_OUTCOMES.DEFEAT,
+        enemyName: 'Wild Boar',
+        enemyId: 'WILD_BOAR',
+        causeOfDeath: CAUSE_OF_DEATH.MISSED_NORMAL_PARRY,
+      },
+    );
+    expect(deadHc.hardcoreDead).toBe(true);
+    expect(isHardcoreSaveDead(deadHc)).toBe(true);
+    expect(isSaveLoadable(deadHc)).toBe(false);
+    assertNoNonSerializableArtifacts(deadHc);
+
+    // Attempting to save a dead Hardcore hero immediately deletes its localStorage key instead of writing
+    saveGameState(deadHc);
+    expect(mockStorage._store.has('react-adventure-male-hardcore')).toBe(false);
+    expect(loadGameState(GENDER_MALE, GAME_MODES.HARDCORE)).toBeNull();
+    // Softcore save for the same class remains completely untouched
+    expect(loadGameState(GENDER_MALE, GAME_MODES.SOFTCORE)?.hero.name).toBe('Alden');
+
+    // Even if a dead Hardcore save (0 HP or defeat summary) is manually present in localStorage,
+    // loadGameState purges it and returns null so dead Hardcore slots can never be loaded
+    mockStorage._store.set('react-adventure-male-hardcore', JSON.stringify(deadHc));
+    expect(loadGameState(GENDER_MALE, GAME_MODES.HARDCORE)).toBeNull();
+    expect(mockStorage._store.has('react-adventure-male-hardcore')).toBe(false);
+
+    const zeroHpHc = {
+      ...hcMale,
+      hero: { ...hcMale.hero, health: 0 },
+    };
+    mockStorage._store.set('react-adventure-male-hardcore', JSON.stringify(zeroHpHc));
+    expect(loadGameState(GENDER_MALE, GAME_MODES.HARDCORE)).toBeNull();
+    expect(mockStorage._store.has('react-adventure-male-hardcore')).toBe(false);
+
+    // Softcore defeat still persists normally so Softcore heroes can recover in City
+    const deadSc = stageRunSummary(
+      {
+        ...scMale,
+        hero: { ...scMale.hero, health: 0 },
+      },
+      {
+        outcome: RUN_OUTCOMES.DEFEAT,
+        enemyName: 'Wild Boar',
+        enemyId: 'WILD_BOAR',
+        causeOfDeath: CAUSE_OF_DEATH.MISSED_NORMAL_PARRY,
+      },
+    );
+    expect(isHardcoreSaveDead(deadSc)).toBe(false);
+    expect(isSaveLoadable(deadSc)).toBe(true);
+    saveGameState(deadSc);
+    expect(loadGameState(GENDER_MALE, GAME_MODES.SOFTCORE)).not.toBeNull();
   });
 });

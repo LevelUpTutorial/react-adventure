@@ -3,11 +3,14 @@
  * (zero React re-render churn) while updating React state on discrete combat events. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  DEFAULT_GAME_MODE,
+  GAME_MODES,
   HITSTOP_MS,
   LOW_HP_THRESHOLD_RATIO,
   MINI_BOSS_HEAL_PCT,
   RUN_OUTCOMES,
   TIMING,
+  isHardcoreMode,
 } from '../data/constants.js';
 import { ID_FIRE, ID_ICE, ID_LIGHTNING, ID_NONE } from '../data/enchantments.js';
 import {
@@ -23,7 +26,7 @@ import {
 } from '../data/skills.js';
 import { CITY_ID, getLocationById } from '../data/locations.js';
 import { STORIES } from '../data/stories.js';
-import { computeHeroStats, createInitialGameState } from '../engine/gameStateFactory.js';
+import { computeHeroStats } from '../engine/gameStateFactory.js';
 import {
   CHEST_REVEAL_PHASE,
   advanceChestTap,
@@ -64,13 +67,16 @@ import {
 import {
   applyStatUpgrade,
   canRerollLevelUpChoices,
+  canRetreatFromRun,
   createActiveEnemy,
+  deriveIsCombatPaused,
   enterAct,
   getActGauntletMeta,
   getLevelUpRerollsLeft,
   recordRunEquippedUpgrade,
   refundStatUpgrade,
   rerollLevelUpChoices,
+  resolveInitialSessionState,
   resolveNextGauntletEncounter,
   respecAllHeroStats,
   retreatWithRunSummary,
@@ -80,7 +86,7 @@ import {
   saveModifierPreset,
   syncActiveRun,
 } from '../engine/progression.js';
-import { saveGameState } from '../engine/storage.js';
+import { deleteGameState, saveGameState } from '../engine/storage.js';
 import {
   isMusicMuted,
   isSfxMuted,
@@ -139,13 +145,24 @@ function getElementalSkillVariant(enchantmentId) {
   return 'skill-kinetic';
 }
 
-export function useGameEngine({ heroName, gender, savedGameState }) {
-  const [gameState, setGameState] = useState(() => {
-    if (savedGameState) {
-      return returnToCity(savedGameState);
-    }
-    return createInitialGameState(heroName, gender, 'act1');
-  });
+export function useGameEngine({
+  heroName,
+  gender,
+  gameMode = DEFAULT_GAME_MODE,
+  savedGameState,
+  onExitToTitle,
+}) {
+  const initialSessionRef = useRef(null);
+  if (initialSessionRef.current === null) {
+    initialSessionRef.current = resolveInitialSessionState({
+      heroName,
+      gender,
+      gameMode,
+      savedGameState,
+    });
+  }
+
+  const [gameState, setGameState] = useState(() => initialSessionRef.current.initialState);
 
   // Live mirror ref so rAF loop and pointer handlers always see latest state immediately
   const stateRef = useRef(gameState);
@@ -164,7 +181,13 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
   const parryLockoutRef = useRef(0);
   const chargeStartRef = useRef(0);
   const chargeReadyChimedRef = useRef(false);
-  const enemyArchetypeTimerRef = useRef(0);
+  const enemyArchetypeTimerRef = useRef(
+    gameState.active_enemy?.archetype === ARCHETYPE_DISRUPTOR
+      ? ENEMY_ARCHETYPE_TIMING.DISRUPTOR_COOLDOWN_MS
+      : (gameState.active_enemy?.archetype === ARCHETYPE_COUNTER
+        ? ENEMY_ARCHETYPE_TIMING.COUNTER_COOLDOWN_MS
+        : 0),
+  );
   const disruptionRemainingRef = useRef(0);
   const chillRemainingRef = useRef(gameState.active_enemy?.status?.chillRemainingMs || 0);
   const frostbitRemainingRef = useRef(gameState.active_enemy?.status?.frostbitRemainingMs || 0);
@@ -185,6 +208,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
   const [isInventoryOpen, setInventoryOpen] = useState(false);
   const [isSkillsOpen, setSkillsOpen] = useState(false);
   const [isCityConfirmOpen, setCityConfirmOpen] = useState(false);
+  const [isPauseOpen, setPauseOpen] = useState(() => Boolean(initialSessionRef.current.startPaused));
   const [isGuideOpen, setGuideOpen] = useState(false);
   const [sfxMutedState, setSfxMutedState] = useState(() => isSfxMuted());
   const [musicMutedState, setMusicMutedState] = useState(() => isMusicMuted());
@@ -247,17 +271,18 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     && !isDeathAnimating,
   );
 
-  const isPaused = Boolean(
-    activeStory
-    || pendingUpgrades > 0
-    || chestReveal
-    || pendingLoot
-    || isInventoryOpen
-    || isSkillsOpen
-    || isCityConfirmOpen
-    || isGuideOpen
-    || Boolean(gameState.lastRunSummary),
-  );
+  const isPaused = deriveIsCombatPaused({
+    activeStory,
+    pendingUpgrades,
+    chestReveal,
+    pendingLoot,
+    isInventoryOpen,
+    isSkillsOpen,
+    isCityConfirmOpen,
+    isPauseOpen,
+    isGuideOpen,
+    hasRunSummary: Boolean(gameState.lastRunSummary),
+  });
   const isPausedRef = useRef(isPaused);
   isPausedRef.current = isPaused;
 
@@ -1183,6 +1208,10 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
           pushFloatingText({ target: 'enemy', text: '🔥 ENRAGED!', variant: 'crit', offsetY: 24, duration: 980 });
         }
       } else if (ev.type === 'heroDefeated') {
+        const isHardcoreDefeat = isHardcoreMode(nextState);
+        if (isHardcoreDefeat) {
+          deleteGameState(nextState.hero.gender, GAME_MODES.HARDCORE);
+        }
         parryLockoutRef.current = 0;
         chargeStartRef.current = 0;
         chargeReadyChimedRef.current = false;
@@ -1196,14 +1225,21 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
         playRunOutcomeFeedback(RUN_OUTCOMES.DEFEAT);
         setSkillsOpen(false);
         setCityConfirmOpen(false);
+        setPauseOpen(false);
         setGuideOpen(false);
         triggerHeroAnim('defeat', HERO_DEFEAT_TRANSITION_MS + 100);
         triggerHeroFlash('heavy-hit', 300);
         triggerEdgeJolt('heavy', 320);
         triggerShake('heavy', 260);
         startDeathWindow(HERO_DEFEAT_TRANSITION_MS);
-        triggerBanner('DEFEATED', 'miss', ev.causeOfDeath || 'RUN ENDED');
-        saveGameState(nextState);
+        triggerBanner(
+          isHardcoreDefeat ? 'HARDCORE DEATH' : 'DEFEATED',
+          'miss',
+          ev.causeOfDeath || 'RUN ENDED',
+        );
+        if (!isHardcoreDefeat) {
+          saveGameState(nextState);
+        }
       } else if (ev.type === 'enemyDefeated') {
         parryLockoutRef.current = 0;
         chargeStartRef.current = 0;
@@ -1908,9 +1944,10 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     scorchedRemainingRef.current = 0;
     burnAccumulatorRef.current = 0;
     setCityConfirmOpen(false);
+    setPauseOpen(false);
     setGuideOpen(false);
     commitState(nextState);
-    if (savePreset) {
+    if (savePreset || isHardcoreMode(nextState)) {
       saveGameState(nextState);
     }
   }, [clearTransientOverlays, commitState]);
@@ -1922,10 +1959,12 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
   }, [commitState]);
 
   const handleRequestCityRetreat = useCallback(() => {
+    if (!canRetreatFromRun(stateRef.current)) return;
     chargeStartRef.current = 0;
     chargeReadyChimedRef.current = false;
     setSkillsOpen(false);
     setGuideOpen(false);
+    setPauseOpen(false);
     setCityConfirmOpen(true);
   }, []);
 
@@ -1934,6 +1973,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
   }, []);
 
   const handleConfirmCityRetreat = useCallback(() => {
+    if (!canRetreatFromRun(stateRef.current)) return;
     parryLockoutRef.current = 0;
     chargeStartRef.current = 0;
     chargeReadyChimedRef.current = false;
@@ -1947,6 +1987,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     clearTransientOverlays();
     playRunOutcomeFeedback(RUN_OUTCOMES.RETREAT);
     setCityConfirmOpen(false);
+    setPauseOpen(false);
     setSkillsOpen(false);
     setGuideOpen(false);
     const nextState = retreatWithRunSummary(stateRef.current);
@@ -1954,8 +1995,60 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     saveGameState(nextState);
   }, [clearTransientOverlays, commitState]);
 
+  const handleOpenPause = useCallback(() => {
+    if (stateRef.current.locationId === CITY_ID) return;
+    chargeStartRef.current = 0;
+    chargeReadyChimedRef.current = false;
+    setSkillsOpen(false);
+    setGuideOpen(false);
+    setCityConfirmOpen(false);
+    setPauseOpen(true);
+  }, []);
+
+  const handleClosePause = useCallback(() => {
+    setPauseOpen(false);
+  }, []);
+
+  const handleHardcoreDeathExit = useCallback(() => {
+    const cur = stateRef.current;
+    if (cur?.hero?.gender) {
+      deleteGameState(cur.hero.gender, GAME_MODES.HARDCORE);
+    }
+    parryLockoutRef.current = 0;
+    chargeStartRef.current = 0;
+    chargeReadyChimedRef.current = false;
+    disruptionRemainingRef.current = 0;
+    chillRemainingRef.current = 0;
+    frostbitRemainingRef.current = 0;
+    shockedRemainingRef.current = 0;
+    scorchedRemainingRef.current = 0;
+    burnAccumulatorRef.current = 0;
+    resetLowHpPulseCooldown();
+    clearTransientOverlays();
+    stopMusic();
+    setCityConfirmOpen(false);
+    setPauseOpen(false);
+    setSkillsOpen(false);
+    setGuideOpen(false);
+    setInventoryOpen(false);
+    setActiveStory(null);
+    setPendingUpgrades(0);
+    setUpgradeOptions([]);
+    if (onExitToTitle) {
+      onExitToTitle();
+    }
+  }, [clearTransientOverlays, onExitToTitle]);
+
   const handleFinalizeReturnToCity = useCallback(() => {
-    const nextState = returnToCity(stateRef.current);
+    const cur = stateRef.current;
+    if (
+      isHardcoreMode(cur)
+      && (cur.lastRunSummary?.outcome === RUN_OUTCOMES.DEFEAT || cur.hardcoreDead || cur.hero.health <= 0)
+    ) {
+      handleHardcoreDeathExit();
+      return;
+    }
+    const nextState = returnToCity(cur);
     parryLockoutRef.current = 0;
     chargeStartRef.current = 0;
     chargeReadyChimedRef.current = false;
@@ -1968,11 +2061,12 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     resetLowHpPulseCooldown();
     clearTransientOverlays();
     setCityConfirmOpen(false);
+    setPauseOpen(false);
     setSkillsOpen(false);
     setGuideOpen(false);
     commitState(nextState);
     saveGameState(nextState);
-  }, [clearTransientOverlays, commitState]);
+  }, [clearTransientOverlays, commitState, handleHardcoreDeathExit]);
 
   const handleCloseStory = useCallback(() => {
     if (!activeStory) return;
@@ -2310,6 +2404,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
       isInventoryOpen,
       isSkillsOpen,
       isCityConfirmOpen,
+      isPauseOpen,
       isGuideOpen,
       showRunSummary,
       runSummary: gameState.lastRunSummary,
@@ -2325,6 +2420,9 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
       handleRequestCityRetreat,
       handleCancelCityRetreat,
       handleConfirmCityRetreat,
+      handleOpenPause,
+      handleClosePause,
+      handleHardcoreDeathExit,
       handleFinalizeReturnToCity,
       handleCloseStory,
       handleChooseUpgrade,

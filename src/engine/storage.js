@@ -1,5 +1,14 @@
-/* LocalStorage persistence with compatibility versioning and seamless save migration. */
-import { SAVE_COMPATIBILITY } from '../data/constants.js';
+/* LocalStorage persistence with compatibility versioning, 4-slot Softcore/Hardcore routing,
+ * immediate Hardcore permadeath deletion guards, and seamless save migration. */
+import {
+  DEFAULT_GAME_MODE,
+  GAME_MODES,
+  GENDER_FEMALE,
+  GENDER_MALE,
+  RUN_OUTCOMES,
+  SAVE_COMPATIBILITY,
+  normalizeGameMode,
+} from '../data/constants.js';
 import { ENCHANTMENT_RULES, normalizeCombatEnchantment } from '../data/enchantments.js';
 import { getActGauntletMeta } from '../data/encounters.js';
 import { computeHeroStats } from './gameStateFactory.js';
@@ -9,13 +18,27 @@ import {
   normalizeModifiers,
 } from './modifiers.js';
 
-function getStorageKey(gender) {
-  return `react-adventure-${gender}`;
+export function getSaveKey(heroClass, gameMode = DEFAULT_GAME_MODE) {
+  const mode = normalizeGameMode(gameMode);
+  return mode === GAME_MODES.HARDCORE
+    ? `react-adventure-${heroClass}-hardcore`
+    : `react-adventure-${heroClass}`;
+}
+
+export function isHardcoreSaveDead(saved) {
+  if (!saved || normalizeGameMode(saved.gameMode) !== GAME_MODES.HARDCORE) {
+    return false;
+  }
+  if (saved.hardcoreDead === true) return true;
+  if (saved.lastRunSummary?.outcome === RUN_OUTCOMES.DEFEAT) return true;
+  if (typeof saved.hero?.health === 'number' && saved.hero.health <= 0) return true;
+  return false;
 }
 
 export function migrateGameState(saved) {
   if (!isSaveCompatible(saved)) return saved;
 
+  const gameMode = normalizeGameMode(saved.gameMode);
   const normalizedEnchantment = normalizeCombatEnchantment(saved.hero.current_enchantment);
   const heroWithEnchant = normalizedEnchantment !== saved.hero.current_enchantment
     ? { ...saved.hero, current_enchantment: normalizedEnchantment }
@@ -153,6 +176,7 @@ export function migrateGameState(saved) {
 
   return {
     ...cleanedSaved,
+    gameMode,
     normalEssence,
     legendaryEssence,
     respecPoints,
@@ -166,26 +190,66 @@ export function migrateGameState(saved) {
   };
 }
 
+export function deleteGameState(heroClass, gameMode = DEFAULT_GAME_MODE) {
+  if (!heroClass || typeof localStorage === 'undefined') return;
+  try {
+    localStorage.removeItem(getSaveKey(heroClass, gameMode));
+  } catch (error) {
+    console.error('[storage] Failed to delete game state:', error);
+  }
+}
+
+export const clearSaveSlot = deleteGameState;
+
 export function saveGameState(state) {
   if (!state?.hero?.gender) return;
+  const mode = normalizeGameMode(state.gameMode);
+  if (mode === GAME_MODES.HARDCORE && isHardcoreSaveDead(state)) {
+    deleteGameState(state.hero.gender, GAME_MODES.HARDCORE);
+    return;
+  }
   try {
-    const key = getStorageKey(state.hero.gender);
-    localStorage.setItem(key, JSON.stringify(state));
+    const key = getSaveKey(state.hero.gender, mode);
+    localStorage.setItem(key, JSON.stringify({ ...state, gameMode: mode }));
   } catch (error) {
     console.error('[storage] Failed to save game state:', error);
   }
 }
 
-export function loadGameState(gender) {
+export function loadGameState(heroClass, gameMode = DEFAULT_GAME_MODE) {
+  const mode = normalizeGameMode(gameMode);
   try {
-    const raw = localStorage.getItem(getStorageKey(gender));
+    const raw = localStorage.getItem(getSaveKey(heroClass, mode));
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    return isSaveCompatible(parsed) ? migrateGameState(parsed) : parsed;
+    if (!isSaveCompatible(parsed)) {
+      return parsed;
+    }
+    const migrated = migrateGameState(
+      mode === GAME_MODES.HARDCORE ? { ...parsed, gameMode: GAME_MODES.HARDCORE } : parsed,
+    );
+    if (mode === GAME_MODES.HARDCORE && isHardcoreSaveDead(migrated)) {
+      deleteGameState(heroClass, GAME_MODES.HARDCORE);
+      return null;
+    }
+    return migrated;
   } catch (error) {
     console.error('[storage] Failed to load game state:', error);
     return null;
   }
+}
+
+export function loadAllSaveSlots() {
+  return {
+    [GAME_MODES.SOFTCORE]: {
+      [GENDER_MALE]: loadGameState(GENDER_MALE, GAME_MODES.SOFTCORE),
+      [GENDER_FEMALE]: loadGameState(GENDER_FEMALE, GAME_MODES.SOFTCORE),
+    },
+    [GAME_MODES.HARDCORE]: {
+      [GENDER_MALE]: loadGameState(GENDER_MALE, GAME_MODES.HARDCORE),
+      [GENDER_FEMALE]: loadGameState(GENDER_FEMALE, GAME_MODES.HARDCORE),
+    },
+  };
 }
 
 export const AUDIO_PREFS_STORAGE_KEY = 'react-adventure-audio-prefs';
@@ -197,6 +261,10 @@ export const DEFAULT_AUDIO_PREFERENCES = Object.freeze({
 
 export function isSaveCompatible(saved) {
   return Boolean(saved && saved.compatability === SAVE_COMPATIBILITY && saved.hero);
+}
+
+export function isSaveLoadable(saved) {
+  return Boolean(isSaveCompatible(saved) && !isHardcoreSaveDead(saved));
 }
 
 export function loadAudioPreferences() {

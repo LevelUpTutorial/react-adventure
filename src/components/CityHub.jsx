@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react';
 import PropTypes from 'prop-types';
 import { getHeroNeutralImage } from '../assets/index.js';
+import { isHardcoreMode } from '../data/constants.js';
 import { getActGauntletMeta } from '../data/encounters.js';
 import { ACTS } from '../data/locations.js';
 import { CHALLENGE_HEAT_MAX } from '../data/modifiers.js';
@@ -31,6 +32,7 @@ export default function CityHub({
   onOpenTrialMaster,
 }) {
   const { hero } = gameState;
+  const isHardcore = isHardcoreMode(gameState);
   const actsProgression = Math.max(1, Math.floor(Number(gameState.acts_progression) || 1));
   const [selectedActId, setSelectedActId] = useState(() => getHighestUnlockedActId(actsProgression));
 
@@ -71,9 +73,9 @@ export default function CityHub({
       {/* Slimmer Tappable Hero Banner */}
       <button
         type="button"
-        className={`city-hero-card is-tappable ${hasUnspentPoints ? 'has-unspent' : ''}`}
+        className={`city-hero-card is-tappable ${hasUnspentPoints ? 'has-unspent' : ''} ${isHardcore ? 'is-hardcore' : ''}`}
         onClick={onOpenInventory}
-        aria-label={`Open Character Gear and Stats for ${hero.name}${hasUnspentPoints ? `, ${hero.unspent_points} unspent stat points` : ''}`}
+        aria-label={`Open Character Gear and Stats for ${hero.name}${isHardcore ? ', Hardcore Mode' : ''}${hasUnspentPoints ? `, ${hero.unspent_points} unspent stat points` : ''}`}
       >
         {hasUnspentPoints && (
           <span
@@ -89,6 +91,15 @@ export default function CityHub({
           <div className="city-hero-top">
             <h2 className="city-hero-name">{hero.name}</h2>
             <div className="city-hero-badges">
+              {isHardcore && (
+                <span
+                  className="city-hardcore-pill"
+                  aria-label="Hardcore Mode"
+                  title="Hardcore Mode: Permadeath on defeat · No mid-run City retreat"
+                >
+                  💀 HC
+                </span>
+              )}
               <span
                 className="city-respec-pill"
                 aria-label={`${respecPoints} Respec Points`}

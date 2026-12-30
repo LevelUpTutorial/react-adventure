@@ -13,6 +13,7 @@ import {
   STUN_RULES,
   TIMING,
   UPGRADE_PER_LEVELUP,
+  isHardcoreMode,
 } from '../data/constants.js';
 import {
   ENCHANTMENT_RULES,
@@ -917,6 +918,7 @@ function resolveCounterStanceReflect(state) {
       causeOfDeath,
       enemyName: enemy.name,
       enemyId: enemy.enemyId,
+      isHardcore: isHardcoreMode(nextState),
       summary: nextState.lastRunSummary,
     });
   }
@@ -1978,6 +1980,7 @@ export function resolveEnemyStrike(state) {
       causeOfDeath,
       enemyName: enemy.name,
       enemyId: enemy.enemyId,
+      isHardcore: isHardcoreMode(nextState),
       summary: nextState.lastRunSummary,
     });
     return { nextState, events };
