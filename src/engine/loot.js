@@ -1,8 +1,13 @@
-/* Pure loot generation, pity tracking, Legendary Essence salvage, same-slot Reforge, and equipment swap logic. */
+/* Pure loot generation, pity tracking, Normal & Legendary Essence salvage, same-slot Reforge, and equipment swap logic. */
 import {
+  COMMON_SALVAGE_ESSENCE,
+  EPIC_SALVAGE_ESSENCE,
   LEGENDARY_SALVAGE_ESSENCE,
+  NORMAL_REFORGE_ESSENCE_COST,
   PERFECT_LEGENDARY_SALVAGE_ESSENCE,
+  RARE_SALVAGE_ESSENCE,
   REFORGE_ESSENCE_COST,
+  UNCOMMON_SALVAGE_ESSENCE,
 } from '../data/constants.js';
 import {
   DROP_CHANCES,
@@ -18,6 +23,8 @@ import {
 import { rollItemAffixes } from '../data/affixes.js';
 import { computeHeroStats } from './gameStateFactory.js';
 import { isAssistedRun } from './modifiers.js';
+
+export const NORMAL_RARITY_ORDER = Object.freeze(['common', 'uncommon', 'rare', 'epic']);
 
 function rollStat(min, max) {
   return Math.round((Math.random() * (max - min) + min) * 100) / 100;
@@ -45,21 +52,112 @@ function getPrimaryRange(itemType, rarity) {
   }
 }
 
-export function normalizeLegendaryEssence(value) {
+export function normalizeEssence(value) {
   return typeof value === 'number' && Number.isFinite(value)
     ? Math.max(0, Math.floor(value))
     : 0;
 }
 
-export function isReforgeableRarity(rarity) {
+export function normalizeNormalEssence(value) {
+  return normalizeEssence(value);
+}
+
+export function normalizeLegendaryEssence(value) {
+  return normalizeEssence(value);
+}
+
+export function isNormalReforgeRarity(rarity) {
+  return NORMAL_RARITY_ORDER.includes(rarity);
+}
+
+export function isLegendaryReforgeRarity(rarity) {
   return rarity === 'legendary' || rarity === 'perfectLegendary';
 }
 
-export function getItemSalvageEssence(item) {
-  const rarity = item?.itemRarity;
-  if (rarity === 'perfectLegendary') return PERFECT_LEGENDARY_SALVAGE_ESSENCE;
-  if (rarity === 'legendary') return LEGENDARY_SALVAGE_ESSENCE;
+export function isReforgeableRarity(rarity) {
+  return isNormalReforgeRarity(rarity) || isLegendaryReforgeRarity(rarity);
+}
+
+export function getReforgeCurrencyForRarity(rarity) {
+  if (isNormalReforgeRarity(rarity)) return 'normal';
+  if (isLegendaryReforgeRarity(rarity)) return 'legendary';
+  return null;
+}
+
+export function getReforgeCostForRarity(rarity) {
+  if (isNormalReforgeRarity(rarity)) return NORMAL_REFORGE_ESSENCE_COST;
+  if (isLegendaryReforgeRarity(rarity)) return REFORGE_ESSENCE_COST;
   return 0;
+}
+
+export function getItemSalvageReward(item) {
+  const rarity = item?.itemRarity;
+  if (rarity === 'common') {
+    return {
+      essenceType: 'normal',
+      amount: COMMON_SALVAGE_ESSENCE,
+      normalEssence: COMMON_SALVAGE_ESSENCE,
+      legendaryEssence: 0,
+    };
+  }
+  if (rarity === 'uncommon') {
+    return {
+      essenceType: 'normal',
+      amount: UNCOMMON_SALVAGE_ESSENCE,
+      normalEssence: UNCOMMON_SALVAGE_ESSENCE,
+      legendaryEssence: 0,
+    };
+  }
+  if (rarity === 'rare') {
+    return {
+      essenceType: 'normal',
+      amount: RARE_SALVAGE_ESSENCE,
+      normalEssence: RARE_SALVAGE_ESSENCE,
+      legendaryEssence: 0,
+    };
+  }
+  if (rarity === 'epic') {
+    return {
+      essenceType: 'normal',
+      amount: EPIC_SALVAGE_ESSENCE,
+      normalEssence: EPIC_SALVAGE_ESSENCE,
+      legendaryEssence: 0,
+    };
+  }
+  if (rarity === 'legendary') {
+    return {
+      essenceType: 'legendary',
+      amount: LEGENDARY_SALVAGE_ESSENCE,
+      normalEssence: 0,
+      legendaryEssence: LEGENDARY_SALVAGE_ESSENCE,
+    };
+  }
+  if (rarity === 'perfectLegendary') {
+    return {
+      essenceType: 'legendary',
+      amount: PERFECT_LEGENDARY_SALVAGE_ESSENCE,
+      normalEssence: 0,
+      legendaryEssence: PERFECT_LEGENDARY_SALVAGE_ESSENCE,
+    };
+  }
+  return {
+    essenceType: null,
+    amount: 0,
+    normalEssence: 0,
+    legendaryEssence: 0,
+  };
+}
+
+export function getItemNormalSalvageEssence(item) {
+  return getItemSalvageReward(item).normalEssence;
+}
+
+export function getItemLegendarySalvageEssence(item) {
+  return getItemSalvageReward(item).legendaryEssence;
+}
+
+export function getItemSalvageEssence(item) {
+  return getItemSalvageReward(item).amount;
 }
 
 /* Derives the conditional Perfect Legendary promotion rate directly from DROP_CHANCES:
@@ -73,6 +171,60 @@ export function getReforgePerfectLegendaryChance(dropChances = DROP_CHANCES) {
   const perfectWeight = Math.max(0, Number(tier.rarity.perfectLegendary) || 0);
   const total = legendaryWeight + perfectWeight;
   return total > 0 ? perfectWeight / total : 0;
+}
+
+/* Resolves the enemy loot level used to look up DROP_CHANCES during Normal Reforge. */
+export function getReforgeDropLevel(state, enemyLevel) {
+  if (typeof enemyLevel === 'number' && Number.isFinite(enemyLevel) && enemyLevel > 0) {
+    return enemyLevel;
+  }
+  const activeEnemy = state?.active_enemy;
+  if (activeEnemy && typeof activeEnemy.level === 'number' && Number.isFinite(activeEnemy.level) && activeEnemy.level > 0) {
+    return activeEnemy.isElite ? activeEnemy.level + 5 : activeEnemy.level;
+  }
+  const heroLevel = state?.hero?.level;
+  if (typeof heroLevel === 'number' && Number.isFinite(heroLevel) && heroLevel > 0) {
+    return heroLevel;
+  }
+  return 1;
+}
+
+/* Derives normalized relative probabilities for [currentRarity .. epic] directly from DROP_CHANCES.
+ * Strictly capped at 'epic' (never includes legendary/perfectLegendary) with safe zero-weight fallback. */
+export function getNormalReforgeRarityChances(currentRarity, enemyLevel = 1, dropChances = DROP_CHANCES) {
+  const minIndex = NORMAL_RARITY_ORDER.indexOf(currentRarity);
+  if (minIndex === -1) return {};
+
+  const allowedRarities = NORMAL_RARITY_ORDER.slice(minIndex);
+  if (allowedRarities.length === 1) {
+    return { [currentRarity]: 1 };
+  }
+
+  const level = typeof enemyLevel === 'number' && Number.isFinite(enemyLevel) ? enemyLevel : 1;
+  const tier = (dropChances || []).find((entry) => level >= entry.minLevel);
+  if (!tier?.rarity) {
+    return { [currentRarity]: 1 };
+  }
+
+  const sliced = {};
+  let total = 0;
+  for (const rarity of allowedRarities) {
+    const rawWeight = Number(tier.rarity[rarity]);
+    if (Number.isFinite(rawWeight) && rawWeight > 0) {
+      sliced[rarity] = rawWeight;
+      total += rawWeight;
+    }
+  }
+
+  if (total <= 0) {
+    return { [currentRarity]: 1 };
+  }
+
+  const normalized = {};
+  for (const [rarity, weight] of Object.entries(sliced)) {
+    normalized[rarity] = weight / total;
+  }
+  return normalized;
 }
 
 export function generateLootItem(itemType, itemRarity) {
@@ -201,21 +353,63 @@ export function rollEnemyLoot(
 export function canReforgeLootItem(state, item, { isAssisted } = {}) {
   if (!state || !item) return false;
   if (!ITEM_SLOT_KEYS[item.itemType]) return false;
-  if (!isReforgeableRarity(item.itemRarity)) return false;
-  const assisted = isAssisted !== undefined ? Boolean(isAssisted) : isAssistedRun(state);
-  if (assisted && item.itemRarity === 'perfectLegendary') return false;
-  return normalizeLegendaryEssence(state.legendaryEssence) >= REFORGE_ESSENCE_COST;
+
+  if (isNormalReforgeRarity(item.itemRarity)) {
+    return normalizeNormalEssence(state.normalEssence) >= NORMAL_REFORGE_ESSENCE_COST;
+  }
+
+  if (isLegendaryReforgeRarity(item.itemRarity)) {
+    const assisted = isAssisted !== undefined ? Boolean(isAssisted) : isAssistedRun(state);
+    if (assisted && item.itemRarity === 'perfectLegendary') return false;
+    return normalizeLegendaryEssence(state.legendaryEssence) >= REFORGE_ESSENCE_COST;
+  }
+
+  return false;
 }
 
-export function reforgeLootItem(state, item, { dropChances = DROP_CHANCES, isAssisted } = {}) {
+export function reforgeLootItem(
+  state,
+  item,
+  { dropChances = DROP_CHANCES, enemyLevel, isAssisted } = {},
+) {
   const assisted = isAssisted !== undefined ? Boolean(isAssisted) : isAssistedRun(state);
   if (!canReforgeLootItem(state, item, { isAssisted: assisted })) {
     return {
       nextState: state,
       item,
       didReforge: false,
+      upgradedRarity: false,
       upgradedToPerfect: false,
+      essenceType: null,
       essenceSpent: 0,
+    };
+  }
+
+  if (isNormalReforgeRarity(item.itemRarity)) {
+    const minIndex = NORMAL_RARITY_ORDER.indexOf(item.itemRarity);
+    const level = getReforgeDropLevel(state, enemyLevel);
+    const chances = getNormalReforgeRarityChances(item.itemRarity, level, dropChances);
+    const candidateKeys = Object.keys(chances);
+    let nextRarity = candidateKeys.length === 1 ? candidateKeys[0] : pickWeightedKey(chances);
+    const rolledIndex = NORMAL_RARITY_ORDER.indexOf(nextRarity);
+    if (rolledIndex < minIndex || rolledIndex === -1) {
+      nextRarity = item.itemRarity;
+    }
+
+    const reforgedItem = generateLootItem(item.itemType, nextRarity);
+    const nextNormalEssence = normalizeNormalEssence(state.normalEssence) - NORMAL_REFORGE_ESSENCE_COST;
+
+    return {
+      nextState: {
+        ...state,
+        normalEssence: nextNormalEssence,
+      },
+      item: reforgedItem,
+      didReforge: true,
+      upgradedRarity: nextRarity !== item.itemRarity,
+      upgradedToPerfect: false,
+      essenceType: 'normal',
+      essenceSpent: NORMAL_REFORGE_ESSENCE_COST,
     };
   }
 
@@ -228,6 +422,7 @@ export function reforgeLootItem(state, item, { dropChances = DROP_CHANCES, isAss
 
   const reforgedItem = generateLootItem(item.itemType, nextRarity);
   const nextEssence = normalizeLegendaryEssence(state.legendaryEssence) - REFORGE_ESSENCE_COST;
+  const upgradedToPerfect = !wasPerfect && nextRarity === 'perfectLegendary';
 
   return {
     nextState: {
@@ -236,7 +431,9 @@ export function reforgeLootItem(state, item, { dropChances = DROP_CHANCES, isAss
     },
     item: reforgedItem,
     didReforge: true,
-    upgradedToPerfect: !wasPerfect && nextRarity === 'perfectLegendary',
+    upgradedRarity: upgradedToPerfect,
+    upgradedToPerfect,
+    essenceType: 'legendary',
     essenceSpent: REFORGE_ESSENCE_COST,
   };
 }
@@ -260,40 +457,72 @@ export function equipItemOnHero(hero, newItem) {
 }
 
 export function resolveKeepLoot(state, droppedItem) {
-  const essenceGained = getItemSalvageEssence(droppedItem);
-  if (!state || essenceGained <= 0) {
-    return { nextState: state, essenceGained: 0 };
+  const reward = getItemSalvageReward(droppedItem);
+  if (!state || reward.amount <= 0) {
+    return {
+      nextState: state,
+      essenceGained: 0,
+      essenceType: null,
+      normalEssenceGained: 0,
+      legendaryEssenceGained: 0,
+    };
   }
-  const currentEssence = normalizeLegendaryEssence(state.legendaryEssence);
-  return {
-    nextState: {
+  const nextState = reward.essenceType === 'normal'
+    ? {
       ...state,
-      legendaryEssence: currentEssence + essenceGained,
-    },
-    essenceGained,
+      normalEssence: normalizeNormalEssence(state.normalEssence) + reward.normalEssence,
+    }
+    : {
+      ...state,
+      legendaryEssence: normalizeLegendaryEssence(state.legendaryEssence) + reward.legendaryEssence,
+    };
+  return {
+    nextState,
+    essenceGained: reward.amount,
+    essenceType: reward.essenceType,
+    normalEssenceGained: reward.normalEssence,
+    legendaryEssenceGained: reward.legendaryEssence,
   };
 }
 
 export function resolveEquipLoot(state, droppedItem) {
   if (!state?.hero || !droppedItem) {
-    return { nextState: state, essenceGained: 0, equipped: false };
+    return {
+      nextState: state,
+      essenceGained: 0,
+      essenceType: null,
+      normalEssenceGained: 0,
+      legendaryEssenceGained: 0,
+      equipped: false,
+    };
   }
   const slotKey = ITEM_SLOT_KEYS[droppedItem.itemType];
   const previousItem = slotKey ? state.hero[slotKey] : null;
   const updatedHero = equipItemOnHero(state.hero, droppedItem);
   if (updatedHero === state.hero) {
-    return { nextState: state, essenceGained: 0, equipped: false };
+    return {
+      nextState: state,
+      essenceGained: 0,
+      essenceType: null,
+      normalEssenceGained: 0,
+      legendaryEssenceGained: 0,
+      equipped: false,
+    };
   }
 
-  const essenceGained = getItemSalvageEssence(previousItem);
-  const currentEssence = normalizeLegendaryEssence(state.legendaryEssence);
+  const reward = getItemSalvageReward(previousItem);
+  const nextState = {
+    ...state,
+    hero: updatedHero,
+    normalEssence: normalizeNormalEssence(state.normalEssence) + reward.normalEssence,
+    legendaryEssence: normalizeLegendaryEssence(state.legendaryEssence) + reward.legendaryEssence,
+  };
   return {
-    nextState: {
-      ...state,
-      hero: updatedHero,
-      legendaryEssence: currentEssence + essenceGained,
-    },
-    essenceGained,
+    nextState,
+    essenceGained: reward.amount,
+    essenceType: reward.essenceType,
+    normalEssenceGained: reward.normalEssence,
+    legendaryEssenceGained: reward.legendaryEssence,
     equipped: true,
   };
 }

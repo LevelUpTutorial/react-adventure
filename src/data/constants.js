@@ -47,6 +47,13 @@ export const AFFIX_CAPS = Object.freeze({
   MAX_SKILL_REFUND_DISPLAY: 5,  // Max effective refund on highest-cost (10x) skill
 });
 
+/* Normal Essence salvage & same-slot Reforge (Common–Epic, strictly separate from Legendary Essence) */
+export const COMMON_SALVAGE_ESSENCE = 1;
+export const UNCOMMON_SALVAGE_ESSENCE = 2;
+export const RARE_SALVAGE_ESSENCE = 3;
+export const EPIC_SALVAGE_ESSENCE = 4;
+export const NORMAL_REFORGE_ESSENCE_COST = 20;
+
 /* Endgame loot: Perfect Legendary affixes, Legendary Essence salvage & same-slot Reforge */
 export const PERFECT_LEGENDARY_AFFIX_COUNT = 3;
 export const LEGENDARY_SALVAGE_ESSENCE = 1;

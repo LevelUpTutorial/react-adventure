@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AFFIX_CAPS,
   COMBO_MILESTONES,
+  COMMON_SALVAGE_ESSENCE,
   CRIT_OVERFLOW_TO_DAMAGE_RATIO,
+  EPIC_SALVAGE_ESSENCE,
   GENDER_FEMALE,
   GENDER_MALE,
   HERO_ARCHETYPES,
@@ -18,14 +20,17 @@ import {
   MAX_EVADE_CHANCE,
   MIN_ATTACK_SPEED,
   MINI_BOSS_HEAL_PCT,
+  NORMAL_REFORGE_ESSENCE_COST,
   PERFECT_LEGENDARY_AFFIX_COUNT,
   PERFECT_LEGENDARY_SALVAGE_ESSENCE,
+  RARE_SALVAGE_ESSENCE,
   REFORGE_ESSENCE_COST,
   RUN_OUTCOMES,
   RUN_SUMMARY_INPUT_GUARD_MS,
   SAVE_COMPATIBILITY,
   STUN_RULES,
   TIMING,
+  UNCOMMON_SALVAGE_ESSENCE,
   UPGRADE_PER_LEVELUP,
 } from '@/data/constants.js';
 import { ENCHANTMENT_RULES } from '@/data/enchantments.js';
@@ -90,6 +95,7 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
       'archetype-enrager',
       'act-gauntlets',
       'gear-rarities',
+      'normal-essence-reforge',
       'legendary-essence-reforge',
       'affix-caps',
       'crit-overflow',
@@ -225,11 +231,18 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     expect(rarities).toContain(`${RARITY_AFFIX_COUNT.epic}`);
     expect(rarities).toContain(`${PERFECT_LEGENDARY_AFFIX_COUNT} unique affixes`);
 
+    const normalReforgeItem = findItem(tabs, 'normal-essence-reforge');
+    expect(normalReforgeItem.badge).toBe(`${NORMAL_REFORGE_ESSENCE_COST} 💎 REFORGE`);
+    expect(normalReforgeItem.summary).toContain(
+      `+${COMMON_SALVAGE_ESSENCE}/+${UNCOMMON_SALVAGE_ESSENCE}/+${RARE_SALVAGE_ESSENCE}/+${EPIC_SALVAGE_ESSENCE} Normal Essence`,
+    );
+    expect(normalReforgeItem.summary).toContain(`spend ${NORMAL_REFORGE_ESSENCE_COST}`);
+
     const reforgeItem = findItem(tabs, 'legendary-essence-reforge');
     expect(reforgeItem.badge).toBe(`${REFORGE_ESSENCE_COST} ✨ REFORGE`);
-    expect(reforgeItem.summary).toContain(`+${LEGENDARY_SALVAGE_ESSENCE} Essence`);
+    expect(reforgeItem.summary).toContain(`+${LEGENDARY_SALVAGE_ESSENCE} Legendary Essence`);
     expect(reforgeItem.summary).toContain(`+${PERFECT_LEGENDARY_SALVAGE_ESSENCE} for Perfect`);
-    expect(reforgeItem.summary).toContain(`spend ${REFORGE_ESSENCE_COST} Essence`);
+    expect(reforgeItem.summary).toContain(`spend ${REFORGE_ESSENCE_COST} Legendary Essence`);
 
     const caps = findItem(tabs, 'affix-caps').summary;
     expect(caps).toContain(`${Math.round(AFFIX_CAPS.SKILL_REFUND_COST_RATIO * 100)}%`);
@@ -298,6 +311,11 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
         LEVELUP_REROLLS_PER_ACT: 2,
         LEVELUP_HEAL_RATIO: 0.25,
         PERFECT_LEGENDARY_AFFIX_COUNT: 4,
+        COMMON_SALVAGE_ESSENCE: 2,
+        UNCOMMON_SALVAGE_ESSENCE: 3,
+        RARE_SALVAGE_ESSENCE: 5,
+        EPIC_SALVAGE_ESSENCE: 7,
+        NORMAL_REFORGE_ESSENCE_COST: 25,
         LEGENDARY_SALVAGE_ESSENCE: 2,
         PERFECT_LEGENDARY_SALVAGE_ESSENCE: 6,
         REFORGE_ESSENCE_COST: 8,
@@ -343,9 +361,12 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     const tabs = buildMockedGuide();
 
     expect(findItem(tabs, 'gear-rarities').summary).toContain('4 unique affixes');
+    expect(findItem(tabs, 'normal-essence-reforge').badge).toBe('25 💎 REFORGE');
+    expect(findItem(tabs, 'normal-essence-reforge').summary).toContain('+2/+3/+5/+7 Normal Essence');
+    expect(findItem(tabs, 'normal-essence-reforge').summary).toContain('spend 25');
     expect(findItem(tabs, 'legendary-essence-reforge').badge).toBe('8 ✨ REFORGE');
-    expect(findItem(tabs, 'legendary-essence-reforge').summary).toContain('+2 Essence (+6 for Perfect)');
-    expect(findItem(tabs, 'legendary-essence-reforge').summary).toContain('spend 8 Essence');
+    expect(findItem(tabs, 'legendary-essence-reforge').summary).toContain('+2 Legendary Essence (+6 for Perfect)');
+    expect(findItem(tabs, 'legendary-essence-reforge').summary).toContain('spend 8 Legendary Essence');
     expect(findItem(tabs, 'affix-caps').summary).toContain('40% Skill Refund');
     expect(findItem(tabs, 'affix-caps').summary).toContain('1250ms Parry Stagger');
     expect(findItem(tabs, 'affix-caps').summary).toContain('300% Combo Lightning');
@@ -398,7 +419,7 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     });
 
     const items = flattenGuide(tabs);
-    expect(items.length).toBeGreaterThanOrEqual(21);
+    expect(items.length).toBeGreaterThanOrEqual(22);
     for (const item of items) {
       expect(item.summary).not.toMatch(/NaN|undefined|null/);
     }
@@ -406,7 +427,9 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     expect(findItem(tabs, 'act-gauntlets').summary).toContain('Mini-Boss 6/12');
     expect(findItem(tabs, 'act-gauntlets').summary).toContain('+40% Max HP Mini-Boss breather heal');
     expect(findItem(tabs, 'gear-rarities').summary).toContain('3 unique affixes');
-    expect(findItem(tabs, 'legendary-essence-reforge').summary).toContain('spend 5 Essence');
+    expect(findItem(tabs, 'normal-essence-reforge').summary).toContain('+1/+2/+3/+4 Normal Essence');
+    expect(findItem(tabs, 'normal-essence-reforge').summary).toContain('spend 20');
+    expect(findItem(tabs, 'legendary-essence-reforge').summary).toContain('spend 5 Legendary Essence');
   });
 
   it('filters mechanics across all tabs case-insensitively and returns null for empty queries', () => {
@@ -427,9 +450,12 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     expect(shockedMatches[0].id).toBe('enchant-lightning');
 
     const reforgeMatches = filterMechanicsGuide(tabs, 'reforge');
-    expect(reforgeMatches).toHaveLength(1);
-    expect(reforgeMatches[0].id).toBe('legendary-essence-reforge');
-    expect(reforgeMatches[0].tabLabel).toBe('Loot & Runs');
+    expect(reforgeMatches).toHaveLength(2);
+    expect(reforgeMatches.map((item) => item.id)).toEqual([
+      'normal-essence-reforge',
+      'legendary-essence-reforge',
+    ]);
+    expect(reforgeMatches.every((item) => item.tabLabel === 'Loot & Runs')).toBe(true);
 
     expect(filterMechanicsGuide(tabs, 'BRITTLE')).toEqual([]);
     expect(filterMechanicsGuide(tabs, 'AEGIS')).toEqual([]);

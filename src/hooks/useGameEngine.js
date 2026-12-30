@@ -501,13 +501,13 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     }, 620);
   }, []);
 
-  const triggerEssenceToast = useCallback((amount) => {
+  const triggerEssenceToast = useCallback((amount, essenceType = 'legendary') => {
     if (!amount || amount <= 0) return;
     if (essenceToastTimerRef.current) {
       clearTimeout(essenceToastTimerRef.current);
     }
     const id = nextFxId();
-    setEssenceToast({ id, amount });
+    setEssenceToast({ id, amount, essenceType });
     essenceToastTimerRef.current = setTimeout(() => {
       essenceToastTimerRef.current = null;
       setEssenceToast((prev) => (prev?.id === id ? null : prev));
@@ -2113,13 +2113,18 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
   const handleEquipLoot = useCallback(() => {
     if (!pendingLoot) return;
     const cur = stateRef.current;
-    const { nextState: equippedState, essenceGained, equipped } = resolveEquipLoot(cur, pendingLoot);
+    const {
+      nextState: equippedState,
+      essenceGained,
+      essenceType,
+      equipped,
+    } = resolveEquipLoot(cur, pendingLoot);
     if (!equipped) return;
     const nextState = recordRunEquippedUpgrade(equippedState, pendingLoot);
     playUpgradeConfirmFeedback();
     if (essenceGained > 0) {
-      playSalvageEssenceFeedback(essenceGained);
-      triggerEssenceToast(essenceGained);
+      playSalvageEssenceFeedback(essenceGained, essenceType || 'legendary');
+      triggerEssenceToast(essenceGained, essenceType || 'legendary');
     }
     commitState(nextState);
     setPendingLoot(null);
@@ -2129,10 +2134,10 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
   const handleKeepLoot = useCallback(() => {
     if (!pendingLoot) return;
     const cur = stateRef.current;
-    const { nextState, essenceGained } = resolveKeepLoot(cur, pendingLoot);
+    const { nextState, essenceGained, essenceType } = resolveKeepLoot(cur, pendingLoot);
     if (essenceGained > 0) {
-      playSalvageEssenceFeedback(essenceGained);
-      triggerEssenceToast(essenceGained);
+      playSalvageEssenceFeedback(essenceGained, essenceType || 'legendary');
+      triggerEssenceToast(essenceGained, essenceType || 'legendary');
       commitState(nextState);
       saveGameState(nextState);
     }
@@ -2141,24 +2146,43 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
 
   const handleReforgeLoot = useCallback(() => {
     if (!pendingLoot) {
-      return { didReforge: false, upgradedToPerfect: false, item: null };
+      return {
+        didReforge: false,
+        upgradedRarity: false,
+        upgradedToPerfect: false,
+        essenceType: null,
+        item: null,
+      };
     }
     const cur = stateRef.current;
     const result = reforgeLootItem(cur, pendingLoot);
     if (!result.didReforge) {
-      return { didReforge: false, upgradedToPerfect: false, item: pendingLoot };
+      return {
+        didReforge: false,
+        upgradedRarity: false,
+        upgradedToPerfect: false,
+        essenceType: null,
+        item: pendingLoot,
+      };
     }
     unlockAudio();
-    playReforgeFeedback({ upgradedToPerfect: result.upgradedToPerfect });
+    playReforgeFeedback({
+      upgradedToPerfect: result.upgradedToPerfect,
+      upgradedRarity: result.upgradedRarity,
+    });
     if (result.upgradedToPerfect) {
       playRarityConfetti('perfectLegendary');
+    } else if (result.upgradedRarity && result.item?.itemRarity) {
+      playRarityConfetti(result.item.itemRarity);
     }
     commitState(result.nextState);
     setPendingLoot(result.item);
     saveGameState(result.nextState);
     return {
       didReforge: true,
+      upgradedRarity: result.upgradedRarity,
       upgradedToPerfect: result.upgradedToPerfect,
+      essenceType: result.essenceType,
       item: result.item,
     };
   }, [commitState, pendingLoot]);

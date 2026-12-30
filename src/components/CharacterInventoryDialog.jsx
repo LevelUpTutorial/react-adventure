@@ -15,6 +15,7 @@ export default function CharacterInventoryDialog({
   show,
   hero,
   heroStats,
+  normalEssence = 0,
   legendaryEssence = 0,
   respecPoints = 0,
   onClose,
@@ -59,6 +60,7 @@ export default function CharacterInventoryDialog({
 
   if (!show) return null;
 
+  const normalEssenceBalance = Math.max(0, Math.floor(Number(normalEssence) || 0));
   const essenceBalance = Math.max(0, Math.floor(Number(legendaryEssence) || 0));
   const respecBalance = Math.max(0, Math.floor(Number(respecPoints) || 0));
   const totalAllocated = getTotalAllocatedStatPoints(hero);
@@ -110,13 +112,22 @@ export default function CharacterInventoryDialog({
             </span>
           </div>
           <div className="inventory-header-right">
-            <span
-              className="inventory-essence-pill"
-              aria-label={`${essenceBalance} Legendary Essence`}
-              title="Legendary Essence for same-slot Reforging"
-            >
-              ✨ {essenceBalance}
-            </span>
+            <div className="inventory-essence-group" aria-label="Essence balances">
+              <span
+                className="inventory-essence-pill is-normal"
+                aria-label={`${normalEssenceBalance} Normal Essence`}
+                title="Normal Essence for Common–Epic same-slot Reforging"
+              >
+                💎 {normalEssenceBalance}
+              </span>
+              <span
+                className="inventory-essence-pill is-legendary"
+                aria-label={`${essenceBalance} Legendary Essence`}
+                title="Legendary Essence for Legendary+ same-slot Reforging"
+              >
+                ✨ {essenceBalance}
+              </span>
+            </div>
             <button type="button" className="rpg-close-btn" onClick={onClose} aria-label="Close">
               ✕
             </button>
@@ -320,6 +331,7 @@ CharacterInventoryDialog.propTypes = {
   show: PropTypes.bool.isRequired,
   hero: PropTypes.object.isRequired,
   heroStats: PropTypes.object.isRequired,
+  normalEssence: PropTypes.number,
   legendaryEssence: PropTypes.number,
   respecPoints: PropTypes.number,
   onClose: PropTypes.func.isRequired,

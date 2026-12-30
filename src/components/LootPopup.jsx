@@ -1,25 +1,29 @@
 /* Mobile-first side-by-side Equipped vs. Dropped gear comparison modal with Trigger Affixes,
- * Legendary Essence salvage hints, and repeatable same-slot Reforging. */
+ * Normal & Legendary Essence salvage hints, and repeatable same-slot Reforging. */
 import { useEffect, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
 import { getItemImage } from '../assets/index.js';
-import { REFORGE_ESSENCE_COST } from '../data/constants.js';
 import { ITEM_SLOT_KEYS, RARITY_META } from '../data/items.js';
 import { isLootUpgrade } from '../engine/chestReveal.js';
 import {
-  getItemSalvageEssence,
+  getItemSalvageReward,
+  getReforgeCostForRarity,
+  getReforgeCurrencyForRarity,
   isReforgeableRarity,
   normalizeLegendaryEssence,
+  normalizeNormalEssence,
 } from '../engine/loot.js';
 
 const REFORGE_TAP_GUARD_MS = 180;
 const REFORGE_FX_MS = 520;
+const REFORGE_UPGRADE_FX_MS = 720;
 const REFORGE_PERFECT_FX_MS = 860;
 
 export default function LootPopup({
   show,
   hero,
   newItem,
+  normalEssence = 0,
   legendaryEssence = 0,
   isAssisted = false,
   onEquip,
@@ -75,15 +79,27 @@ export default function LootPopup({
   const newAffixes = newItem.affixes || [];
 
   const isReforgeable = isReforgeableRarity(newItem.itemRarity);
+  const reforgeCurrency = getReforgeCurrencyForRarity(newItem.itemRarity);
+  const reforgeCost = getReforgeCostForRarity(newItem.itemRarity);
+  const isNormalDrop = reforgeCurrency === 'normal';
+  const isLegendaryDrop = reforgeCurrency === 'legendary';
   const isPerfect = newItem.itemRarity === 'perfectLegendary';
-  const essenceBalance = normalizeLegendaryEssence(legendaryEssence);
-  const keepSalvage = getItemSalvageEssence(newItem);
-  const equipSalvage = getItemSalvageEssence(currentItem);
+
+  const normalBalance = normalizeNormalEssence(normalEssence);
+  const legendaryBalance = normalizeLegendaryEssence(legendaryEssence);
+  const activeBalance = isNormalDrop ? normalBalance : legendaryBalance;
+  const reforgeIcon = isNormalDrop ? '💎' : '✨';
+
+  const keepSalvage = getItemSalvageReward(newItem);
+  const equipSalvage = getItemSalvageReward(currentItem);
   const blockedByAssisted = Boolean(isAssisted && isPerfect);
-  const canAffordReforge = isReforgeable && !blockedByAssisted && essenceBalance >= REFORGE_ESSENCE_COST;
-  const showEssencePill = isReforgeable || equipSalvage > 0 || essenceBalance > 0;
+  const canAffordReforge = isReforgeable && !blockedByAssisted && reforgeCost > 0 && activeBalance >= reforgeCost;
   const recommendKeep = !isLootUpgrade(hero, newItem);
   const isCompactLayout = isReforgeable || oldAffixes.length >= 3 || newAffixes.length >= 3;
+
+  const reforgeButtonTone = !canAffordReforge
+    ? 'is-short'
+    : (isPerfect ? 'is-perfect-ready' : (isNormalDrop ? 'is-normal-ready' : 'is-ready'));
 
   const handleReforgeClick = () => {
     if (!onReforge || !canAffordReforge || isReforging) return;
@@ -93,15 +109,27 @@ export default function LootPopup({
       reforgeSeqRef.current += 1;
       const fxId = reforgeSeqRef.current;
       const upgradedToPerfect = Boolean(result.upgradedToPerfect);
-      setReforgeFx({ id: fxId, upgradedToPerfect });
+      const upgradedRarity = Boolean(result.upgradedRarity);
+      const promotedLabel = upgradedRarity && result.item?.itemRarity
+        ? (RARITY_META[result.item.itemRarity]?.label || '')
+        : '';
+      setReforgeFx({
+        id: fxId,
+        upgradedToPerfect,
+        upgradedRarity,
+        promotedLabel,
+      });
 
       if (reforgeFxTimerRef.current) {
         clearTimeout(reforgeFxTimerRef.current);
       }
+      const fxDuration = upgradedToPerfect
+        ? REFORGE_PERFECT_FX_MS
+        : (upgradedRarity ? REFORGE_UPGRADE_FX_MS : REFORGE_FX_MS);
       reforgeFxTimerRef.current = setTimeout(() => {
         reforgeFxTimerRef.current = null;
         setReforgeFx((prev) => (prev?.id === fxId ? null : prev));
-      }, upgradedToPerfect ? REFORGE_PERFECT_FX_MS : REFORGE_FX_MS);
+      }, fxDuration);
     }
 
     if (reforgeGuardRef.current) {
@@ -112,6 +140,17 @@ export default function LootPopup({
       setIsReforging(false);
     }, REFORGE_TAP_GUARD_MS);
   };
+
+  let newColFxClass = '';
+  if (reforgeFx) {
+    if (reforgeFx.upgradedToPerfect) {
+      newColFxClass = ' is-reforge-perfect';
+    } else if (reforgeFx.upgradedRarity) {
+      newColFxClass = ' is-reforge-upgraded';
+    } else {
+      newColFxClass = ' is-reforging';
+    }
+  }
 
   return (
     <div className="rpg-modal-backdrop loot-modal-backdrop">
@@ -131,15 +170,22 @@ export default function LootPopup({
             <h3 className="rpg-modal-title">New {newItem.itemType}</h3>
           </div>
           <div className="loot-header-meta">
-            {showEssencePill && (
+            <div className="loot-essence-group" aria-label="Essence balances">
               <span
-                className="loot-essence-pill"
-                aria-label={`${essenceBalance} Legendary Essence`}
-                title="Legendary Essence for same-slot Reforging"
+                className={`loot-essence-pill is-normal${isNormalDrop ? ' is-active-currency' : ''}`}
+                aria-label={`${normalBalance} Normal Essence`}
+                title="Normal Essence for Common–Epic same-slot Reforging"
               >
-                ✨ {essenceBalance} Essence
+                💎 {normalBalance}
               </span>
-            )}
+              <span
+                className={`loot-essence-pill is-legendary${isLegendaryDrop ? ' is-active-currency' : ''}`}
+                aria-label={`${legendaryBalance} Legendary Essence`}
+                title="Legendary Essence for Legendary+ same-slot Reforging"
+              >
+                ✨ {legendaryBalance}
+              </span>
+            </div>
             {isSingleStat && (
               <span className={`loot-verdict ${isBetter ? 'is-upgrade' : 'is-downgrade'}`}>
                 {isBetter ? '▲ Base Stat' : '▼ Base Stat'}
@@ -173,11 +219,11 @@ export default function LootPopup({
           {/* New Item */}
           <div
             key={reforgeFx ? `new-${reforgeFx.id}` : 'new-base'}
-            className={`loot-item-col is-new${reforgeFx ? (reforgeFx.upgradedToPerfect ? ' is-reforge-perfect' : ' is-reforging') : ''}`}
+            className={`loot-item-col is-new${newColFxClass}`}
           >
             {reforgeFx && (
               <span
-                className={`loot-reforge-sweep${reforgeFx.upgradedToPerfect ? ' is-perfect' : ''}`}
+                className={`loot-reforge-sweep${reforgeFx.upgradedToPerfect ? ' is-perfect' : (reforgeFx.upgradedRarity ? ' is-upgraded' : '')}`}
                 aria-hidden="true"
               />
             )}
@@ -188,6 +234,9 @@ export default function LootPopup({
             <span className="loot-rarity" style={{ color: newMeta.color }}>{newMeta.label}</span>
             {reforgeFx?.upgradedToPerfect && (
               <span className="loot-perfect-upgrade-badge">★ Upgraded to Perfect!</span>
+            )}
+            {reforgeFx && !reforgeFx.upgradedToPerfect && reforgeFx.upgradedRarity && reforgeFx.promotedLabel && (
+              <span className="loot-rarity-upgrade-badge">★ Upgraded to {reforgeFx.promotedLabel}!</span>
             )}
             <div className="loot-stats-list">
               {(newItem.statDescriptions || []).map((desc, idx) => (
@@ -208,15 +257,15 @@ export default function LootPopup({
           <div className="loot-reforge-wrap">
             <button
               type="button"
-              className={`rpg-btn loot-reforge-btn ${canAffordReforge ? (isPerfect ? 'is-perfect-ready' : 'is-ready') : 'is-short'}`}
+              className={`rpg-btn loot-reforge-btn ${reforgeButtonTone}`}
               disabled={!canAffordReforge || isReforging}
               onClick={handleReforgeClick}
             >
               <span className="loot-reforge-label">
                 ⚒️ Reforge {isPerfect ? `Perfect ${newItem.itemType}` : newItem.itemType}
               </span>
-              <span className="loot-reforge-cost">
-                {canAffordReforge ? `· ${REFORGE_ESSENCE_COST} ✨` : `Need ${REFORGE_ESSENCE_COST} ✨`}
+              <span className={`loot-reforge-cost ${isNormalDrop ? 'is-normal' : 'is-legendary'}`}>
+                {canAffordReforge ? `· ${reforgeCost} ${reforgeIcon}` : `Need ${reforgeCost} ${reforgeIcon}`}
               </span>
             </button>
           </div>
@@ -229,8 +278,10 @@ export default function LootPopup({
             onClick={onKeep}
           >
             <span className="loot-action-main">Keep Equipped</span>
-            {keepSalvage > 0 && (
-              <span className="loot-action-salvage">Salvage +{keepSalvage} ✨</span>
+            {keepSalvage.amount > 0 && (
+              <span className={`loot-action-salvage is-${keepSalvage.essenceType}`}>
+                Salvage +{keepSalvage.amount} {keepSalvage.essenceType === 'legendary' ? '✨' : '💎'}
+              </span>
             )}
           </button>
           <button
@@ -239,8 +290,10 @@ export default function LootPopup({
             onClick={onEquip}
           >
             <span className="loot-action-main">Equip {newItem.itemType}</span>
-            {equipSalvage > 0 && (
-              <span className="loot-action-salvage">Salvage old +{equipSalvage} ✨</span>
+            {equipSalvage.amount > 0 && (
+              <span className={`loot-action-salvage is-${equipSalvage.essenceType}`}>
+                Salvage old +{equipSalvage.amount} {equipSalvage.essenceType === 'legendary' ? '✨' : '💎'}
+              </span>
             )}
           </button>
         </div>
@@ -253,6 +306,7 @@ LootPopup.propTypes = {
   show: PropTypes.bool.isRequired,
   hero: PropTypes.object.isRequired,
   newItem: PropTypes.object,
+  normalEssence: PropTypes.number,
   legendaryEssence: PropTypes.number,
   isAssisted: PropTypes.bool,
   onEquip: PropTypes.func.isRequired,

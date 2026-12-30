@@ -128,6 +128,11 @@ export function migrateGameState(saved) {
     };
   }
 
+  const rawNormalEssence = saved.normalEssence;
+  const normalEssence = typeof rawNormalEssence === 'number' && Number.isFinite(rawNormalEssence)
+    ? Math.max(0, Math.floor(rawNormalEssence))
+    : 0;
+
   const rawEssence = saved.legendaryEssence;
   const legendaryEssence = typeof rawEssence === 'number' && Number.isFinite(rawEssence)
     ? Math.max(0, Math.floor(rawEssence))
@@ -148,6 +153,7 @@ export function migrateGameState(saved) {
 
   return {
     ...cleanedSaved,
+    normalEssence,
     legendaryEssence,
     respecPoints,
     hasSeenAct8Ending,

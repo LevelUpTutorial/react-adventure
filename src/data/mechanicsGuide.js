@@ -5,7 +5,9 @@
 import {
   AFFIX_CAPS,
   COMBO_MILESTONES,
+  COMMON_SALVAGE_ESSENCE,
   CRIT_OVERFLOW_TO_DAMAGE_RATIO,
+  EPIC_SALVAGE_ESSENCE,
   GENDER_FEMALE,
   GENDER_MALE,
   HERO_ARCHETYPES,
@@ -21,13 +23,16 @@ import {
   MAX_EVADE_CHANCE,
   MIN_ATTACK_SPEED,
   MINI_BOSS_HEAL_PCT,
+  NORMAL_REFORGE_ESSENCE_COST,
   PERFECT_LEGENDARY_AFFIX_COUNT,
   PERFECT_LEGENDARY_SALVAGE_ESSENCE,
+  RARE_SALVAGE_ESSENCE,
   REFORGE_ESSENCE_COST,
   RUN_OUTCOMES,
   RUN_SUMMARY_INPUT_GUARD_MS,
   STUN_RULES,
   TIMING,
+  UNCOMMON_SALVAGE_ESSENCE,
   UPGRADE_PER_LEVELUP,
 } from '@/data/constants.js';
 import {
@@ -266,6 +271,26 @@ export function buildMechanicsGuide(sources = {}) {
     c ? c.PERFECT_LEGENDARY_AFFIX_COUNT : rarityAffixCount?.perfectLegendary,
     numOr(PERFECT_LEGENDARY_AFFIX_COUNT, 3),
   );
+  const commonSalvage = numOr(
+    c ? c.COMMON_SALVAGE_ESSENCE : COMMON_SALVAGE_ESSENCE,
+    1,
+  );
+  const uncommonSalvage = numOr(
+    c ? c.UNCOMMON_SALVAGE_ESSENCE : UNCOMMON_SALVAGE_ESSENCE,
+    2,
+  );
+  const rareSalvage = numOr(
+    c ? c.RARE_SALVAGE_ESSENCE : RARE_SALVAGE_ESSENCE,
+    3,
+  );
+  const epicSalvage = numOr(
+    c ? c.EPIC_SALVAGE_ESSENCE : EPIC_SALVAGE_ESSENCE,
+    4,
+  );
+  const normalReforgeCost = numOr(
+    c ? c.NORMAL_REFORGE_ESSENCE_COST : NORMAL_REFORGE_ESSENCE_COST,
+    20,
+  );
   const legendarySalvage = numOr(
     c ? c.LEGENDARY_SALVAGE_ESSENCE : LEGENDARY_SALVAGE_ESSENCE,
     1,
@@ -493,11 +518,18 @@ export function buildMechanicsGuide(sources = {}) {
           summary: `${slotCount} gear slots roll across ${rarityCount} rarities: Uncommon/Rare carry ${uncommonAffixes} trigger affix, Epic/Legendary carry ${epicAffixes}, and Perfect Legendaries carry ${perfectAffixes} unique affixes.`,
         },
         {
+          id: 'normal-essence-reforge',
+          badge: `${normalReforgeCost} 💎 REFORGE`,
+          title: 'Normal Essence & Reforge',
+          accent: '#38bdf8',
+          summary: `Salvaging Common/Uncommon/Rare/Epic gear grants +${commonSalvage}/+${uncommonSalvage}/+${rareSalvage}/+${epicSalvage} Normal Essence; spend ${normalReforgeCost} to re-roll same-slot drops at their rarity or higher up to Epic.`,
+        },
+        {
           id: 'legendary-essence-reforge',
           badge: `${reforgeCost} ✨ REFORGE`,
-          title: 'Essence & Same-Slot Reforge',
+          title: 'Legendary Essence & Reforge',
           accent: '#facc15',
-          summary: `Discarding or replacing Legendaries grants +${legendarySalvage} Essence (+${perfectSalvage} for Perfect); spend ${reforgeCost} Essence to repeatedly Reforge Legendary+ drops in the same slot (Perfects stay Perfect).`,
+          summary: `Discarding or replacing Legendaries grants +${legendarySalvage} Legendary Essence (+${perfectSalvage} for Perfect); spend ${reforgeCost} Legendary Essence to repeatedly Reforge Legendary+ drops in the same slot (Perfects stay Perfect).`,
         },
         {
           id: 'affix-caps',

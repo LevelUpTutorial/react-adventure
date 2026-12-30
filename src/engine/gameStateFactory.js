@@ -238,6 +238,7 @@ export function createInitialGameState(
       : null,
     activeRun: isActStart ? createActiveRun(startLocationId, 0) : null,
     lastRunSummary: null,
+    normalEssence: 0,
     legendaryEssence: 0,
     respecPoints: 0,
     hasSeenAct8Ending: false,

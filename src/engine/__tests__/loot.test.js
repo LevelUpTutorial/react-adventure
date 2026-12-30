@@ -10,11 +10,16 @@ import {
 } from '@/data/items.js';
 import { RARITY_AFFIX_COUNT } from '@/data/affixes.js';
 import {
+  COMMON_SALVAGE_ESSENCE,
+  EPIC_SALVAGE_ESSENCE,
   GENDER_MALE,
   LEGENDARY_SALVAGE_ESSENCE,
+  NORMAL_REFORGE_ESSENCE_COST,
   PERFECT_LEGENDARY_AFFIX_COUNT,
   PERFECT_LEGENDARY_SALVAGE_ESSENCE,
+  RARE_SALVAGE_ESSENCE,
   REFORGE_ESSENCE_COST,
+  UNCOMMON_SALVAGE_ESSENCE,
 } from '@/data/constants.js';
 import { isLootUpgrade } from '@/engine/chestReveal.js';
 import { createInitialGameState } from '@/engine/gameStateFactory.js';
@@ -22,10 +27,20 @@ import {
   canReforgeLootItem,
   equipItemOnHero,
   generateLootItem,
+  getItemLegendarySalvageEssence,
+  getItemNormalSalvageEssence,
   getItemSalvageEssence,
+  getItemSalvageReward,
+  getNormalReforgeRarityChances,
+  getReforgeCostForRarity,
+  getReforgeCurrencyForRarity,
+  getReforgeDropLevel,
   getReforgePerfectLegendaryChance,
+  isLegendaryReforgeRarity,
+  isNormalReforgeRarity,
   isReforgeableRarity,
   normalizeLegendaryEssence,
+  normalizeNormalEssence,
   reforgeLootItem,
   resolveEquipLoot,
   resolveKeepLoot,
@@ -334,7 +349,7 @@ describe('equipItemOnHero', () => {
   });
 });
 
-describe('Legendary Essence salvage & Same-Slot Reforge', () => {
+describe('Normal & Legendary Essence salvage & Same-Slot Reforge', () => {
   beforeEach(() => {
     vi.spyOn(Math, 'random');
   });
@@ -343,83 +358,249 @@ describe('Legendary Essence salvage & Same-Slot Reforge', () => {
     vi.restoreAllMocks();
   });
 
-  it('getItemSalvageEssence returns 0 for lower rarities, 1 for Legendary, and 3 for Perfect Legendary', () => {
+  it('computes separated Normal (+1/+2/+3/+4) and Legendary (+1/+3) salvage rewards and reforge metadata across all rarities', () => {
+    expect(COMMON_SALVAGE_ESSENCE).toBe(1);
+    expect(UNCOMMON_SALVAGE_ESSENCE).toBe(2);
+    expect(RARE_SALVAGE_ESSENCE).toBe(3);
+    expect(EPIC_SALVAGE_ESSENCE).toBe(4);
+    expect(NORMAL_REFORGE_ESSENCE_COST).toBe(20);
+    expect(LEGENDARY_SALVAGE_ESSENCE).toBe(1);
+    expect(PERFECT_LEGENDARY_SALVAGE_ESSENCE).toBe(3);
+    expect(REFORGE_ESSENCE_COST).toBe(5);
+
+    expect(getItemSalvageReward(null)).toEqual({
+      essenceType: null,
+      amount: 0,
+      normalEssence: 0,
+      legendaryEssence: 0,
+    });
+    expect(getItemSalvageReward({})).toEqual({
+      essenceType: null,
+      amount: 0,
+      normalEssence: 0,
+      legendaryEssence: 0,
+    });
+    expect(getItemSalvageReward({ itemRarity: 'common' })).toEqual({
+      essenceType: 'normal',
+      amount: 1,
+      normalEssence: 1,
+      legendaryEssence: 0,
+    });
+    expect(getItemSalvageReward({ itemRarity: 'uncommon' })).toEqual({
+      essenceType: 'normal',
+      amount: 2,
+      normalEssence: 2,
+      legendaryEssence: 0,
+    });
+    expect(getItemSalvageReward({ itemRarity: 'rare' })).toEqual({
+      essenceType: 'normal',
+      amount: 3,
+      normalEssence: 3,
+      legendaryEssence: 0,
+    });
+    expect(getItemSalvageReward({ itemRarity: 'epic' })).toEqual({
+      essenceType: 'normal',
+      amount: 4,
+      normalEssence: 4,
+      legendaryEssence: 0,
+    });
+    expect(getItemSalvageReward({ itemRarity: 'legendary' })).toEqual({
+      essenceType: 'legendary',
+      amount: 1,
+      normalEssence: 0,
+      legendaryEssence: 1,
+    });
+    expect(getItemSalvageReward({ itemRarity: 'perfectLegendary' })).toEqual({
+      essenceType: 'legendary',
+      amount: 3,
+      normalEssence: 0,
+      legendaryEssence: 3,
+    });
+
+    expect(getItemNormalSalvageEssence({ itemRarity: 'common' })).toBe(1);
+    expect(getItemNormalSalvageEssence({ itemRarity: 'uncommon' })).toBe(2);
+    expect(getItemNormalSalvageEssence({ itemRarity: 'rare' })).toBe(3);
+    expect(getItemNormalSalvageEssence({ itemRarity: 'epic' })).toBe(4);
+    expect(getItemNormalSalvageEssence({ itemRarity: 'legendary' })).toBe(0);
+    expect(getItemNormalSalvageEssence({ itemRarity: 'perfectLegendary' })).toBe(0);
+
+    expect(getItemLegendarySalvageEssence({ itemRarity: 'common' })).toBe(0);
+    expect(getItemLegendarySalvageEssence({ itemRarity: 'epic' })).toBe(0);
+    expect(getItemLegendarySalvageEssence({ itemRarity: 'legendary' })).toBe(1);
+    expect(getItemLegendarySalvageEssence({ itemRarity: 'perfectLegendary' })).toBe(3);
+
     expect(getItemSalvageEssence(null)).toBe(0);
-    expect(getItemSalvageEssence({})).toBe(0);
-    expect(getItemSalvageEssence({ itemRarity: 'common' })).toBe(0);
-    expect(getItemSalvageEssence({ itemRarity: 'uncommon' })).toBe(0);
-    expect(getItemSalvageEssence({ itemRarity: 'rare' })).toBe(0);
-    expect(getItemSalvageEssence({ itemRarity: 'epic' })).toBe(0);
-    expect(getItemSalvageEssence({ itemRarity: 'legendary' })).toBe(LEGENDARY_SALVAGE_ESSENCE);
+    expect(getItemSalvageEssence({ itemRarity: 'common' })).toBe(1);
+    expect(getItemSalvageEssence({ itemRarity: 'uncommon' })).toBe(2);
+    expect(getItemSalvageEssence({ itemRarity: 'rare' })).toBe(3);
+    expect(getItemSalvageEssence({ itemRarity: 'epic' })).toBe(4);
     expect(getItemSalvageEssence({ itemRarity: 'legendary' })).toBe(1);
-    expect(getItemSalvageEssence({ itemRarity: 'perfectLegendary' })).toBe(PERFECT_LEGENDARY_SALVAGE_ESSENCE);
     expect(getItemSalvageEssence({ itemRarity: 'perfectLegendary' })).toBe(3);
 
+    expect(normalizeNormalEssence(undefined)).toBe(0);
+    expect(normalizeNormalEssence(-5)).toBe(0);
+    expect(normalizeNormalEssence(Number.NaN)).toBe(0);
+    expect(normalizeNormalEssence(23.8)).toBe(23);
     expect(normalizeLegendaryEssence(undefined)).toBe(0);
     expect(normalizeLegendaryEssence(-4)).toBe(0);
     expect(normalizeLegendaryEssence(Number.NaN)).toBe(0);
     expect(normalizeLegendaryEssence(7.9)).toBe(7);
 
-    expect(isReforgeableRarity('epic')).toBe(false);
+    expect(isNormalReforgeRarity('common')).toBe(true);
+    expect(isNormalReforgeRarity('uncommon')).toBe(true);
+    expect(isNormalReforgeRarity('rare')).toBe(true);
+    expect(isNormalReforgeRarity('epic')).toBe(true);
+    expect(isNormalReforgeRarity('legendary')).toBe(false);
+    expect(isNormalReforgeRarity('perfectLegendary')).toBe(false);
+
+    expect(isLegendaryReforgeRarity('epic')).toBe(false);
+    expect(isLegendaryReforgeRarity('legendary')).toBe(true);
+    expect(isLegendaryReforgeRarity('perfectLegendary')).toBe(true);
+
+    expect(isReforgeableRarity('common')).toBe(true);
+    expect(isReforgeableRarity('uncommon')).toBe(true);
+    expect(isReforgeableRarity('rare')).toBe(true);
+    expect(isReforgeableRarity('epic')).toBe(true);
     expect(isReforgeableRarity('legendary')).toBe(true);
     expect(isReforgeableRarity('perfectLegendary')).toBe(true);
+    expect(isReforgeableRarity('mythic')).toBe(false);
+
+    expect(getReforgeCurrencyForRarity('common')).toBe('normal');
+    expect(getReforgeCurrencyForRarity('epic')).toBe('normal');
+    expect(getReforgeCurrencyForRarity('legendary')).toBe('legendary');
+    expect(getReforgeCurrencyForRarity('perfectLegendary')).toBe('legendary');
+    expect(getReforgeCurrencyForRarity('unknown')).toBeNull();
+
+    expect(getReforgeCostForRarity('common')).toBe(NORMAL_REFORGE_ESSENCE_COST);
+    expect(getReforgeCostForRarity('epic')).toBe(NORMAL_REFORGE_ESSENCE_COST);
+    expect(getReforgeCostForRarity('legendary')).toBe(REFORGE_ESSENCE_COST);
+    expect(getReforgeCostForRarity('perfectLegendary')).toBe(REFORGE_ESSENCE_COST);
+    expect(getReforgeCostForRarity('unknown')).toBe(0);
   });
 
-  it('resolveKeepLoot awards +1 / +3 Essence when discarding Legendary / Perfect Legendary drops and 0 for lower rarities', () => {
+  it('resolveKeepLoot awards Normal Essence (+1/+2/+3/+4) for Common–Epic and Legendary Essence (+1/+3) for Legendary+ without cross-contamination', () => {
     const base = createInitialGameState('Alden', GENDER_MALE, 'act8');
+    expect(base.normalEssence).toBe(0);
     expect(base.legendaryEssence).toBe(0);
 
-    const epicDrop = generateLootItem('Sword', 'epic');
-    const keepEpic = resolveKeepLoot(base, epicDrop);
-    expect(keepEpic.essenceGained).toBe(0);
-    expect(keepEpic.nextState).toBe(base);
+    const kCommon = resolveKeepLoot(base, generateLootItem('Sword', 'common'));
+    expect(kCommon.essenceGained).toBe(1);
+    expect(kCommon.essenceType).toBe('normal');
+    expect(kCommon.normalEssenceGained).toBe(1);
+    expect(kCommon.legendaryEssenceGained).toBe(0);
+    expect(kCommon.nextState.normalEssence).toBe(1);
+    expect(kCommon.nextState.legendaryEssence).toBe(0);
 
-    const legDrop = generateLootItem('Sword', 'legendary');
-    const keepLeg = resolveKeepLoot(base, legDrop);
-    expect(keepLeg.essenceGained).toBe(1);
-    expect(keepLeg.nextState.legendaryEssence).toBe(1);
+    const kUncommon = resolveKeepLoot(kCommon.nextState, generateLootItem('Helm', 'uncommon'));
+    expect(kUncommon.essenceGained).toBe(2);
+    expect(kUncommon.essenceType).toBe('normal');
+    expect(kUncommon.nextState.normalEssence).toBe(3);
+    expect(kUncommon.nextState.legendaryEssence).toBe(0);
 
-    const perfectDrop = generateLootItem('Ring', 'perfectLegendary');
-    const keepPerfect = resolveKeepLoot(keepLeg.nextState, perfectDrop);
-    expect(keepPerfect.essenceGained).toBe(3);
-    expect(keepPerfect.nextState.legendaryEssence).toBe(4);
+    const kRare = resolveKeepLoot(kUncommon.nextState, generateLootItem('Boots', 'rare'));
+    expect(kRare.essenceGained).toBe(3);
+    expect(kRare.essenceType).toBe('normal');
+    expect(kRare.nextState.normalEssence).toBe(6);
+    expect(kRare.nextState.legendaryEssence).toBe(0);
 
-    expect(resolveKeepLoot(null, perfectDrop)).toEqual({ nextState: null, essenceGained: 0 });
+    const kEpic = resolveKeepLoot(kRare.nextState, generateLootItem('Armor', 'epic'));
+    expect(kEpic.essenceGained).toBe(4);
+    expect(kEpic.essenceType).toBe('normal');
+    expect(kEpic.nextState.normalEssence).toBe(10);
+    expect(kEpic.nextState.legendaryEssence).toBe(0);
+
+    const kLeg = resolveKeepLoot(kEpic.nextState, generateLootItem('Sword', 'legendary'));
+    expect(kLeg.essenceGained).toBe(1);
+    expect(kLeg.essenceType).toBe('legendary');
+    expect(kLeg.normalEssenceGained).toBe(0);
+    expect(kLeg.legendaryEssenceGained).toBe(1);
+    expect(kLeg.nextState.normalEssence).toBe(10);
+    expect(kLeg.nextState.legendaryEssence).toBe(1);
+
+    const kPerfect = resolveKeepLoot(kLeg.nextState, generateLootItem('Ring', 'perfectLegendary'));
+    expect(kPerfect.essenceGained).toBe(3);
+    expect(kPerfect.essenceType).toBe('legendary');
+    expect(kPerfect.nextState.normalEssence).toBe(10);
+    expect(kPerfect.nextState.legendaryEssence).toBe(4);
+
+    expect(resolveKeepLoot(null, generateLootItem('Ring', 'perfectLegendary'))).toEqual({
+      nextState: null,
+      essenceGained: 0,
+      essenceType: null,
+      normalEssenceGained: 0,
+      legendaryEssenceGained: 0,
+    });
   });
 
-  it('resolveEquipLoot awards Essence when replacing an equipped Legendary (+1) or Perfect Legendary (+3)', () => {
+  it('resolveEquipLoot awards Normal Essence (+1/+2/+3/+4) or Legendary Essence (+1/+3) based on the replaced equipped item', () => {
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const base = createInitialGameState('Alden', GENDER_MALE, 'act8');
 
-    // Equip Legendary Sword replacing starter Common Sword -> +0 Essence
-    const legSword1 = generateLootItem('Sword', 'legendary');
-    const equip1 = resolveEquipLoot(base, legSword1);
+    // Starter Sword is Common -> replacing it with Uncommon awards +1 Normal Essence
+    const uncommonSword = generateLootItem('Sword', 'uncommon');
+    const equip1 = resolveEquipLoot(base, uncommonSword);
     expect(equip1.equipped).toBe(true);
-    expect(equip1.essenceGained).toBe(0);
+    expect(equip1.essenceGained).toBe(1);
+    expect(equip1.essenceType).toBe('normal');
+    expect(equip1.nextState.normalEssence).toBe(1);
     expect(equip1.nextState.legendaryEssence).toBe(0);
-    expect(equip1.nextState.hero.sword).toBe(legSword1);
+    expect(equip1.nextState.hero.sword).toBe(uncommonSword);
 
-    // Equip Perfect Legendary Sword replacing equipped Legendary Sword -> +1 Essence
-    const perfectSword = generateLootItem('Sword', 'perfectLegendary');
-    const equip2 = resolveEquipLoot(equip1.nextState, perfectSword);
-    expect(equip2.equipped).toBe(true);
-    expect(equip2.essenceGained).toBe(1);
-    expect(equip2.nextState.legendaryEssence).toBe(1);
-    expect(equip2.nextState.hero.sword).toBe(perfectSword);
+    // Replace Uncommon with Rare -> +2 Normal Essence (total 3)
+    const rareSword = generateLootItem('Sword', 'rare');
+    const equip2 = resolveEquipLoot(equip1.nextState, rareSword);
+    expect(equip2.essenceGained).toBe(2);
+    expect(equip2.essenceType).toBe('normal');
+    expect(equip2.nextState.normalEssence).toBe(3);
+    expect(equip2.nextState.legendaryEssence).toBe(0);
 
-    // Equip another Sword replacing equipped Perfect Legendary Sword -> +3 Essence
-    const replacementSword = generateLootItem('Sword', 'legendary');
-    const equip3 = resolveEquipLoot(equip2.nextState, replacementSword);
-    expect(equip3.equipped).toBe(true);
+    // Replace Rare with Epic -> +3 Normal Essence (total 6)
+    const epicSword = generateLootItem('Sword', 'epic');
+    const equip3 = resolveEquipLoot(equip2.nextState, epicSword);
     expect(equip3.essenceGained).toBe(3);
-    expect(equip3.nextState.legendaryEssence).toBe(4);
-    expect(equip3.nextState.hero.sword).toBe(replacementSword);
+    expect(equip3.essenceType).toBe('normal');
+    expect(equip3.nextState.normalEssence).toBe(6);
+    expect(equip3.nextState.legendaryEssence).toBe(0);
+
+    // Replace Epic with Legendary -> +4 Normal Essence (total 10), 0 Legendary Essence
+    const legSword = generateLootItem('Sword', 'legendary');
+    const equip4 = resolveEquipLoot(equip3.nextState, legSword);
+    expect(equip4.essenceGained).toBe(4);
+    expect(equip4.essenceType).toBe('normal');
+    expect(equip4.nextState.normalEssence).toBe(10);
+    expect(equip4.nextState.legendaryEssence).toBe(0);
+
+    // Replace Legendary with Perfect Legendary -> +1 Legendary Essence, Normal unchanged
+    const perfectSword = generateLootItem('Sword', 'perfectLegendary');
+    const equip5 = resolveEquipLoot(equip4.nextState, perfectSword);
+    expect(equip5.essenceGained).toBe(1);
+    expect(equip5.essenceType).toBe('legendary');
+    expect(equip5.nextState.normalEssence).toBe(10);
+    expect(equip5.nextState.legendaryEssence).toBe(1);
+
+    // Replace Perfect Legendary with another Sword -> +3 Legendary Essence (total 4)
+    const replacementSword = generateLootItem('Sword', 'legendary');
+    const equip6 = resolveEquipLoot(equip5.nextState, replacementSword);
+    expect(equip6.essenceGained).toBe(3);
+    expect(equip6.essenceType).toBe('legendary');
+    expect(equip6.nextState.normalEssence).toBe(10);
+    expect(equip6.nextState.legendaryEssence).toBe(4);
 
     // Invalid item / missing state handled safely
-    expect(resolveEquipLoot(null, legSword1)).toEqual({ nextState: null, essenceGained: 0, equipped: false });
+    expect(resolveEquipLoot(null, legSword)).toEqual({
+      nextState: null,
+      essenceGained: 0,
+      essenceType: null,
+      normalEssenceGained: 0,
+      legendaryEssenceGained: 0,
+      equipped: false,
+    });
     expect(resolveEquipLoot(base, { itemType: 'UnknownSlot', itemRarity: 'legendary' })).toEqual({
       nextState: base,
       essenceGained: 0,
+      essenceType: null,
+      normalEssenceGained: 0,
+      legendaryEssenceGained: 0,
       equipped: false,
     });
     expect(errSpy).toHaveBeenCalledTimes(1);
@@ -443,32 +624,206 @@ describe('Legendary Essence salvage & Same-Slot Reforge', () => {
     expect(getReforgePerfectLegendaryChance([])).toBe(0);
   });
 
-  it('blocks Reforge when Essence < 5, rarity < Legendary, or slot is invalid', () => {
-    const shortState = { ...createInitialGameState('Alden', GENDER_MALE, 'act8'), legendaryEssence: REFORGE_ESSENCE_COST - 1 };
-    const richState = { ...shortState, legendaryEssence: 20 };
+  it('derives Normal Reforge relative probabilities from DROP_CHANCES sliced to [currentRarity .. epic] with safe zero-weight fallback', () => {
+    // Lv 35 tier: { uncommon: 0.64, rare: 0.32, epic: 0.04 }
+    const lv35Uncommon = getNormalReforgeRarityChances('uncommon', 35);
+    expect(Object.keys(lv35Uncommon)).toEqual(['uncommon', 'rare', 'epic']);
+    expect(lv35Uncommon.uncommon).toBeCloseTo(0.64, 10);
+    expect(lv35Uncommon.rare).toBeCloseTo(0.32, 10);
+    expect(lv35Uncommon.epic).toBeCloseTo(0.04, 10);
+
+    const lv35Rare = getNormalReforgeRarityChances('rare', 35);
+    expect(Object.keys(lv35Rare)).toEqual(['rare', 'epic']);
+    expect(lv35Rare.rare).toBeCloseTo(0.32 / 0.36, 10);
+    expect(lv35Rare.epic).toBeCloseTo(0.04 / 0.36, 10);
+
+    // Lv 65 tier: { rare: 0.10, epic: 0.68, legendary: 0.20, perfectLegendary: 0.02 } -> NEVER includes legendary/perfectLegendary
+    const lv65Rare = getNormalReforgeRarityChances('rare', 65);
+    expect(Object.keys(lv65Rare)).toEqual(['rare', 'epic']);
+    expect(lv65Rare.rare).toBeCloseTo(0.10 / 0.78, 10);
+    expect(lv65Rare.epic).toBeCloseTo(0.68 / 0.78, 10);
+    expect(lv65Rare.legendary).toBeUndefined();
+    expect(lv65Rare.perfectLegendary).toBeUndefined();
+
+    // Epic always stays strictly Epic regardless of level or table
+    expect(getNormalReforgeRarityChances('epic', 65)).toEqual({ epic: 1 });
+    expect(getNormalReforgeRarityChances('epic', 1)).toEqual({ epic: 1 });
+
+    // Safe zero-weight fallbacks return { [currentRarity]: 1 }
+    // Rare at Lv 1 tier (only common/uncommon weights) -> zero weight in [rare..epic] -> fallback to rare
+    expect(getNormalReforgeRarityChances('rare', 1)).toEqual({ rare: 1 });
+    // Empty dropChances or table with only legendary weights -> fallback to currentRarity
+    expect(getNormalReforgeRarityChances('uncommon', 65, [])).toEqual({ uncommon: 1 });
+    expect(
+      getNormalReforgeRarityChances('rare', 65, [
+        { minLevel: 61, dropRate: 0.3, rarity: { legendary: 0.9, perfectLegendary: 0.1 } },
+      ]),
+    ).toEqual({ rare: 1 });
+    expect(getNormalReforgeRarityChances('legendary', 65)).toEqual({});
+
+    // Drop level resolution priority: explicit enemyLevel > active_enemy (with +5 elite bonus) > hero.level > 1
+    const baseState = createInitialGameState('Alden', GENDER_MALE, 'act4');
+    expect(getReforgeDropLevel(baseState, 42)).toBe(42);
+    expect(getReforgeDropLevel({ ...baseState, active_enemy: { level: 32, isElite: false } })).toBe(32);
+    expect(getReforgeDropLevel({ ...baseState, active_enemy: { level: 32, isElite: true } })).toBe(37);
+    expect(getReforgeDropLevel({ ...baseState, hero: { ...baseState.hero, level: 25 } })).toBe(25);
+    expect(getReforgeDropLevel(null)).toBe(1);
+  });
+
+  it('enforces strict currency separation and blocks Reforge when currency is insufficient or item/slot is invalid', () => {
+    const shortLegState = {
+      ...createInitialGameState('Alden', GENDER_MALE, 'act8'),
+      normalEssence: 100, // Plenty of Normal Essence cannot pay for Legendary Reforge
+      legendaryEssence: REFORGE_ESSENCE_COST - 1,
+    };
+    const shortNormalState = {
+      ...createInitialGameState('Alden', GENDER_MALE, 'act8'),
+      normalEssence: NORMAL_REFORGE_ESSENCE_COST - 1,
+      legendaryEssence: 50, // Plenty of Legendary Essence cannot pay for Normal Reforge
+    };
+    const richBothState = {
+      ...shortLegState,
+      normalEssence: 40,
+      legendaryEssence: 20,
+    };
 
     const legHelm = generateLootItem('Helm', 'legendary');
     const epicHelm = generateLootItem('Helm', 'epic');
+    const commonHelm = generateLootItem('Helm', 'common');
     const badItem = { itemType: 'Shield', itemRarity: 'legendary' };
+    const badRarityItem = { itemType: 'Helm', itemRarity: 'mythic' };
 
-    expect(canReforgeLootItem(shortState, legHelm)).toBe(false);
-    expect(canReforgeLootItem(richState, epicHelm)).toBe(false);
-    expect(canReforgeLootItem(richState, badItem)).toBe(false);
+    expect(canReforgeLootItem(shortLegState, legHelm)).toBe(false);
+    expect(canReforgeLootItem(shortLegState, epicHelm)).toBe(true);
+    expect(canReforgeLootItem(shortNormalState, epicHelm)).toBe(false);
+    expect(canReforgeLootItem(shortNormalState, commonHelm)).toBe(false);
+    expect(canReforgeLootItem(shortNormalState, legHelm)).toBe(true);
+    expect(canReforgeLootItem(richBothState, badItem)).toBe(false);
+    expect(canReforgeLootItem(richBothState, badRarityItem)).toBe(false);
     expect(canReforgeLootItem(null, legHelm)).toBe(false);
-    expect(canReforgeLootItem(richState, null)).toBe(false);
+    expect(canReforgeLootItem(richBothState, null)).toBe(false);
 
-    const blockedShort = reforgeLootItem(shortState, legHelm);
-    expect(blockedShort).toEqual({
-      nextState: shortState,
+    const blockedShortLeg = reforgeLootItem(shortLegState, legHelm);
+    expect(blockedShortLeg).toEqual({
+      nextState: shortLegState,
       item: legHelm,
       didReforge: false,
+      upgradedRarity: false,
       upgradedToPerfect: false,
+      essenceType: null,
       essenceSpent: 0,
     });
 
-    const blockedEpic = reforgeLootItem(richState, epicHelm);
-    expect(blockedEpic.didReforge).toBe(false);
-    expect(blockedEpic.nextState.legendaryEssence).toBe(20);
+    const blockedShortNormal = reforgeLootItem(shortNormalState, epicHelm);
+    expect(blockedShortNormal).toEqual({
+      nextState: shortNormalState,
+      item: epicHelm,
+      didReforge: false,
+      upgradedRarity: false,
+      upgradedToPerfect: false,
+      essenceType: null,
+      essenceSpent: 0,
+    });
+  });
+
+  it('reforges Common, Uncommon, Rare, and Epic items for 20 Normal Essence with rarity floor, Epic hard ceiling, full affixes, and repeatable promotions', () => {
+    const slots = ['Helm', 'Amulet', 'Sword', 'Armor', 'Ring', 'Boots'];
+
+    for (const itemType of slots) {
+      const startState = {
+        ...createInitialGameState('Alden', GENDER_MALE, 'act4'),
+        normalEssence: 65,
+        legendaryEssence: 7,
+        active_enemy: { level: 35, isElite: false }, // Lv 31+ tier: { uncommon: 0.64, rare: 0.32, epic: 0.04 }
+      };
+      const initialCommon = generateLootItem(itemType, 'common');
+      expect(initialCommon.affixes).toHaveLength(0);
+
+      // Reforge #1: Common at Lv 35 slices [common..epic] -> { uncommon: 0.64, rare: 0.32, epic: 0.04 }.
+      // Roll 0.70 -> promotes to Rare (1 affix), spends 20 Normal Essence (65 -> 45), Legendary untouched (7).
+      Math.random.mockReturnValueOnce(0.70).mockReturnValue(0.5);
+      const r1 = reforgeLootItem(startState, initialCommon);
+      expect(r1.didReforge).toBe(true);
+      expect(r1.upgradedRarity).toBe(true);
+      expect(r1.upgradedToPerfect).toBe(false);
+      expect(r1.essenceType).toBe('normal');
+      expect(r1.essenceSpent).toBe(NORMAL_REFORGE_ESSENCE_COST);
+      expect(r1.nextState.normalEssence).toBe(45);
+      expect(r1.nextState.legendaryEssence).toBe(7);
+      expect(r1.item.itemType).toBe(itemType);
+      expect(r1.item.itemRarity).toBe('rare');
+      expect(r1.item.affixes).toHaveLength(1);
+
+      // Reforge #2: Rare is now the minimum floor! Roll 0.001 stays Rare (cannot downgrade to Uncommon/Common).
+      // Roll 0.99 promotes Rare -> Epic (2 strictly unique affixes), spends 20 Normal Essence (45 -> 25).
+      Math.random.mockReturnValueOnce(0.99).mockReturnValue(0.4);
+      const r2 = reforgeLootItem(r1.nextState, r1.item);
+      expect(r2.didReforge).toBe(true);
+      expect(r2.upgradedRarity).toBe(true);
+      expect(r2.upgradedToPerfect).toBe(false);
+      expect(r2.essenceType).toBe('normal');
+      expect(r2.essenceSpent).toBe(NORMAL_REFORGE_ESSENCE_COST);
+      expect(r2.nextState.normalEssence).toBe(25);
+      expect(r2.nextState.legendaryEssence).toBe(7);
+      expect(r2.item.itemType).toBe(itemType);
+      expect(r2.item.itemRarity).toBe('epic');
+      expect(r2.item.affixes).toHaveLength(2);
+      expect(new Set(r2.item.affixes.map((a) => a.id)).size).toBe(2);
+
+      // Reforge #3: Epic-to-Epic even at Lv 65 (where Legendary/Perfect exist) MUST stay Epic!
+      const lv65State = { ...r2.nextState, active_enemy: { level: 65, isElite: true } };
+      Math.random.mockReturnValue(0.999999);
+      const r3 = reforgeLootItem(lv65State, r2.item);
+      expect(r3.didReforge).toBe(true);
+      expect(r3.upgradedRarity).toBe(false);
+      expect(r3.upgradedToPerfect).toBe(false);
+      expect(r3.essenceType).toBe('normal');
+      expect(r3.essenceSpent).toBe(NORMAL_REFORGE_ESSENCE_COST);
+      expect(r3.nextState.normalEssence).toBe(5);
+      expect(r3.nextState.legendaryEssence).toBe(7);
+      expect(r3.item.itemType).toBe(itemType);
+      expect(r3.item.itemRarity).toBe('epic');
+      expect(r3.item.affixes).toHaveLength(2);
+      expect(new Set(r3.item.affixes.map((a) => a.id)).size).toBe(2);
+
+      // Reforge #4: Only 5 Normal Essence left -> blocked cleanly
+      const r4 = reforgeLootItem(r3.nextState, r3.item);
+      expect(r4.didReforge).toBe(false);
+      expect(r4.nextState.normalEssence).toBe(5);
+      expect(r4.item).toBe(r3.item);
+    }
+  });
+
+  it('never promotes Common/Uncommon/Rare/Epic into Legendary+ at Lv 61+ and uses zero-weight fallback safely', () => {
+    const lv65State = {
+      ...createInitialGameState('Alden', GENDER_MALE, 'act8'),
+      normalEssence: 100,
+      active_enemy: { level: 68, isElite: true },
+    };
+
+    for (const rarity of ['common', 'uncommon', 'rare', 'epic']) {
+      const item = generateLootItem('Sword', rarity);
+      for (const roll of [0, 0.001, 0.5, 0.999999]) {
+        Math.random.mockReturnValue(roll);
+        const res = reforgeLootItem(lv65State, item);
+        expect(res.didReforge).toBe(true);
+        expect(['common', 'uncommon', 'rare', 'epic']).toContain(res.item.itemRarity);
+        expect(res.item.itemRarity).not.toBe('legendary');
+        expect(res.item.itemRarity).not.toBe('perfectLegendary');
+      }
+    }
+
+    // Zero-weight fallback: Rare item reforged with a drop table that has zero weight for rare/epic
+    const fallbackRes = reforgeLootItem(lv65State, generateLootItem('Ring', 'rare'), {
+      dropChances: [{ minLevel: 1, dropRate: 0.2, rarity: { common: 0.5, uncommon: 0.5 } }],
+      enemyLevel: 10,
+    });
+    expect(fallbackRes.didReforge).toBe(true);
+    expect(fallbackRes.upgradedRarity).toBe(false);
+    expect(fallbackRes.item.itemType).toBe('Ring');
+    expect(fallbackRes.item.itemRarity).toBe('rare');
+    expect(fallbackRes.item.affixes).toHaveLength(1);
+    expect(fallbackRes.nextState.normalEssence).toBe(80);
   });
 
   it('preserves exact gear slot across all 6 slots, stays >= Legendary, promotes to Perfect at DROP_CHANCES rate, and stays locked to Perfect once Perfect', () => {
@@ -476,28 +831,38 @@ describe('Legendary Essence salvage & Same-Slot Reforge', () => {
     const rate = getReforgePerfectLegendaryChance();
 
     for (const itemType of slots) {
-      const startState = { ...createInitialGameState('Alden', GENDER_MALE, 'act8'), legendaryEssence: 16 };
+      const startState = {
+        ...createInitialGameState('Alden', GENDER_MALE, 'act8'),
+        normalEssence: 19,
+        legendaryEssence: 16,
+      };
       const initialLeg = generateLootItem(itemType, 'legendary');
 
-      // Reforge #1: roll >= rate -> stays Legendary (2 unique affixes), spends 5 Essence
+      // Reforge #1: roll >= rate -> stays Legendary (2 unique affixes), spends 5 Legendary Essence
       Math.random.mockReturnValueOnce(rate + 0.01).mockReturnValue(0.35);
       const r1 = reforgeLootItem(startState, initialLeg);
       expect(r1.didReforge).toBe(true);
+      expect(r1.upgradedRarity).toBe(false);
       expect(r1.upgradedToPerfect).toBe(false);
+      expect(r1.essenceType).toBe('legendary');
       expect(r1.essenceSpent).toBe(REFORGE_ESSENCE_COST);
       expect(r1.nextState.legendaryEssence).toBe(11);
+      expect(r1.nextState.normalEssence).toBe(19);
       expect(r1.item.itemType).toBe(itemType);
       expect(r1.item.itemRarity).toBe('legendary');
       expect(r1.item.affixes).toHaveLength(2);
       expect(new Set(r1.item.affixes.map((a) => a.id)).size).toBe(2);
 
-      // Reforge #2: roll < rate -> upgrades to Perfect Legendary (3 strictly unique affixes), spends 5 Essence
+      // Reforge #2: roll < rate -> upgrades to Perfect Legendary (3 strictly unique affixes), spends 5 Legendary Essence
       Math.random.mockReturnValueOnce(rate - 0.001).mockReturnValue(0.65);
       const r2 = reforgeLootItem(r1.nextState, r1.item);
       expect(r2.didReforge).toBe(true);
+      expect(r2.upgradedRarity).toBe(true);
       expect(r2.upgradedToPerfect).toBe(true);
+      expect(r2.essenceType).toBe('legendary');
       expect(r2.essenceSpent).toBe(REFORGE_ESSENCE_COST);
       expect(r2.nextState.legendaryEssence).toBe(6);
+      expect(r2.nextState.normalEssence).toBe(19);
       expect(r2.item.itemType).toBe(itemType);
       expect(r2.item.itemRarity).toBe('perfectLegendary');
       expect(r2.item.affixes).toHaveLength(3);
@@ -507,6 +872,7 @@ describe('Legendary Essence salvage & Same-Slot Reforge', () => {
       Math.random.mockReturnValue(0.999);
       const r3 = reforgeLootItem(r2.nextState, r2.item);
       expect(r3.didReforge).toBe(true);
+      expect(r3.upgradedRarity).toBe(false);
       expect(r3.upgradedToPerfect).toBe(false);
       expect(r3.nextState.legendaryEssence).toBe(1);
       expect(r3.item.itemType).toBe(itemType);
@@ -514,7 +880,7 @@ describe('Legendary Essence salvage & Same-Slot Reforge', () => {
       expect(r3.item.affixes).toHaveLength(3);
       expect(new Set(r3.item.affixes.map((a) => a.id)).size).toBe(3);
 
-      // Reforge #4: only 1 Essence left -> blocked cleanly
+      // Reforge #4: only 1 Legendary Essence left -> blocked cleanly
       const r4 = reforgeLootItem(r3.nextState, r3.item);
       expect(r4.didReforge).toBe(false);
       expect(r4.nextState.legendaryEssence).toBe(1);
@@ -561,7 +927,7 @@ describe('Legendary Essence salvage & Same-Slot Reforge', () => {
     expect(isLootUpgrade(reforged.nextState.hero, reforged.item)).toBe(true);
   });
 
-  it('strictly blocks Legendary & Perfect Legendary drops and Perfect Legendary rerolls during Assisted Mode', () => {
+  it('strictly blocks Legendary & Perfect Legendary drops and Perfect Legendary rerolls during Assisted Mode while allowing Normal Reforge up to Epic', () => {
     // High-level drop roll with legendary pity >= 5 and max rarity roll still cannot drop Legendary or Perfect Legendary
     Math.random
       .mockReturnValueOnce(0.01) // drop succeeds
@@ -579,7 +945,9 @@ describe('Legendary Essence salvage & Same-Slot Reforge', () => {
     // Reforge in Assisted Mode can NEVER promote a Legendary into a Perfect Legendary
     const assistedState = {
       ...createInitialGameState('Alden', GENDER_MALE, 'act8'),
+      normalEssence: 40,
       legendaryEssence: 15,
+      active_enemy: { level: 65, isElite: false },
       activeRun: {
         actId: 'act8',
         mode: 'assisted',
@@ -601,5 +969,13 @@ describe('Legendary Essence salvage & Same-Slot Reforge', () => {
     const blockedPerfect = reforgeLootItem(assistedState, perfectSword);
     expect(blockedPerfect.didReforge).toBe(false);
     expect(blockedPerfect.nextState.legendaryEssence).toBe(15);
+
+    // Normal Reforge on Rare/Epic still works in Assisted Mode and stays capped at Epic
+    const rareSword = generateLootItem('Sword', 'rare');
+    Math.random.mockReturnValue(0.99);
+    const assistedNormalReforge = reforgeLootItem(assistedState, rareSword);
+    expect(assistedNormalReforge.didReforge).toBe(true);
+    expect(assistedNormalReforge.item.itemRarity).toBe('epic');
+    expect(assistedNormalReforge.nextState.normalEssence).toBe(20);
   });
 });

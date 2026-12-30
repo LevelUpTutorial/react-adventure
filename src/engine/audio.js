@@ -3178,8 +3178,9 @@ export function playBossEntryFeedback(isActBoss = true) {
   vibrate(isActBoss ? [24, 24, 38] : [16, 18]);
 }
 
-/* Same-Slot Legendary Reforge: crisp metallic anvil ring + spark hiss (+ radiant shimmer on Perfect upgrade) */
-export function playReforgeFeedback({ upgradedToPerfect = false } = {}) {
+/* Same-Slot Reforge: crisp metallic anvil ring + spark hiss (+ rising triad on rarity promotion, radiant shimmer on Perfect upgrade) */
+export function playReforgeFeedback({ upgradedToPerfect = false, upgradedRarity = false } = {}) {
+  const isRarityPromotion = Boolean(upgradedRarity && !upgradedToPerfect);
   const graph = getSfxGraph();
   if (graph) {
     // Metallic anvil strike fundamental + inharmonic steel overtone
@@ -3240,6 +3241,18 @@ export function playReforgeFeedback({ upgradedToPerfect = false } = {}) {
         filterType: 'highpass',
         filterFreq: 6200,
       });
+    } else if (isRarityPromotion) {
+      // Rising crystalline 4-note triad celebrating Normal Reforge rarity promotion
+      const notes = [587.33, 739.99, 880, 1174.66];
+      notes.forEach((freq, idx) => {
+        scheduleTone(graph, graph.sfxGain, {
+          freq,
+          startOffset: 0.055 + idx * 0.042,
+          duration: idx === notes.length - 1 ? 0.28 : 0.15,
+          type: idx % 2 === 0 ? 'triangle' : 'sine',
+          gain: 0.135,
+        });
+      });
     } else {
       // Crisp forged fifth confirmation chime
       scheduleTone(graph, graph.sfxGain, {
@@ -3260,28 +3273,31 @@ export function playReforgeFeedback({ upgradedToPerfect = false } = {}) {
       });
     }
   }
-  vibrate(upgradedToPerfect ? [20, 14, 20, 14, 34] : [16, 14, 18]);
+  vibrate(upgradedToPerfect ? [20, 14, 20, 14, 34] : (isRarityPromotion ? [18, 14, 22, 14] : [16, 14, 18]));
 }
 
-/* Salvage Essence gain: brief crystalline pickup chime scaled to +1 or +3 Essence */
-export function playSalvageEssenceFeedback(essenceGained = 1) {
+/* Salvage Essence gain: brief crystalline pickup chime scaled to amount & Normal vs Legendary currency */
+export function playSalvageEssenceFeedback(essenceGained = 1, essenceType = 'legendary') {
   const amount = Math.max(0, Number(essenceGained) || 0);
   if (amount <= 0) return;
-  const isPerfectSalvage = amount >= 3;
+  const isNormal = essenceType === 'normal';
+  const isHighYield = amount >= 3;
   const graph = getSfxGraph();
   if (graph) {
-    const notes = isPerfectSalvage ? [659.25, 880, 1318.51] : [587.33, 880];
+    const notes = isNormal
+      ? (isHighYield ? [523.25, 659.25, 1046.5] : [523.25, 783.99])
+      : (isHighYield ? [659.25, 880, 1318.51] : [587.33, 880]);
     notes.forEach((freq, idx) => {
       scheduleTone(graph, graph.sfxGain, {
         freq,
         startOffset: idx * 0.045,
         duration: idx === notes.length - 1 ? 0.22 : 0.12,
         type: 'sine',
-        gain: isPerfectSalvage ? 0.13 : 0.11,
+        gain: isHighYield ? 0.13 : 0.11,
       });
     });
   }
-  vibrate(isPerfectSalvage ? [12, 16, 18] : 10);
+  vibrate(isHighYield ? [12, 16, 18] : 10);
 }
 
 /* Motion accessibility check (respects prefers-reduced-motion) */

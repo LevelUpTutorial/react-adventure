@@ -190,6 +190,7 @@ describe('storage', () => {
         { id: 'PARRY_STAGGER', value: 600, label: 'Parrying staggers enemy by +600ms' },
       ],
     };
+    progressed.normalEssence = 35;
     progressed.legendaryEssence = 12;
     progressed.hero = equipItemOnHero(progressed.hero, perfectSword);
     progressed = syncActiveRun(progressed, { encounterStep: 7, combo: 22 });
@@ -211,6 +212,7 @@ describe('storage', () => {
     });
     const retreatSummaryState = retreatWithRunSummary(progressed);
     const cityReset = returnToCity(defeatSummaryState);
+    expect(cityReset.normalEssence).toBe(35);
     expect(cityReset.legendaryEssence).toBe(12);
 
     const chestState = createChestRevealState(progressed.hero, perfectSword);
@@ -234,7 +236,7 @@ describe('storage', () => {
     }
   });
 
-  it('migrates legacy v3 saves cleanly on loadGameState (none->Fire, gauntlet totals 10/15/20/25/30, strips legacy Aegis fields, missing rerolls/legendaryEssence->0, brittle->Frostbit, stat clamps)', () => {
+  it('migrates legacy v3 saves cleanly on loadGameState (none->Fire, gauntlet totals 10/15/20/25/30, strips legacy Aegis fields, missing rerolls/normalEssence/legendaryEssence->0, brittle->Frostbit, stat clamps)', () => {
     const legacyAct2 = createInitialGameState('Alden', GENDER_MALE, 'act2');
     legacyAct2.hero.current_enchantment = ID_NONE;
     legacyAct2.hero.health = 9999;
@@ -243,8 +245,9 @@ describe('storage', () => {
     legacyAct2.combo_shield = true;
     legacyAct2.shield_charge = 42;
     legacyAct2.gauntlet = { actId: 'act2', step: 6, total: 10 };
-    // Simulate older v3 save lacking levelupRerollsLeft and legendaryEssence
+    // Simulate older v3 save lacking levelupRerollsLeft, normalEssence, and legendaryEssence
     delete legacyAct2.activeRun.levelupRerollsLeft;
+    delete legacyAct2.normalEssence;
     delete legacyAct2.legendaryEssence;
     legacyAct2.active_enemy = {
       ...createActiveEnemy('WILD_BOAR'),
@@ -264,6 +267,7 @@ describe('storage', () => {
     expect('shield_charge' in loaded).toBe(false);
     expect(loaded.gauntlet).toEqual({ actId: 'act2', step: 6, total: 15 });
     expect(loaded.activeRun.levelupRerollsLeft).toBe(0);
+    expect(loaded.normalEssence).toBe(0);
     expect(loaded.legendaryEssence).toBe(0);
     expect(loaded.active_enemy.burn_stacks).toBe(1);
     expect(loaded.active_enemy.status).toEqual({
@@ -278,11 +282,33 @@ describe('storage', () => {
     expect('brittle' in loaded.active_enemy.status).toBe(false);
     assertNoNonSerializableArtifacts(loaded);
 
-    // Clamps invalid/negative/fractional legendaryEssence while preserving valid banked Essence
-    const negativeEssenceSave = { ...createInitialGameState('Alden', GENDER_MALE, 'city'), legendaryEssence: -7 };
-    expect(migrateGameState(negativeEssenceSave).legendaryEssence).toBe(0);
-    const fractionalEssenceSave = { ...createInitialGameState('Alden', GENDER_MALE, 'city'), legendaryEssence: 9.8 };
-    expect(migrateGameState(fractionalEssenceSave).legendaryEssence).toBe(9);
+    // Clamps invalid/negative/fractional normalEssence & legendaryEssence while preserving valid banked Essence
+    const negativeEssenceSave = {
+      ...createInitialGameState('Alden', GENDER_MALE, 'city'),
+      normalEssence: -15,
+      legendaryEssence: -7,
+    };
+    const migratedNegative = migrateGameState(negativeEssenceSave);
+    expect(migratedNegative.normalEssence).toBe(0);
+    expect(migratedNegative.legendaryEssence).toBe(0);
+
+    const fractionalEssenceSave = {
+      ...createInitialGameState('Alden', GENDER_MALE, 'city'),
+      normalEssence: 24.9,
+      legendaryEssence: 9.8,
+    };
+    const migratedFractional = migrateGameState(fractionalEssenceSave);
+    expect(migratedFractional.normalEssence).toBe(24);
+    expect(migratedFractional.legendaryEssence).toBe(9);
+
+    const nanEssenceSave = {
+      ...createInitialGameState('Alden', GENDER_MALE, 'city'),
+      normalEssence: Number.NaN,
+      legendaryEssence: Infinity,
+    };
+    const migratedNan = migrateGameState(nanEssenceSave);
+    expect(migratedNan.normalEssence).toBe(0);
+    expect(migratedNan.legendaryEssence).toBe(0);
 
     // Preserves Ice enchantment, upgrades Act 8 total to 30 (clamping step > 30), strips legacy Aegis, preserves valid rerolls, and migrates brittle -> Frostbit cleanly
     const legacyAct8 = createInitialGameState('Lyra', GENDER_FEMALE, 'act8');

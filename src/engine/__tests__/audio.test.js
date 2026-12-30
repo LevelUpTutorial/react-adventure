@@ -1084,7 +1084,7 @@ describe('procedural Web Audio engine & multi-voice fantasy sequencer (src/engin
     expect(confetti).toHaveBeenCalledTimes(10); // +4 bursts
   });
 
-  it('synthesizes anvil/forge SFX for playReforgeFeedback (standard vs Perfect upgrade) and crystalline chimes for playSalvageEssenceFeedback', async () => {
+  it('synthesizes anvil/forge SFX for playReforgeFeedback (standard vs rarity promotion vs Perfect upgrade) and crystalline chimes for playSalvageEssenceFeedback', async () => {
     const ctx = createMockAudioContext();
     const vibrate = vi.fn();
     vi.stubGlobal('window', { AudioContext: createConstructible(() => ctx) });
@@ -1098,13 +1098,19 @@ describe('procedural Web Audio engine & multi-voice fantasy sequencer (src/engin
     expect(standardOscDelta).toBeGreaterThanOrEqual(5);
     expect(vibrate).toHaveBeenLastCalledWith([16, 14, 18]);
 
+    const oscBeforePromotion = ctx._oscillators.length;
+    audio.playReforgeFeedback({ upgradedToPerfect: false, upgradedRarity: true });
+    const promotionOscDelta = ctx._oscillators.length - oscBeforePromotion;
+    expect(promotionOscDelta).toBeGreaterThan(standardOscDelta);
+    expect(vibrate).toHaveBeenLastCalledWith([18, 14, 22, 14]);
+
     const oscBeforePerfect = ctx._oscillators.length;
-    audio.playReforgeFeedback({ upgradedToPerfect: true });
+    audio.playReforgeFeedback({ upgradedToPerfect: true, upgradedRarity: true });
     const perfectOscDelta = ctx._oscillators.length - oscBeforePerfect;
-    expect(perfectOscDelta).toBeGreaterThan(standardOscDelta);
+    expect(perfectOscDelta).toBeGreaterThan(promotionOscDelta);
     expect(vibrate).toHaveBeenLastCalledWith([20, 14, 20, 14, 34]);
 
-    // Salvage Essence cues (+1, +3, and 0 no-op)
+    // Salvage Essence cues (+1, +3, Normal +2 / +4, and 0 no-op)
     const oscBeforeZero = ctx._oscillators.length;
     audio.playSalvageEssenceFeedback(0);
     expect(ctx._oscillators.length).toBe(oscBeforeZero);
@@ -1118,10 +1124,22 @@ describe('procedural Web Audio engine & multi-voice fantasy sequencer (src/engin
     expect(ctx._oscillators.length - oscBeforeThree).toBe(3);
     expect(vibrate).toHaveBeenLastCalledWith([12, 16, 18]);
 
+    const oscBeforeNormalLow = ctx._oscillators.length;
+    audio.playSalvageEssenceFeedback(2, 'normal');
+    expect(ctx._oscillators.length - oscBeforeNormalLow).toBe(2);
+    expect(vibrate).toHaveBeenLastCalledWith(10);
+
+    const oscBeforeNormalHigh = ctx._oscillators.length;
+    audio.playSalvageEssenceFeedback(4, 'normal');
+    expect(ctx._oscillators.length - oscBeforeNormalHigh).toBe(3);
+    expect(vibrate).toHaveBeenLastCalledWith([12, 16, 18]);
+
     audio.setSfxMuted(true);
     const mutedCount = ctx._oscillators.length;
     audio.playReforgeFeedback({ upgradedToPerfect: true });
-    audio.playSalvageEssenceFeedback(3);
+    audio.playReforgeFeedback({ upgradedRarity: true });
+    audio.playSalvageEssenceFeedback(3, 'legendary');
+    audio.playSalvageEssenceFeedback(4, 'normal');
     expect(ctx._oscillators.length).toBe(mutedCount);
   });
 });

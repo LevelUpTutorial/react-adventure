@@ -322,6 +322,7 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
         show={modals.showLootPopup}
         hero={gameState.hero}
         newItem={modals.pendingLoot}
+        normalEssence={gameState.normalEssence || 0}
         legendaryEssence={gameState.legendaryEssence || 0}
         isAssisted={isAssisted}
         onEquip={actions.handleEquipLoot}
@@ -333,6 +334,7 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
         show={modals.isInventoryOpen}
         hero={gameState.hero}
         heroStats={heroStats}
+        normalEssence={gameState.normalEssence || 0}
         legendaryEssence={gameState.legendaryEssence || 0}
         respecPoints={gameState.respecPoints || 0}
         onClose={actions.handleCloseInventory}
@@ -360,11 +362,11 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
       {fx.essenceToast && (
         <div
           key={fx.essenceToast.id}
-          className="essence-salvage-toast"
+          className={`essence-salvage-toast ${fx.essenceToast.essenceType === 'normal' ? 'is-normal' : 'is-legendary'}`}
           role="status"
           aria-live="polite"
         >
-          +{fx.essenceToast.amount} ✨ Essence
+          +{fx.essenceToast.amount} {fx.essenceToast.essenceType === 'normal' ? '💎 Normal Essence' : '✨ Legendary Essence'}
         </div>
       )}
 

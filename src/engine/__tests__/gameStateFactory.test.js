@@ -62,6 +62,7 @@ describe('createInitialGameState', () => {
       respecEarnedThisRun: false,
     });
     expect(state.lastRunSummary).toBeNull();
+    expect(state.normalEssence).toBe(0);
     expect(state.legendaryEssence).toBe(0);
     expect(state.respecPoints).toBe(0);
     expect(state.hasSeenAct8Ending).toBe(false);

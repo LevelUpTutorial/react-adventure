@@ -2511,6 +2511,15 @@
   font-weight: 800;
   color: #fde68a;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.city-essence-inline.is-normal {
+  color: #7dd3fc;
+}
+
+.city-essence-inline.is-legendary {
+  color: #fde68a;
 }
 
 .city-hero-tap-hint {
@@ -4940,20 +4949,47 @@ button.city-place-card:active {
   flex-shrink: 0;
 }
 
+.loot-essence-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+}
+
 .loot-essence-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font-size: 0.7rem;
+  gap: 3px;
+  font-size: 0.69rem;
   font-weight: 900;
-  padding: 3px 9px;
+  padding: 3px 8px;
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.62);
-  border: 1px solid rgba(251, 191, 36, 0.65);
+  border: 1px solid rgba(251, 191, 36, 0.55);
   color: #fef08a;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  box-shadow: 0 0 10px rgba(250, 204, 21, 0.24);
+  opacity: 0.84;
+}
+
+.loot-essence-pill.is-normal {
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #bae6fd;
+}
+
+.loot-essence-pill.is-legendary {
+  border-color: rgba(251, 191, 36, 0.58);
+  color: #fef08a;
+}
+
+.loot-essence-pill.is-active-currency {
+  opacity: 1;
+  box-shadow: 0 0 10px rgba(250, 204, 21, 0.28);
+}
+
+.loot-essence-pill.is-normal.is-active-currency {
+  border-color: rgba(56, 189, 248, 0.85);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.32);
 }
 
 .loot-verdict {
@@ -5004,6 +5040,12 @@ button.city-place-card:active {
   border-color: rgba(251, 191, 36, 0.85);
 }
 
+.loot-item-col.is-new.is-reforge-upgraded {
+  animation: loot-reforge-perfect-pop 0.42s cubic-bezier(0.22, 1.22, 0.36, 1) forwards;
+  border-color: var(--rarity-color, #38bdf8);
+  box-shadow: 0 0 22px var(--rarity-glow, rgba(56, 189, 248, 0.45)), inset 0 0 16px rgba(56, 189, 248, 0.16);
+}
+
 .loot-item-col.is-new.is-reforge-perfect {
   animation: loot-reforge-perfect-pop 0.48s cubic-bezier(0.22, 1.25, 0.36, 1) forwards;
   border-color: #facc15;
@@ -5026,6 +5068,18 @@ button.city-place-card:active {
   animation: loot-reforge-sweep-pass 0.46s ease-out forwards;
 }
 
+.loot-reforge-sweep.is-upgraded {
+  background: linear-gradient(
+    115deg,
+    transparent 16%,
+    rgba(56, 189, 248, 0.52) 44%,
+    rgba(255, 255, 255, 0.72) 50%,
+    rgba(192, 132, 252, 0.46) 58%,
+    transparent 84%
+  );
+  animation: loot-reforge-sweep-pass 0.54s ease-out forwards;
+}
+
 .loot-reforge-sweep.is-perfect {
   background: linear-gradient(
     115deg,
@@ -5038,17 +5092,27 @@ button.city-place-card:active {
   animation: loot-reforge-sweep-pass 0.62s ease-out forwards;
 }
 
-.loot-perfect-upgrade-badge {
+.loot-perfect-upgrade-badge,
+.loot-rarity-upgrade-badge {
   font-size: 0.64rem;
   font-weight: 900;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   padding: 2px 7px;
   border-radius: 999px;
+  animation: loot-reforge-pop 0.34s ease-out forwards;
+}
+
+.loot-perfect-upgrade-badge {
   background: linear-gradient(135deg, rgba(250, 204, 21, 0.28), rgba(192, 132, 252, 0.28));
   border: 1px solid rgba(250, 204, 21, 0.75);
   color: #fef08a;
-  animation: loot-reforge-pop 0.34s ease-out forwards;
+}
+
+.loot-rarity-upgrade-badge {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.26), rgba(192, 132, 252, 0.26));
+  border: 1px solid rgba(125, 211, 252, 0.75);
+  color: #e0f2fe;
 }
 
 .loot-col-heading {
@@ -5134,6 +5198,13 @@ button.city-place-card:active {
   transition: transform 0.12s ease, opacity 0.15s ease, box-shadow 0.15s ease;
 }
 
+.loot-reforge-btn.is-normal-ready {
+  background: linear-gradient(135deg, #0284c7, #0369a1 55%, #1e40af);
+  border: 1px solid rgba(125, 211, 252, 0.8);
+  color: #f0f9ff;
+  box-shadow: 0 6px 18px rgba(2, 132, 199, 0.34), inset 0 1px 0 rgba(186, 230, 253, 0.35);
+}
+
 .loot-reforge-btn.is-ready {
   background: linear-gradient(135deg, #d97706, #b45309 55%, #92400e);
   border: 1px solid rgba(251, 191, 36, 0.78);
@@ -5180,6 +5251,11 @@ button.city-place-card:active {
   font-size: 0.72rem;
 }
 
+.loot-reforge-btn.is-short .loot-reforge-cost.is-normal {
+  border-color: rgba(56, 189, 248, 0.36);
+  color: #7dd3fc;
+}
+
 .loot-actions {
   padding: 0 14px 14px;
   display: grid;
@@ -5209,6 +5285,14 @@ button.city-place-card:active {
   color: #fef08a;
   opacity: 0.94;
   font-variant-numeric: tabular-nums;
+}
+
+.loot-action-salvage.is-normal {
+  color: #bae6fd;
+}
+
+.loot-action-salvage.is-legendary {
+  color: #fef08a;
 }
 
 /* Compact mobile fit for 3-affix Perfect Legendaries + Reforge bar (390x844 / 412x915) */
@@ -5286,6 +5370,12 @@ button.city-place-card:active {
   animation: essence-toast-float 1.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+.essence-salvage-toast.is-normal {
+  border-color: rgba(56, 189, 248, 0.8);
+  color: #bae6fd;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55), 0 0 16px rgba(56, 189, 248, 0.32);
+}
+
 .respec-earned-toast {
   border: 1px solid rgba(56, 189, 248, 0.82);
   color: #e0f2fe;
@@ -5309,20 +5399,37 @@ button.city-place-card:active {
 .inventory-header-right {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
+.inventory-essence-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+}
+
 .inventory-essence-pill {
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   font-weight: 900;
-  padding: 4px 9px;
+  padding: 3px 8px;
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.55);
   border: 1px solid rgba(251, 191, 36, 0.6);
   color: #fef08a;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.inventory-essence-pill.is-normal {
+  border-color: rgba(56, 189, 248, 0.62);
+  color: #bae6fd;
+}
+
+.inventory-essence-pill.is-legendary {
+  border-color: rgba(251, 191, 36, 0.62);
+  color: #fef08a;
 }
 
 .inventory-sub {
@@ -7442,9 +7549,11 @@ button.city-place-card:active {
   .pillar-pick-burst,
   .reroll-dice-icon.is-spinning,
   .loot-item-col.is-new.is-reforging,
+  .loot-item-col.is-new.is-reforge-upgraded,
   .loot-item-col.is-new.is-reforge-perfect,
   .loot-reforge-sweep,
   .loot-perfect-upgrade-badge,
+  .loot-rarity-upgrade-badge,
   .essence-salvage-toast,
   .respec-earned-toast {
     animation: none !important;

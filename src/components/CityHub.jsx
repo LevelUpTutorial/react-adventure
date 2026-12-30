@@ -43,6 +43,7 @@ export default function CityHub({
   }, [actsProgression, selectedActId]);
 
   const heroSprite = getHeroNeutralImage(hero.gender);
+  const normalEssence = Math.max(0, Math.floor(Number(gameState.normalEssence) || 0));
   const legendaryEssence = Math.max(0, Math.floor(Number(gameState.legendaryEssence) || 0));
   const respecPoints = Math.max(0, Math.floor(Number(gameState.respecPoints) || 0));
   const hasUnspentPoints = (hero.unspent_points || 0) > 0;
@@ -109,8 +110,16 @@ export default function CityHub({
           <div className="city-meta-row">
             <span className="best-combo-badge">Best Combo: {gameState.best_combo || 0}x</span>
             <span
-              className="city-essence-inline"
-              title="Legendary Essence for same-slot Reforging"
+              className="city-essence-inline is-normal"
+              aria-label={`${normalEssence} Normal Essence`}
+              title="Normal Essence for Common–Epic same-slot Reforging"
+            >
+              💎 {normalEssence}
+            </span>
+            <span
+              className="city-essence-inline is-legendary"
+              aria-label={`${legendaryEssence} Legendary Essence`}
+              title="Legendary Essence for Legendary+ same-slot Reforging"
             >
               ✨ {legendaryEssence}
             </span>
