@@ -39,6 +39,17 @@ import {
 } from '../data/skills.js';
 import { computeHeroStats } from './gameStateFactory.js';
 import { rollEnemyLoot } from './loot.js';
+import { RESPEC_COMBO_THRESHOLD } from '../data/modifiers.js';
+import {
+  getActiveRunModifiers,
+  getEnemyPowerDamageMult,
+  getEnemyTempoSpeedMult,
+  getRunHeat,
+  getRunMode,
+  isAssistedRun,
+  recordActClearChallenge,
+  recordValidComboChallenge,
+} from './modifiers.js';
 import {
   awardExperience,
   classifyEnemyStrikeCauseOfDeath,
@@ -97,18 +108,31 @@ export function rollNextTimingCenter(prevCenter = TIMING.DEFAULT_CENTER_RATIO) {
 export function getTimingWindows(
   attackSpeed,
   centerRatio = TIMING.DEFAULT_CENTER_RATIO,
-  { isFollowup = false, disruptionType = null, enchantmentId = null } = {},
+  {
+    isFollowup = false,
+    disruptionType = null,
+    enchantmentId = null,
+    precisionWindowMult = 1,
+  } = {},
 ) {
   const shrinkPerfect = disruptionType === 'shrink' ? 0.58 : 1;
   const shrinkGood = disruptionType === 'shrink' ? 0.78 : 1;
   const goodZoneMult = enchantmentId === ID_LIGHTNING ? TIMING.LIGHTNING_GOOD_ZONE_MULT : 1;
+  const precisionMult = typeof precisionWindowMult === 'number'
+    && Number.isFinite(precisionWindowMult)
+    && precisionWindowMult > 0
+    ? precisionWindowMult
+    : 1;
 
   if (isFollowup) {
     const center = Math.round(attackSpeed * TIMING.FOLLOWUP_CENTER_RATIO);
-    const goodHalf = Math.round(TIMING.FOLLOWUP_GOOD_HALF_MS * goodZoneMult * shrinkGood);
+    const goodHalf = Math.max(
+      TIMING.MIN_GOOD_HALF_MS,
+      Math.round(TIMING.FOLLOWUP_GOOD_HALF_MS * goodZoneMult * shrinkGood * precisionMult),
+    );
     const perfectHalf = Math.max(
       TIMING.FOLLOWUP_MIN_PERFECT_HALF_MS,
-      Math.round(TIMING.FOLLOWUP_PERFECT_HALF_MS * shrinkPerfect),
+      Math.round(TIMING.FOLLOWUP_PERFECT_HALF_MS * shrinkPerfect * precisionMult),
     );
     const goodMin = Math.max(0, center - goodHalf);
     const goodMax = Math.min(attackSpeed, center + goodHalf);
@@ -130,8 +154,14 @@ export function getTimingWindows(
     TIMING.PERFECT_HALF_MS,
     Math.round(attackSpeed * TIMING.PERFECT_SPEED_RATIO),
   );
-  const goodHalf = Math.max(TIMING.MIN_GOOD_HALF_MS, Math.round(rawGoodHalf * shrinkGood));
-  const perfectHalf = Math.max(TIMING.MIN_PERFECT_HALF_MS, Math.round(rawPerfectHalf * shrinkPerfect));
+  const goodHalf = Math.max(
+    TIMING.MIN_GOOD_HALF_MS,
+    Math.round(rawGoodHalf * shrinkGood * precisionMult),
+  );
+  const perfectHalf = Math.max(
+    TIMING.MIN_PERFECT_HALF_MS,
+    Math.round(rawPerfectHalf * shrinkPerfect * precisionMult),
+  );
 
   const goodMin = Math.max(0, center - goodHalf);
   const goodMax = Math.min(attackSpeed, center + goodHalf);
@@ -494,7 +524,46 @@ export function advanceEnemyElementalTimers(state, dtMs) {
   return { nextState: curState, events };
 }
 
-function advanceEnemySwingCycle(enemy, { forceFullReset = false } = {}) {
+/* Updates valid Combo challenge progress and awards at most 1 Respec Point at 50x Combo
+ * during Story or Challenge runs (strictly blocked during Assisted runs). */
+function applyComboChallengeAndRespec(state, nextCombo) {
+  if (isAssistedRun(state)) {
+    return { nextState: state, earnedRespecPoint: false };
+  }
+  const nextChallenges = recordValidComboChallenge(state.challenges, nextCombo, state.acts_progression);
+  const alreadyEarned = Boolean(state.activeRun?.respecEarnedThisRun);
+  const canEarn = nextCombo >= RESPEC_COMBO_THRESHOLD && !alreadyEarned;
+
+  if (!canEarn) {
+    if (nextChallenges === state.challenges) {
+      return { nextState: state, earnedRespecPoint: false };
+    }
+    return {
+      nextState: {
+        ...state,
+        challenges: nextChallenges,
+      },
+      earnedRespecPoint: false,
+    };
+  }
+
+  const nextRespecPoints = Math.max(0, Math.floor(Number(state.respecPoints) || 0)) + 1;
+  const nextActiveRun = state.activeRun
+    ? { ...state.activeRun, respecEarnedThisRun: true }
+    : state.activeRun;
+
+  return {
+    nextState: {
+      ...state,
+      respecPoints: nextRespecPoints,
+      challenges: nextChallenges,
+      activeRun: nextActiveRun,
+    },
+    earnedRespecPoint: true,
+  };
+}
+
+function advanceEnemySwingCycle(enemy, { forceFullReset = false, tempoSpeedMult = 1 } = {}) {
   const frostbit = isEnemyFrostbit(enemy);
   const chillStacks = frostbit
     ? ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_TRIGGER_STACKS
@@ -512,9 +581,12 @@ function advanceEnemySwingCycle(enemy, { forceFullReset = false } = {}) {
     && (enemy.flurry_beat || 0) + 1 < (enemy.flurry_max_beats || 2)
   ) {
     const nextBeat = (enemy.flurry_beat || 0) + 1;
+    const baseFlurryGap = tempoSpeedMult !== 1
+      ? Math.max(360, Math.round(ENEMY_ARCHETYPE_TIMING.FLURRY_GAP_MS / tempoSpeedMult))
+      : ENEMY_ARCHETYPE_TIMING.FLURRY_GAP_MS;
     const flurryGap = hasIceSlow
-      ? Math.round(ENEMY_ARCHETYPE_TIMING.FLURRY_GAP_MS * chillMult)
-      : ENEMY_ARCHETYPE_TIMING.FLURRY_GAP_MS
+      ? Math.round(baseFlurryGap * chillMult)
+      : baseFlurryGap
         + Math.round(legacySlow * ENEMY_ARCHETYPE_TIMING.FLURRY_SLOW_BONUS_RATIO);
     return {
       ...enemy,
@@ -585,7 +657,8 @@ function checkEnemyEnrage(enemy) {
 function resolveEnemyDefeat(state, events) {
   const enemy = state.active_enemy;
   const lootLevel = enemy.isElite ? enemy.level + 5 : enemy.level;
-  const { loot, nextPity } = rollEnemyLoot(lootLevel, state.pity);
+  const assisted = isAssistedRun(state);
+  const { loot, nextPity } = rollEnemyLoot(lootLevel, state.pity, { isAssisted: assisted });
 
   const { hero: heroAfterXp, levelsGained } = awardExperience(state.hero, enemy.xp_reward);
   const stats = computeHeroStats(heroAfterXp);
@@ -604,6 +677,7 @@ function resolveEnemyDefeat(state, events) {
   }
 
   const effectiveSpeed = getEffectiveAttackSpeed(stats.attack_speed, state.attack_combo, false);
+  const prevActsProgression = state.acts_progression;
 
   let nextState = syncActiveRun(
     {
@@ -638,6 +712,16 @@ function resolveEnemyDefeat(state, events) {
   const actBossDefeated = isActBossEnemy(enemy.enemyId);
   const nextActUnlocked = nextState.acts_progression > state.acts_progression;
   if (actBossDefeated) {
+    const clearedActId = nextState.activeRun?.actId || nextState.gauntlet?.actId || state.locationId;
+    nextState = {
+      ...nextState,
+      challenges: recordActClearChallenge(
+        nextState.challenges,
+        clearedActId,
+        { mode: getRunMode(nextState), heat: getRunHeat(nextState) },
+        prevActsProgression,
+      ),
+    };
     nextState = syncActiveRun(nextState, {
       encounterStep: nextState.gauntlet?.total || getActGauntletMeta(nextState.locationId).total,
       combo: nextState.attack_combo,
@@ -779,9 +863,13 @@ export function resolveHeroMiss(state, reason = 'timing') {
 function resolveCounterStanceReflect(state) {
   const stats = computeHeroStats(state.hero);
   const enemy = state.active_enemy;
+  const enemyPowerMult = getEnemyPowerDamageMult(getActiveRunModifiers(state));
 
   const rawReflect = Math.round(enemy.attack * 0.72);
-  const finalDamage = Math.max(1, Math.round(rawReflect * (1 - stats.damage_reduction / 100)));
+  const finalDamage = Math.max(
+    1,
+    Math.round(rawReflect * (1 - stats.damage_reduction / 100) * enemyPowerMult),
+  );
 
   const currentShield = Math.max(0, state.hero.shield || 0);
   const shieldAbsorbed = Math.min(currentShield, finalDamage);
@@ -1254,7 +1342,7 @@ export function resolveHeroStrike(state, { timingTier, isHeavy = false }) {
     spawnFollowup,
   );
 
-  const nextState = syncActiveRun(
+  const syncedState = syncActiveRun(
     {
       ...state,
       attack_combo: comboResult.nextCombo,
@@ -1271,6 +1359,10 @@ export function resolveHeroStrike(state, { timingTier, isHeavy = false }) {
       },
     },
     { combo: comboResult.nextCombo },
+  );
+  const { nextState, earnedRespecPoint } = applyComboChallengeAndRespec(
+    syncedState,
+    comboResult.nextCombo,
   );
 
   const events = [
@@ -1309,6 +1401,13 @@ export function resolveHeroStrike(state, { timingTier, isHeavy = false }) {
       appliedStun,
     },
   ];
+  if (earnedRespecPoint) {
+    events.push({
+      type: 'respecEarned',
+      combo: comboResult.nextCombo,
+      respecPoints: nextState.respecPoints,
+    });
+  }
 
   if (enemy.health <= 0) {
     return resolveEnemyDefeat(nextState, events);
@@ -1336,7 +1435,8 @@ export function resolveHeroParry(state, { inWindow }) {
 
   const wasTightParry = Boolean(state.parry_tight_active);
   const parriedHeavy = Boolean(state.active_enemy.heavy_attack_next);
-  const enemyCycled = advanceEnemySwingCycle(state.active_enemy);
+  const tempoSpeedMult = getEnemyTempoSpeedMult(getActiveRunModifiers(state));
+  const enemyCycled = advanceEnemySwingCycle(state.active_enemy, { tempoSpeedMult });
 
   const riposteBoostMult = 1 + affixes.parryRipostePct / 100;
   const baseCounterMult = (parriedHeavy ? TIMING.COUNTER_DAMAGE_MULT * 1.35 : TIMING.COUNTER_DAMAGE_MULT) * riposteBoostMult;
@@ -1407,7 +1507,7 @@ export function resolveHeroParry(state, { inWindow }) {
     : Math.min(state.hero.attack_cooldown, effectiveSpeed);
 
   // Two-state Parry: successful parry transitions Normal -> Tight (and stays Tight on consecutive parries)
-  const nextState = syncActiveRun(
+  const syncedState = syncActiveRun(
     {
       ...state,
       attack_combo: comboResult.nextCombo,
@@ -1423,6 +1523,10 @@ export function resolveHeroParry(state, { inWindow }) {
       },
     },
     { combo: comboResult.nextCombo },
+  );
+  const { nextState, earnedRespecPoint } = applyComboChallengeAndRespec(
+    syncedState,
+    comboResult.nextCombo,
   );
 
   const events = [
@@ -1463,6 +1567,13 @@ export function resolveHeroParry(state, { inWindow }) {
       appliedStun,
     },
   ];
+  if (earnedRespecPoint) {
+    events.push({
+      type: 'respecEarned',
+      combo: comboResult.nextCombo,
+      respecPoints: nextState.respecPoints,
+    });
+  }
 
   if (enemy.health <= 0) {
     return resolveEnemyDefeat(nextState, events);
@@ -1637,7 +1748,7 @@ export function resolveHeroSkill(state, skillId) {
   const nextSpeed = getEffectiveAttackSpeed(stats.attack_speed, remainingCombo, false);
   const hexCleared = clearHexAndCast || castInterrupted;
 
-  const nextState = syncActiveRun(
+  const syncedState = syncActiveRun(
     {
       ...state,
       attack_combo: remainingCombo,
@@ -1651,6 +1762,10 @@ export function resolveHeroSkill(state, skillId) {
       },
     },
     { combo: Math.max(preSpendCombo, remainingCombo) },
+  );
+  const { nextState, earnedRespecPoint } = applyComboChallengeAndRespec(
+    syncedState,
+    Math.max(preSpendCombo, remainingCombo),
   );
 
   const events = [
@@ -1684,6 +1799,13 @@ export function resolveHeroSkill(state, skillId) {
       refunded,
     },
   ];
+  if (earnedRespecPoint) {
+    events.push({
+      type: 'respecEarned',
+      combo: remainingCombo,
+      respecPoints: nextState.respecPoints,
+    });
+  }
 
   if (enemy.health <= 0) {
     return resolveEnemyDefeat(nextState, events);
@@ -1761,6 +1883,9 @@ export function resolveEnemyStrike(state) {
 
   const stats = computeHeroStats(state.hero);
   const enemy = state.active_enemy;
+  const runModifiers = getActiveRunModifiers(state);
+  const tempoSpeedMult = getEnemyTempoSpeedMult(runModifiers);
+  const enemyPowerMult = getEnemyPowerDamageMult(runModifiers);
   const isHeavySwing = Boolean(enemy.heavy_attack_next);
   const isFlurry = enemy.archetype === ARCHETYPE_FLURRY;
 
@@ -1776,8 +1901,11 @@ export function resolveEnemyStrike(state) {
     isCrit ? baseAttack * (1 + (enemy.crit_damage || 0) / 100) : baseAttack,
   );
 
-  const updatedEnemy = advanceEnemySwingCycle(enemy);
-  const finalDamage = Math.max(1, Math.round(rawDamage * (1 - stats.damage_reduction / 100)));
+  const updatedEnemy = advanceEnemySwingCycle(enemy, { tempoSpeedMult });
+  const finalDamage = Math.max(
+    1,
+    Math.round(rawDamage * (1 - stats.damage_reduction / 100) * enemyPowerMult),
+  );
 
   // Hero Shield absorbs incoming damage before HP is lost
   const currentShield = Math.max(0, state.hero.shield || 0);

@@ -17,6 +17,7 @@ export default function ClashTimingBar({
   attackSpeed,
   timingCenter,
   enchantmentId = null,
+  precisionWindowMult = 1,
   isFollowup,
   disruptionType,
   isActive,
@@ -64,8 +65,13 @@ export default function ClashTimingBar({
   const wasChargingRef = useRef(false);
 
   const windows = useMemo(
-    () => getTimingWindows(attackSpeed, timingCenter, { isFollowup, disruptionType, enchantmentId }),
-    [attackSpeed, disruptionType, enchantmentId, isFollowup, timingCenter],
+    () => getTimingWindows(attackSpeed, timingCenter, {
+      isFollowup,
+      disruptionType,
+      enchantmentId,
+      precisionWindowMult,
+    }),
+    [attackSpeed, disruptionType, enchantmentId, isFollowup, precisionWindowMult, timingCenter],
   );
 
   /* Hero cooldown counts down from attackSpeed -> 0.
@@ -460,6 +466,7 @@ ClashTimingBar.propTypes = {
   attackSpeed: PropTypes.number.isRequired,
   timingCenter: PropTypes.number,
   enchantmentId: PropTypes.string,
+  precisionWindowMult: PropTypes.number,
   isFollowup: PropTypes.bool,
   disruptionType: PropTypes.string,
   isActive: PropTypes.bool.isRequired,

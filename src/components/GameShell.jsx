@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
 import { CITY_ID } from '../data/locations.js';
 import { getActGauntletMeta } from '../data/encounters.js';
+import { RUN_MODES } from '../data/modifiers.js';
 import { useGameEngine } from '../hooks/useGameEngine.js';
 import CityHub from './CityHub.jsx';
 import CombatArena from './CombatArena.jsx';
@@ -17,6 +18,8 @@ import CharacterInventoryDialog from './CharacterInventoryDialog.jsx';
 import CityConfirmModal from './CityConfirmModal.jsx';
 import RunSummaryModal from './RunSummaryModal.jsx';
 import MechanicsGuideModal from './MechanicsGuideModal.jsx';
+import RunModifiersModal from './RunModifiersModal.jsx';
+import TrialMasterModal from './TrialMasterModal.jsx';
 
 export default function GameShell({ heroName, gender, savedGameState, onExitToTitle }) {
   const {
@@ -24,6 +27,10 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
     heroStats,
     effectiveAttackSpeed,
     parryWindowMs,
+    precisionWindowMult,
+    runMode,
+    runHeat,
+    isAssisted,
     location,
     isPaused,
     isSfxMuted,
@@ -41,12 +48,39 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
   } = useGameEngine({ heroName, gender, savedGameState });
 
   const enemyStageRef = useRef(null);
+  const [isTrialMasterOpen, setTrialMasterOpen] = useState(false);
+  const [modifiersModal, setModifiersModal] = useState({ open: false, act: null });
 
   const handleParryStateChange = useCallback((parryState) => {
     if (enemyStageRef.current) {
       enemyStageRef.current.dataset.parry = parryState === 'ready' ? 'ready' : 'idle';
     }
   }, []);
+
+  const handleStartStoryRun = useCallback((actId) => {
+    setModifiersModal({ open: false, act: null });
+    setTrialMasterOpen(false);
+    // Story Run forces all 4 modifiers to 0 without modifying savedModifierPreset
+    actions.handleTravelToAct(actId, { modifiers: null, savePreset: false });
+  }, [actions]);
+
+  const handleOpenChallengeModifiers = useCallback((act) => {
+    setModifiersModal({ open: true, act });
+  }, []);
+
+  const handleOpenModifierPresets = useCallback(() => {
+    setModifiersModal({ open: true, act: null });
+  }, []);
+
+  const handleCloseModifiersModal = useCallback(() => {
+    setModifiersModal({ open: false, act: null });
+  }, []);
+
+  const handleStartModifiedRun = useCallback((actId, chosenModifiers) => {
+    setModifiersModal({ open: false, act: null });
+    setTrialMasterOpen(false);
+    actions.handleTravelToAct(actId, { modifiers: chosenModifiers, savePreset: true });
+  }, [actions]);
 
   // Track viewport orientation to pick crisp portrait vs widescreen background
   const [isWidescreen, setIsWidescreen] = useState(
@@ -94,13 +128,31 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
               <span className="location-title" title={location.name}>{location.name}</span>
             </div>
             {!isCity && (
-              <span
-                className={`gauntlet-hud-pill ${isBossStep ? 'is-boss' : (isMiniBossStep ? 'is-miniboss' : '')}`}
-                title="Returning to City restores full HP and resets Act gauntlet progress"
-              >
-                Encounter {gauntletStep}/{gauntletTotal}
-                {isBossStep ? ' · BOSS' : (isMiniBossStep ? ' · ELITE' : '')}
-              </span>
+              <div className="top-hud-pills">
+                <span
+                  className={`gauntlet-hud-pill ${isBossStep ? 'is-boss' : (isMiniBossStep ? 'is-miniboss' : '')}`}
+                  title="Returning to City restores full HP and resets Act gauntlet progress"
+                >
+                  Encounter {gauntletStep}/{gauntletTotal}
+                  {isBossStep ? ' · BOSS' : (isMiniBossStep ? ' · ELITE' : '')}
+                </span>
+                {runMode === RUN_MODES.CHALLENGE && runHeat > 0 && (
+                  <span
+                    className="run-mode-hud-pill is-challenge"
+                    title={`Challenge Mode · Heat ${runHeat}`}
+                  >
+                    🔥 {runHeat}
+                  </span>
+                )}
+                {runMode === RUN_MODES.ASSISTED && (
+                  <span
+                    className="run-mode-hud-pill is-assisted"
+                    title="Assisted Mode: Legendaries, Perfect Legendary rerolls, Respec Points, and Challenges disabled"
+                  >
+                    Assisted
+                  </span>
+                )}
+              </div>
             )}
           </div>
           <div className="top-hud-actions">
@@ -196,7 +248,10 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
             gameState={gameState}
             heroStats={heroStats}
             onOpenInventory={() => actions.setInventoryOpen(true)}
-            onTravelToAct={actions.handleTravelToAct}
+            onStartStoryRun={handleStartStoryRun}
+            onOpenChallengeModifiers={handleOpenChallengeModifiers}
+            onOpenModifierPresets={handleOpenModifierPresets}
+            onOpenTrialMaster={() => setTrialMasterOpen(true)}
           />
         ) : (
           <div className="combat-layout">
@@ -212,6 +267,7 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
               heroStats={heroStats}
               effectiveAttackSpeed={effectiveAttackSpeed}
               parryWindowMs={parryWindowMs}
+              precisionWindowMult={precisionWindowMult}
               heroCooldownRef={heroCooldownRef}
               heroAttackSpeedRef={heroAttackSpeedRef}
               enemyCooldownRef={enemyCooldownRef}
@@ -236,6 +292,7 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
         <StoryDialog
           title={modals.activeStory.title}
           content={modals.activeStory.content}
+          buttonLabel={modals.activeStory.buttonLabel}
           onClose={actions.handleCloseStory}
         />
       )}
@@ -266,6 +323,7 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
         hero={gameState.hero}
         newItem={modals.pendingLoot}
         legendaryEssence={gameState.legendaryEssence || 0}
+        isAssisted={isAssisted}
         onEquip={actions.handleEquipLoot}
         onKeep={actions.handleKeepLoot}
         onReforge={actions.handleReforgeLoot}
@@ -276,9 +334,27 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
         hero={gameState.hero}
         heroStats={heroStats}
         legendaryEssence={gameState.legendaryEssence || 0}
+        respecPoints={gameState.respecPoints || 0}
         onClose={actions.handleCloseInventory}
         onUpgradeStat={actions.handleAllocateStat}
         onRefundStat={actions.handleRefundStat}
+        onRespecAll={actions.handleRespecAllStats}
+      />
+
+      <RunModifiersModal
+        show={isCity && modifiersModal.open}
+        act={modifiersModal.act}
+        initialModifiers={gameState.savedModifierPreset}
+        onSavePreset={actions.handleSaveModifierPreset}
+        onStartRun={modifiersModal.act ? handleStartModifiedRun : null}
+        onClose={handleCloseModifiersModal}
+      />
+
+      <TrialMasterModal
+        show={isCity && isTrialMasterOpen}
+        challenges={gameState.challenges}
+        actsProgression={gameState.acts_progression}
+        onClose={() => setTrialMasterOpen(false)}
       />
 
       {fx.essenceToast && (
@@ -289,6 +365,17 @@ export default function GameShell({ heroName, gender, savedGameState, onExitToTi
           aria-live="polite"
         >
           +{fx.essenceToast.amount} ✨ Essence
+        </div>
+      )}
+
+      {fx.respecToast && (
+        <div
+          key={fx.respecToast.id}
+          className="respec-earned-toast"
+          role="status"
+          aria-live="polite"
+        >
+          ↻ {fx.respecToast.text}
         </div>
       )}
 

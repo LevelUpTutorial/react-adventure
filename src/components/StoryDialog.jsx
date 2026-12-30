@@ -1,7 +1,7 @@
 /* Narrative & Tutorial modal dialog. Renders trusted static story/tutorial HTML strings. */
 import PropTypes from 'prop-types';
 
-export default function StoryDialog({ title, content, onClose }) {
+export default function StoryDialog({ title, content, buttonLabel = 'Continue', onClose }) {
   return (
     <div className="rpg-modal-backdrop">
       <div className="rpg-modal story-modal" role="dialog" aria-modal="true" aria-label={title}>
@@ -19,7 +19,7 @@ export default function StoryDialog({ title, content, onClose }) {
         </div>
         <div className="rpg-modal-footer">
           <button type="button" className="rpg-btn rpg-btn-primary" onClick={onClose}>
-            Continue
+            {buttonLabel || 'Continue'}
           </button>
         </div>
       </div>
@@ -30,5 +30,6 @@ export default function StoryDialog({ title, content, onClose }) {
 StoryDialog.propTypes = {
   title: PropTypes.string.isRequired,
   content: PropTypes.arrayOf(PropTypes.string).isRequired,
+  buttonLabel: PropTypes.string,
   onClose: PropTypes.func.isRequired,
 };

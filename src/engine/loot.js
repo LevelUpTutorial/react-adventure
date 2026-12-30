@@ -17,6 +17,7 @@ import {
 } from '../data/items.js';
 import { rollItemAffixes } from '../data/affixes.js';
 import { computeHeroStats } from './gameStateFactory.js';
+import { isAssistedRun } from './modifiers.js';
 
 function rollStat(min, max) {
   return Math.round((Math.random() * (max - min) + min) * 100) / 100;
@@ -137,7 +138,11 @@ export function generateLootItem(itemType, itemRarity) {
   };
 }
 
-export function rollEnemyLoot(enemyLevel, pity = { item: 0, legendary: 0 }) {
+export function rollEnemyLoot(
+  enemyLevel,
+  pity = { item: 0, legendary: 0 },
+  { isAssisted = false } = {},
+) {
   const tier = DROP_CHANCES.find((entry) => enemyLevel >= entry.minLevel);
   if (!tier) return { loot: null, nextPity: { ...pity } };
 
@@ -152,19 +157,36 @@ export function rollEnemyLoot(enemyLevel, pity = { item: 0, legendary: 0 }) {
   }
 
   const itemType = pickWeightedKey(ITEM_TYPE_CHANCES);
-  let itemRarity = pickWeightedKey(tier.rarity);
+  let itemRarity;
 
-  const hasLegendaryTier = (tier.rarity.legendary || 0) > 0 || (tier.rarity.perfectLegendary || 0) > 0;
-  if (hasLegendaryTier) {
-    if (itemRarity !== 'legendary' && itemRarity !== 'perfectLegendary') {
-      if (legendaryPity >= 5) {
-        itemRarity = 'legendary';
-        legendaryPity = 0;
+  if (isAssisted) {
+    // Assisted Mode: strictly block Legendary and Perfect Legendary drops and do not advance legendary pity
+    const allowedRarities = Object.fromEntries(
+      Object.entries(tier.rarity).filter(
+        ([rarity, weight]) => rarity !== 'legendary' && rarity !== 'perfectLegendary' && weight > 0,
+      ),
+    );
+    itemRarity = Object.keys(allowedRarities).length > 0
+      ? pickWeightedKey(allowedRarities)
+      : 'epic';
+    if (itemRarity === 'legendary' || itemRarity === 'perfectLegendary') {
+      itemRarity = 'epic';
+    }
+  } else {
+    itemRarity = pickWeightedKey(tier.rarity);
+
+    const hasLegendaryTier = (tier.rarity.legendary || 0) > 0 || (tier.rarity.perfectLegendary || 0) > 0;
+    if (hasLegendaryTier) {
+      if (itemRarity !== 'legendary' && itemRarity !== 'perfectLegendary') {
+        if (legendaryPity >= 5) {
+          itemRarity = 'legendary';
+          legendaryPity = 0;
+        } else {
+          legendaryPity += 1;
+        }
       } else {
-        legendaryPity += 1;
+        legendaryPity = 0;
       }
-    } else {
-      legendaryPity = 0;
     }
   }
 
@@ -176,15 +198,18 @@ export function rollEnemyLoot(enemyLevel, pity = { item: 0, legendary: 0 }) {
   };
 }
 
-export function canReforgeLootItem(state, item) {
+export function canReforgeLootItem(state, item, { isAssisted } = {}) {
   if (!state || !item) return false;
   if (!ITEM_SLOT_KEYS[item.itemType]) return false;
   if (!isReforgeableRarity(item.itemRarity)) return false;
+  const assisted = isAssisted !== undefined ? Boolean(isAssisted) : isAssistedRun(state);
+  if (assisted && item.itemRarity === 'perfectLegendary') return false;
   return normalizeLegendaryEssence(state.legendaryEssence) >= REFORGE_ESSENCE_COST;
 }
 
-export function reforgeLootItem(state, item, { dropChances = DROP_CHANCES } = {}) {
-  if (!canReforgeLootItem(state, item)) {
+export function reforgeLootItem(state, item, { dropChances = DROP_CHANCES, isAssisted } = {}) {
+  const assisted = isAssisted !== undefined ? Boolean(isAssisted) : isAssistedRun(state);
+  if (!canReforgeLootItem(state, item, { isAssisted: assisted })) {
     return {
       nextState: state,
       item,
@@ -195,9 +220,11 @@ export function reforgeLootItem(state, item, { dropChances = DROP_CHANCES } = {}
   }
 
   const wasPerfect = item.itemRarity === 'perfectLegendary';
-  const nextRarity = wasPerfect
-    ? 'perfectLegendary'
-    : (Math.random() < getReforgePerfectLegendaryChance(dropChances) ? 'perfectLegendary' : 'legendary');
+  const nextRarity = assisted
+    ? 'legendary'
+    : (wasPerfect
+      ? 'perfectLegendary'
+      : (Math.random() < getReforgePerfectLegendaryChance(dropChances) ? 'perfectLegendary' : 'legendary'));
 
   const reforgedItem = generateLootItem(item.itemType, nextRarity);
   const nextEssence = normalizeLegendaryEssence(state.legendaryEssence) - REFORGE_ESSENCE_COST;

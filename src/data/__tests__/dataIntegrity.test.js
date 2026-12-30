@@ -280,12 +280,17 @@ describe('src/data helpers', () => {
     expect(summaries.find((s) => s.id === AFFIX_SKILL_REFUND).label).toContain('max 50% cost');
     expect(summaries.find((s) => s.id === AFFIX_SKILL_REFUND).value).toBe(AFFIX_CAPS.MAX_SKILL_REFUND_DISPLAY);
 
-    // Uncapped triggers report isCapped: false
+    // Uncapped triggers report isCapped: false and accurate stacked piece counts
     const uncappedSummaries = summarizeEquippedAffixes(hero);
     expect(uncappedSummaries.find((s) => s.id === AFFIX_PERFECT_SHIELD).isCapped).toBe(false);
+    expect(uncappedSummaries.find((s) => s.id === AFFIX_PERFECT_SHIELD).count).toBe(2);
     expect(uncappedSummaries.find((s) => s.id === AFFIX_PARRY_BURN).isCapped).toBe(false);
+    expect(uncappedSummaries.find((s) => s.id === AFFIX_PARRY_BURN).count).toBe(2);
     expect(uncappedSummaries.find((s) => s.id === AFFIX_PARRY_CHILL).isCapped).toBe(false);
+    expect(uncappedSummaries.find((s) => s.id === AFFIX_PARRY_CHILL).count).toBe(2);
     expect(uncappedSummaries.find((s) => s.id === AFFIX_PARRY_STATIC).isCapped).toBe(false);
+    expect(uncappedSummaries.find((s) => s.id === AFFIX_PARRY_STATIC).count).toBe(1);
+    expect(summaries.find((s) => s.id === AFFIX_PARRY_BURN).count).toBe(4);
   });
 
   it('getEnemyImage resolves artwork for valid enemyId and returns empty string for unknown IDs', () => {

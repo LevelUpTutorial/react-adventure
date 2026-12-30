@@ -55,6 +55,13 @@ import {
   resolveKeepLoot,
 } from '../engine/loot.js';
 import {
+  getActiveRunModifiers,
+  getPrecisionWindowMult,
+  getRunHeat,
+  getRunMode,
+  isAssistedRun,
+} from '../engine/modifiers.js';
+import {
   applyStatUpgrade,
   canRerollLevelUpChoices,
   createActiveEnemy,
@@ -65,10 +72,12 @@ import {
   refundStatUpgrade,
   rerollLevelUpChoices,
   resolveNextGauntletEncounter,
+  respecAllHeroStats,
   retreatWithRunSummary,
   returnToCity,
   rollLevelUpChoices,
   runOnCloseStory,
+  saveModifierPreset,
   syncActiveRun,
 } from '../engine/progression.js';
 import { saveGameState } from '../engine/storage.js';
@@ -195,6 +204,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
   const [screenShake, setScreenShake] = useState(null);
   const [timingBanner, setTimingBanner] = useState(null);
   const [essenceToast, setEssenceToast] = useState(null);
+  const [respecToast, setRespecToast] = useState(null);
 
   const upgradeOptionsRef = useRef(upgradeOptions);
   upgradeOptionsRef.current = upgradeOptions;
@@ -204,6 +214,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
   const chestBurstTimerRef = useRef(null);
   const deathTimerRef = useRef(null);
   const essenceToastTimerRef = useRef(null);
+  const respecToastTimerRef = useRef(null);
 
   const hasQueuedVictoryStory = Boolean(
     gameState.lastRunSummary?.outcome === RUN_OUTCOMES.VICTORY
@@ -270,6 +281,17 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     () => getParryWindowMs(heroStats, enemyTotalSpeed, Boolean(gameState.parry_tight_active)),
     [heroStats, enemyTotalSpeed, gameState.parry_tight_active],
   );
+  const runModifiers = useMemo(
+    () => getActiveRunModifiers(gameState),
+    [gameState],
+  );
+  const precisionWindowMult = useMemo(
+    () => getPrecisionWindowMult(runModifiers),
+    [runModifiers],
+  );
+  const runMode = getRunMode(gameState);
+  const runHeat = getRunHeat(gameState);
+  const isAssisted = isAssistedRun(gameState);
   const location = useMemo(() => getLocationById(gameState.locationId), [gameState.locationId]);
 
   const gauntletMeta = getActGauntletMeta(gameState.locationId);
@@ -321,6 +343,10 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
       if (essenceToastTimerRef.current) {
         clearTimeout(essenceToastTimerRef.current);
         essenceToastTimerRef.current = null;
+      }
+      if (respecToastTimerRef.current) {
+        clearTimeout(respecToastTimerRef.current);
+        respecToastTimerRef.current = null;
       }
       stopMusic();
       resetLowHpPulseCooldown();
@@ -486,6 +512,18 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
       essenceToastTimerRef.current = null;
       setEssenceToast((prev) => (prev?.id === id ? null : prev));
     }, 1350);
+  }, []);
+
+  const triggerRespecToast = useCallback(() => {
+    if (respecToastTimerRef.current) {
+      clearTimeout(respecToastTimerRef.current);
+    }
+    const id = nextFxId();
+    setRespecToast({ id, text: '50x Combo! +1 Respec Point' });
+    respecToastTimerRef.current = setTimeout(() => {
+      respecToastTimerRef.current = null;
+      setRespecToast((prev) => (prev?.id === id ? null : prev));
+    }, 2400);
   }, []);
 
   const clearChestTimers = useCallback(() => {
@@ -1253,6 +1291,9 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
         }
 
         saveGameState(nextState);
+      } else if (ev.type === 'respecEarned') {
+        triggerRespecToast();
+        saveGameState(nextState);
       }
     }
   }, [
@@ -1268,6 +1309,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     triggerEnemyFlash,
     triggerHeroAnim,
     triggerHeroFlash,
+    triggerRespecToast,
     triggerShake,
     triggerShieldBreakFx,
   ]);
@@ -1376,7 +1418,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     burnAccumulatorRef.current = 0;
 
     if (rolledEncounter.category === 'combat') {
-      const enemy = createActiveEnemy(rolledEncounter.enemyId);
+      const enemy = createActiveEnemy(rolledEncounter.enemyId, getActiveRunModifiers(currentState));
       if (enemy.archetype === ARCHETYPE_DISRUPTOR) {
         enemyArchetypeTimerRef.current = ENEMY_ARCHETYPE_TIMING.DISRUPTOR_COOLDOWN_MS;
       } else if (enemy.archetype === ARCHETYPE_COUNTER) {
@@ -1711,10 +1753,12 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     const isFollowup = Boolean(cur.followup_active);
     const effSpeed = getEffectiveAttackSpeed(stats.attack_speed, cur.attack_combo, isFollowup);
     const disruptionType = cur.disruption?.type || null;
+    const activePrecisionMult = getPrecisionWindowMult(getActiveRunModifiers(cur));
     const tier = evaluateTiming(liveCooldown, effSpeed, cur.timing_center, {
       isFollowup,
       disruptionType,
       enchantmentId: cur.hero.current_enchantment,
+      precisionWindowMult: activePrecisionMult,
     });
 
     const synced = syncLiveTimers(cur, { heroCd: liveCooldown });
@@ -1743,6 +1787,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
         isFollowup: false,
         disruptionType: cur.disruption?.type || null,
         enchantmentId: cur.hero.current_enchantment,
+        precisionWindowMult: getPrecisionWindowMult(getActiveRunModifiers(cur)),
       });
       const liveCd = Math.max(0, heroCooldownRef.current);
 
@@ -1847,11 +1892,11 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     setEdgeJolt(null);
   }, [clearChestTimers]);
 
-  const handleTravelToAct = useCallback((actId) => {
+  const handleTravelToAct = useCallback((actId, { modifiers = null, savePreset = false } = {}) => {
     unlockAudio();
     resetLowHpPulseCooldown();
     clearTransientOverlays();
-    const nextState = enterAct(stateRef.current, actId);
+    const nextState = enterAct(stateRef.current, actId, { modifiers, savePreset });
     encounterDelayRef.current = 0;
     parryLockoutRef.current = 0;
     chargeStartRef.current = 0;
@@ -1865,7 +1910,16 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     setCityConfirmOpen(false);
     setGuideOpen(false);
     commitState(nextState);
+    if (savePreset) {
+      saveGameState(nextState);
+    }
   }, [clearTransientOverlays, commitState]);
+
+  const handleSaveModifierPreset = useCallback((modifiers) => {
+    const nextState = saveModifierPreset(stateRef.current, modifiers);
+    commitState(nextState);
+    saveGameState(nextState);
+  }, [commitState]);
 
   const handleRequestCityRetreat = useCallback(() => {
     chargeStartRef.current = 0;
@@ -1988,9 +2042,9 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     return true;
   }, [commitState]);
 
-  const handleAllocateStat = useCallback((upgradeKey) => {
+  const handleAllocateStat = useCallback((upgradeKey, amount = 1) => {
     const cur = stateRef.current;
-    const updatedHero = applyStatUpgrade(cur.hero, upgradeKey, true);
+    const updatedHero = applyStatUpgrade(cur.hero, upgradeKey, true, amount);
     if (updatedHero !== cur.hero) {
       playUpgradeConfirmFeedback();
     }
@@ -1998,11 +2052,24 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     commitState(nextState);
   }, [commitState]);
 
-  const handleRefundStat = useCallback((upgradeKey) => {
+  const handleRefundStat = useCallback((upgradeKey, amount = 1, minCount = 0) => {
     const cur = stateRef.current;
-    const updatedHero = refundStatUpgrade(cur.hero, upgradeKey);
+    const updatedHero = refundStatUpgrade(cur.hero, upgradeKey, amount, minCount);
     const nextState = { ...cur, hero: updatedHero };
     commitState(nextState);
+  }, [commitState]);
+
+  const handleRespecAllStats = useCallback(() => {
+    const cur = stateRef.current;
+    const result = respecAllHeroStats(cur);
+    if (!result.didRespec) {
+      return result;
+    }
+    unlockAudio();
+    playUpgradeRerollFeedback();
+    commitState(result.nextState);
+    saveGameState(result.nextState);
+    return result;
   }, [commitState]);
 
   const handleCloseInventory = useCallback(() => {
@@ -2172,6 +2239,10 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
     heroStats,
     effectiveAttackSpeed,
     parryWindowMs,
+    precisionWindowMult,
+    runMode,
+    runHeat,
+    isAssisted,
     location,
     isPaused,
     isSfxMuted: sfxMutedState,
@@ -2199,6 +2270,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
       screenShake,
       timingBanner,
       essenceToast,
+      respecToast,
     },
     modals: {
       activeStory,
@@ -2225,6 +2297,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
       handleUseSkill,
       handleSelectEnchantment,
       handleTravelToAct,
+      handleSaveModifierPreset,
       handleRequestCityRetreat,
       handleCancelCityRetreat,
       handleConfirmCityRetreat,
@@ -2236,6 +2309,7 @@ export function useGameEngine({ heroName, gender, savedGameState }) {
       handleUpgradeRerollStart,
       handleAllocateStat,
       handleRefundStat,
+      handleRespecAllStats,
       handleCloseInventory,
       handleTapChest,
       handleSkipChest,

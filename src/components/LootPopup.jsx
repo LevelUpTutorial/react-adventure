@@ -21,6 +21,7 @@ export default function LootPopup({
   hero,
   newItem,
   legendaryEssence = 0,
+  isAssisted = false,
   onEquip,
   onKeep,
   onReforge,
@@ -78,7 +79,8 @@ export default function LootPopup({
   const essenceBalance = normalizeLegendaryEssence(legendaryEssence);
   const keepSalvage = getItemSalvageEssence(newItem);
   const equipSalvage = getItemSalvageEssence(currentItem);
-  const canAffordReforge = isReforgeable && essenceBalance >= REFORGE_ESSENCE_COST;
+  const blockedByAssisted = Boolean(isAssisted && isPerfect);
+  const canAffordReforge = isReforgeable && !blockedByAssisted && essenceBalance >= REFORGE_ESSENCE_COST;
   const showEssencePill = isReforgeable || equipSalvage > 0 || essenceBalance > 0;
   const recommendKeep = !isLootUpgrade(hero, newItem);
   const isCompactLayout = isReforgeable || oldAffixes.length >= 3 || newAffixes.length >= 3;
@@ -252,6 +254,7 @@ LootPopup.propTypes = {
   hero: PropTypes.object.isRequired,
   newItem: PropTypes.object,
   legendaryEssence: PropTypes.number,
+  isAssisted: PropTypes.bool,
   onEquip: PropTypes.func.isRequired,
   onKeep: PropTypes.func.isRequired,
   onReforge: PropTypes.func,

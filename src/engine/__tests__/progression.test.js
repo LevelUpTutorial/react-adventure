@@ -47,6 +47,7 @@ import {
   getEligibleUpgradeCount,
   getEnemyTier,
   getLevelUpRerollsLeft,
+  getTotalAllocatedStatPoints,
   isActBossEnemy,
   isMiniBossEnemy,
   mergeEncounterLists,
@@ -55,11 +56,13 @@ import {
   refundStatUpgrade,
   rerollLevelUpChoices,
   resolveNextGauntletEncounter,
+  respecAllHeroStats,
   retreatWithRunSummary,
   returnToCity,
   rollLevelUpChoices,
   runAfterEnemy,
   runOnCloseStory,
+  saveModifierPreset,
   stageRunSummary,
   syncActiveRun,
 } from '@/engine/progression.js';
@@ -1026,8 +1029,7 @@ describe('RUN_AFTER_ENEMY_REGISTRY & ON_CLOSE_STORY_REGISTRY', () => {
     const missingTable = runOnCloseStory({ ...base, random_encounters: {} }, 'onClose_STORY_DIALOG_ACT1_1');
     expect(missingTable.random_encounters.act1).toHaveLength(1);
 
-    // Act 8 ending returns to city when no victory summary is staged,
-    // and preserves staged victory summary so RunSummaryModal opens cleanly after the story closes
+    // Act 8 ending returns directly to city when closing the one-time Return to City ending dialog
     const ending = runOnCloseStory({ ...base, locationId: 'act8' }, 'onClose_STORY_DIALOG_ACT8_ENDING');
     expect(ending.locationId).toBe(CITY_ID);
     expect(ending.gauntlet).toBeNull();
@@ -1038,10 +1040,45 @@ describe('RUN_AFTER_ENEMY_REGISTRY & ON_CLOSE_STORY_REGISTRY', () => {
       { outcome: RUN_OUTCOMES.VICTORY, enemyName: 'The Eclipse Avatar', enemyId: 'A8B2_THE_ECLIPSE_AVATAR' },
     );
     const afterStory = runOnCloseStory(stagedAct8, 'onClose_STORY_DIALOG_ACT8_ENDING');
-    expect(afterStory.locationId).toBe('act8');
-    expect(afterStory.lastRunSummary.outcome).toBe(RUN_OUTCOMES.VICTORY);
-    expect(afterStory.lastRunSummary.reachedEncounter).toBe(30);
-    expect(afterStory.lastRunSummary.totalEncounters).toBe(30);
+    expect(afterStory.locationId).toBe(CITY_ID);
+    expect(afterStory.lastRunSummary).toBeNull();
+    expect(afterStory.gauntlet).toBeNull();
+
+    // One-time Act 8 ending: queues once on non-Assisted clear, sets hasSeenAct8Ending = true,
+    // skips on repeat clears and skips completely on Assisted clears
+    const firstAct8Clear = runAfterEnemy(
+      { ...base, next_encounters: [], hasSeenAct8Ending: false },
+      'runAfterEnemyA8B2TheEclipseAvatar',
+    );
+    expect(firstAct8Clear.hasSeenAct8Ending).toBe(true);
+    expect(firstAct8Clear.next_encounters).toEqual([
+      expect.objectContaining({ category: 'story', id: 'STORY_ACT8_ENDING', storyId: 'ACT8_ENDING' }),
+    ]);
+
+    const secondAct8Clear = runAfterEnemy(
+      { ...firstAct8Clear, next_encounters: [] },
+      'runAfterEnemyA8B2TheEclipseAvatar',
+    );
+    expect(secondAct8Clear.hasSeenAct8Ending).toBe(true);
+    expect(secondAct8Clear.next_encounters).toEqual([]);
+
+    const assistedAct8Clear = runAfterEnemy(
+      {
+        ...base,
+        next_encounters: [],
+        hasSeenAct8Ending: false,
+        activeRun: {
+          actId: 'act8',
+          mode: 'assisted',
+          heat: 0,
+          modifiers: { enemyTempo: -1, enemyVitality: 0, precisionTrial: 0, enemyPower: 0 },
+          respecEarnedThisRun: false,
+        },
+      },
+      'runAfterEnemyA8B2TheEclipseAvatar',
+    );
+    expect(assistedAct8Clear.hasSeenAct8Ending).toBe(false);
+    expect(assistedAct8Clear.next_encounters).toEqual([]);
 
     expect(Object.keys(ON_CLOSE_STORY_REGISTRY)).toHaveLength(10);
   });
@@ -1105,6 +1142,10 @@ describe('returnToCity & enterAct', () => {
       peakCombo: 0,
       equippedUpgradesBySlot: {},
       levelupRerollsLeft: 1,
+      mode: 'story',
+      heat: 0,
+      modifiers: { enemyTempo: 0, enemyVitality: 0, precisionTrial: 0, enemyPower: 0 },
+      respecEarnedThisRun: false,
     });
     expect(entered.lastRunSummary).toBeNull();
     expect(entered.hero.current_enchantment).toBe(ID_FIRE);
@@ -1128,8 +1169,129 @@ describe('returnToCity & enterAct', () => {
       peakCombo: 0,
       equippedUpgradesBySlot: {},
       levelupRerollsLeft: 1,
+      mode: 'story',
+      heat: 0,
+      modifiers: { enemyTempo: 0, enemyVitality: 0, precisionTrial: 0, enemyPower: 0 },
+      respecEarnedThisRun: false,
     });
     expect(unknown.random_encounters.act99).toEqual([]);
+  });
+
+  it('launches Story vs Challenge vs Assisted runs and preserves savedModifierPreset on Story launch', () => {
+    let state = createInitialGameState('Alden', GENDER_MALE, 'city');
+    const customPreset = { enemyTempo: 2, enemyVitality: 1, precisionTrial: 3, enemyPower: 0 };
+    state = saveModifierPreset(state, customPreset);
+    expect(state.savedModifierPreset).toEqual(customPreset);
+
+    // Story Run forces all 4 modifiers to 0 while keeping savedModifierPreset intact
+    const storyRun = enterAct(state, 'act1', { modifiers: null, savePreset: false });
+    expect(storyRun.activeRun.mode).toBe('story');
+    expect(storyRun.activeRun.heat).toBe(0);
+    expect(storyRun.activeRun.modifiers).toEqual({
+      enemyTempo: 0,
+      enemyVitality: 0,
+      precisionTrial: 0,
+      enemyPower: 0,
+    });
+    expect(storyRun.savedModifierPreset).toEqual(customPreset);
+
+    // Challenge Run sets heat = 6 and saves preset when savePreset: true
+    const challengeRun = enterAct(state, 'act2', { modifiers: customPreset, savePreset: true });
+    expect(challengeRun.activeRun.mode).toBe('challenge');
+    expect(challengeRun.activeRun.heat).toBe(6);
+    expect(challengeRun.activeRun.modifiers).toEqual(customPreset);
+
+    // Assisted Run forces heat = 0 even with positive steps
+    const assistedMods = { enemyTempo: 3, enemyVitality: 0, precisionTrial: -1, enemyPower: 2 };
+    const assistedRun = enterAct(state, 'act2', { modifiers: assistedMods, savePreset: true });
+    expect(assistedRun.activeRun.mode).toBe('assisted');
+    expect(assistedRun.activeRun.heat).toBe(0);
+    expect(assistedRun.savedModifierPreset).toEqual(assistedMods);
+  });
+});
+
+describe('Respec Economy, Committed Floor & Enemy Modifier Scaling', () => {
+  it('prevents refundStatUpgrade from dropping below the committed floor and supports multi-point steps', () => {
+    const { hero } = createInitialGameState('Alden', GENDER_MALE, 'city');
+    const withCommitted = {
+      ...hero,
+      unspent_points: 10,
+      upgradeCounts: { ...hero.upgradeCounts, [UPGRADE_DAMAGE]: 6 },
+    };
+    const committedFloor = 6;
+
+    // Cannot undo committed points
+    expect(refundStatUpgrade(withCommitted, UPGRADE_DAMAGE, 1, committedFloor)).toBe(withCommitted);
+
+    // Add 5 draft points (+5 step), then undo by +10 -> stops cleanly at committedFloor (6)
+    const afterDraft = applyStatUpgrade(withCommitted, UPGRADE_DAMAGE, true, 5);
+    expect(afterDraft.upgradeCounts[UPGRADE_DAMAGE]).toBe(11);
+    expect(afterDraft.unspent_points).toBe(5);
+
+    const afterUndo = refundStatUpgrade(afterDraft, UPGRADE_DAMAGE, 10, committedFloor);
+    expect(afterUndo.upgradeCounts[UPGRADE_DAMAGE]).toBe(6);
+    expect(afterUndo.unspent_points).toBe(10);
+  });
+
+  it('respecAllHeroStats costs 1 Respec Point, refunds all allocated points, and blocks when 0 points or 0 allocated', () => {
+    let state = createInitialGameState('Alden', GENDER_MALE, 'city');
+    state = {
+      ...state,
+      respecPoints: 0,
+      hero: {
+        ...state.hero,
+        unspent_points: 2,
+        upgradeCounts: {
+          ...state.hero.upgradeCounts,
+          [UPGRADE_DAMAGE]: 5,
+          [UPGRADE_MAX_HEALTH]: 3,
+          [UPGRADE_ATTACK_SPEED]: 2,
+        },
+      },
+    };
+    expect(getTotalAllocatedStatPoints(state.hero)).toBe(10);
+
+    // Blocked when respecPoints === 0
+    const blockedNoRespec = respecAllHeroStats(state);
+    expect(blockedNoRespec.didRespec).toBe(false);
+    expect(blockedNoRespec.nextState).toBe(state);
+
+    // Succeeds when respecPoints >= 1
+    const respecRes = respecAllHeroStats({ ...state, respecPoints: 2 });
+    expect(respecRes.didRespec).toBe(true);
+    expect(respecRes.pointsRefunded).toBe(10);
+    expect(respecRes.nextState.respecPoints).toBe(1);
+    expect(respecRes.nextState.hero.unspent_points).toBe(12);
+    expect(getTotalAllocatedStatPoints(respecRes.nextState.hero)).toBe(0);
+    expect(respecRes.nextState.hero.health).toBe(computeHeroStats(respecRes.nextState.hero).health_full);
+
+    // Blocked when 0 stat points are allocated
+    const blockedNoneAllocated = respecAllHeroStats(respecRes.nextState);
+    expect(blockedNoneAllocated.didRespec).toBe(false);
+    expect(blockedNoneAllocated.nextState.respecPoints).toBe(1);
+  });
+
+  it('scales spawned enemy Max HP (Enemy Vitality) and Attack Speed (Enemy Tempo) accurately', () => {
+    const baseBoss = createActiveEnemy('A1B2_THE_CULT_INFILTRATOR');
+    const boostedBoss = createActiveEnemy('A1B2_THE_CULT_INFILTRATOR', {
+      enemyTempo: 3, // +15% Attack Speed -> faster (shorter cooldown)
+      enemyVitality: 3, // +15% Max HP
+      precisionTrial: 0,
+      enemyPower: 0,
+    });
+    const assistedBoss = createActiveEnemy('A1B2_THE_CULT_INFILTRATOR', {
+      enemyTempo: -3, // -15% Attack Speed -> slower (longer cooldown)
+      enemyVitality: -3, // -15% Max HP
+      precisionTrial: 0,
+      enemyPower: 0,
+    });
+
+    expect(boostedBoss.health_full).toBe(Math.round(baseBoss.health_full * 1.15));
+    expect(assistedBoss.health_full).toBe(Math.round(baseBoss.health_full * 0.85));
+    expect(boostedBoss.attack_speed).toBe(Math.max(750, Math.round(baseBoss.attack_speed / 1.15)));
+    expect(assistedBoss.attack_speed).toBe(Math.round(baseBoss.attack_speed / 0.85));
+    expect(boostedBoss.attack_speed).toBeLessThan(baseBoss.attack_speed);
+    expect(assistedBoss.attack_speed).toBeGreaterThan(baseBoss.attack_speed);
   });
 });
 
@@ -1187,6 +1349,10 @@ describe('Unified Run Summary & Run Tracking', () => {
       peakCombo: 9,
       equippedUpgradesBySlot: {},
       levelupRerollsLeft: 0,
+      mode: 'story',
+      heat: 0,
+      modifiers: { enemyTempo: 0, enemyVitality: 0, precisionTrial: 0, enemyPower: 0 },
+      respecEarnedThisRun: false,
     });
 
     const inCity = createInitialGameState('Alden', GENDER_MALE, 'city');
@@ -1317,6 +1483,8 @@ describe('Unified Run Summary & Run Tracking', () => {
       actNumber: 2,
       actName: 'Act 2: The Crimson Dunes',
       actShortName: 'The Crimson Dunes',
+      mode: 'story',
+      heat: 0,
       reachedEncounter: 15,
       totalEncounters: 15,
       encounterContext: 'Act 2 · Encounter 15/15',

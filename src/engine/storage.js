@@ -3,6 +3,11 @@ import { SAVE_COMPATIBILITY } from '../data/constants.js';
 import { ENCHANTMENT_RULES, normalizeCombatEnchantment } from '../data/enchantments.js';
 import { getActGauntletMeta } from '../data/encounters.js';
 import { computeHeroStats } from './gameStateFactory.js';
+import {
+  evaluateRunModifiers,
+  normalizeChallenges,
+  normalizeModifiers,
+} from './modifiers.js';
 
 function getStorageKey(gender) {
   return `react-adventure-${gender}`;
@@ -112,18 +117,30 @@ export function migrateGameState(saved) {
     const normalizedRerolls = typeof rawRerolls === 'number' && Number.isFinite(rawRerolls)
       ? Math.max(0, Math.floor(rawRerolls))
       : 0;
-    if (saved.activeRun.levelupRerollsLeft !== normalizedRerolls) {
-      nextActiveRun = {
-        ...saved.activeRun,
-        levelupRerollsLeft: normalizedRerolls,
-      };
-    }
+    const evalMods = evaluateRunModifiers(saved.activeRun.modifiers);
+    nextActiveRun = {
+      ...saved.activeRun,
+      levelupRerollsLeft: normalizedRerolls,
+      mode: evalMods.mode,
+      heat: evalMods.heat,
+      modifiers: evalMods.modifiers,
+      respecEarnedThisRun: Boolean(saved.activeRun.respecEarnedThisRun),
+    };
   }
 
   const rawEssence = saved.legendaryEssence;
   const legendaryEssence = typeof rawEssence === 'number' && Number.isFinite(rawEssence)
     ? Math.max(0, Math.floor(rawEssence))
     : 0;
+
+  const rawRespec = saved.respecPoints;
+  const respecPoints = typeof rawRespec === 'number' && Number.isFinite(rawRespec)
+    ? Math.max(0, Math.floor(rawRespec))
+    : 0;
+
+  const hasSeenAct8Ending = Boolean(saved.hasSeenAct8Ending);
+  const savedModifierPreset = normalizeModifiers(saved.savedModifierPreset);
+  const challenges = normalizeChallenges(saved.challenges, saved.acts_progression);
 
   const cleanedSaved = { ...saved };
   delete cleanedSaved.combo_shield;
@@ -132,6 +149,10 @@ export function migrateGameState(saved) {
   return {
     ...cleanedSaved,
     legendaryEssence,
+    respecPoints,
+    hasSeenAct8Ending,
+    savedModifierPreset,
+    challenges,
     gauntlet: nextGauntlet,
     activeRun: nextActiveRun,
     hero: clampedHero,

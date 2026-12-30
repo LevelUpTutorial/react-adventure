@@ -2364,3 +2364,308 @@ describe('archetype constant sanity in combat', () => {
     ]).toHaveLength(5);
   });
 });
+
+describe('Run Modifiers, Respec Points, Challenge Tracking & Act 8 One-Time Ending', () => {
+  beforeEach(() => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.99);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('scales Good and Perfect timing windows by Precision Trial (-15% forgiving vs +15% stricter) on normal and follow-up hits', () => {
+    const baseNormal = getTimingWindows(1500, 0.5, { precisionWindowMult: 1 });
+    const forgivingNormal = getTimingWindows(1500, 0.5, { precisionWindowMult: 1.15 });
+    const stricterNormal = getTimingWindows(1500, 0.5, { precisionWindowMult: 0.85 });
+
+    const baseGoodSpan = baseNormal.goodMax - baseNormal.goodMin;
+    const basePerfSpan = baseNormal.perfectMax - baseNormal.perfectMin;
+    expect(forgivingNormal.goodMax - forgivingNormal.goodMin).toBeGreaterThan(baseGoodSpan);
+    expect(forgivingNormal.perfectMax - forgivingNormal.perfectMin).toBeGreaterThan(basePerfSpan);
+    expect(stricterNormal.goodMax - stricterNormal.goodMin).toBeLessThan(baseGoodSpan);
+    expect(stricterNormal.perfectMax - stricterNormal.perfectMin).toBeLessThan(basePerfSpan);
+
+    // A timestamp just outside stricter perfectMin is 'good' under stricter (+15%), but 'perfect' at baseline
+    const edgeMs = baseNormal.perfectMin;
+    expect(evaluateTiming(edgeMs, 1500, 0.5, { precisionWindowMult: 1 })).toBe('perfect');
+    expect(evaluateTiming(edgeMs, 1500, 0.5, { precisionWindowMult: 0.85 })).toBe('good');
+
+    // Follow-up Double-Beat windows also scale cleanly
+    const baseFollow = getTimingWindows(TIMING.FOLLOWUP_DURATION_MS, TIMING.FOLLOWUP_CENTER_RATIO, {
+      isFollowup: true,
+      precisionWindowMult: 1,
+    });
+    const stricterFollow = getTimingWindows(TIMING.FOLLOWUP_DURATION_MS, TIMING.FOLLOWUP_CENTER_RATIO, {
+      isFollowup: true,
+      precisionWindowMult: 0.85,
+    });
+    const forgivingFollow = getTimingWindows(TIMING.FOLLOWUP_DURATION_MS, TIMING.FOLLOWUP_CENTER_RATIO, {
+      isFollowup: true,
+      precisionWindowMult: 1.15,
+    });
+    expect(stricterFollow.goodMax - stricterFollow.goodMin).toBeLessThan(baseFollow.goodMax - baseFollow.goodMin);
+    expect(stricterFollow.perfectMax - stricterFollow.perfectMin).toBeLessThan(
+      baseFollow.perfectMax - baseFollow.perfectMin,
+    );
+    expect(forgivingFollow.goodMax - forgivingFollow.goodMin).toBeGreaterThan(
+      baseFollow.goodMax - baseFollow.goodMin,
+    );
+  });
+
+  it('scales incoming Enemy Strike and Counter-Stance Reflect damage via Enemy Power without altering Hero Max HP', () => {
+    const makeStateWithPower = (enemyPower) => {
+      const s = makeCombatState(GENDER_MALE, 'WILD_BOAR', {
+        activeRun: {
+          actId: 'act1',
+          highestEncounter: 1,
+          peakCombo: 0,
+          equippedUpgradesBySlot: {},
+          levelupRerollsLeft: 1,
+          mode: enemyPower < 0 ? 'assisted' : enemyPower > 0 ? 'challenge' : 'story',
+          heat: enemyPower > 0 ? enemyPower : 0,
+          modifiers: { enemyTempo: 0, enemyVitality: 0, precisionTrial: 0, enemyPower },
+          respecEarnedThisRun: false,
+        },
+      });
+      s.hero.shield = 0;
+      s.hero.health = 400;
+      s.active_enemy.attack = 100;
+      s.active_enemy.crit_chance = 0;
+      return s;
+    };
+
+    const neutral = makeStateWithPower(0);
+    const boosted = makeStateWithPower(3); // +15% Damage Taken
+    const eased = makeStateWithPower(-3); // -15% Damage Taken
+
+    // Hero Max HP is identical regardless of Enemy Power
+    expect(computeHeroStats(boosted.hero).health_full).toBe(computeHeroStats(neutral.hero).health_full);
+    expect(computeHeroStats(eased.hero).health_full).toBe(computeHeroStats(neutral.hero).health_full);
+
+    // Enemy Strike scaling
+    const hitNeutral = resolveEnemyStrike(neutral);
+    const hitBoosted = resolveEnemyStrike(boosted);
+    const hitEased = resolveEnemyStrike(eased);
+    expect(hitNeutral.events[0].damage).toBe(100);
+    expect(hitBoosted.events[0].damage).toBe(115);
+    expect(hitEased.events[0].damage).toBe(85);
+
+    // Counter-Stance Reflect scaling
+    const makeCounter = (base) => ({
+      ...base,
+      active_enemy: {
+        ...base.active_enemy,
+        archetype: ARCHETYPE_COUNTER,
+        stance_state: 'active',
+      },
+    });
+    const refNeutral = resolveHeroStrike(makeCounter(neutral), { timingTier: 'good' });
+    const refBoosted = resolveHeroStrike(makeCounter(boosted), { timingTier: 'good' });
+    const refEased = resolveHeroStrike(makeCounter(eased), { timingTier: 'good' });
+    expect(refNeutral.events[0].damage).toBe(72);
+    expect(refBoosted.events[0].damage).toBe(Math.round(72 * 1.15));
+    expect(refEased.events[0].damage).toBe(Math.round(72 * 0.85));
+  });
+
+  it('awards +1 Respec Point once per non-Assisted run at 50x Combo and blocks Respec & Combo challenges in Assisted Mode', () => {
+    const baseStory = makeCombatState(GENDER_MALE, 'WILD_BOAR', {
+      attack_combo: 49,
+      respecPoints: 0,
+      activeRun: {
+        actId: 'act1',
+        highestEncounter: 2,
+        peakCombo: 49,
+        equippedUpgradesBySlot: {},
+        levelupRerollsLeft: 1,
+        mode: 'story',
+        heat: 0,
+        modifiers: { enemyTempo: 0, enemyVitality: 0, precisionTrial: 0, enemyPower: 0 },
+        respecEarnedThisRun: false,
+      },
+    });
+    baseStory.active_enemy.health = 50000;
+    baseStory.active_enemy.health_full = 50000;
+
+    // 1. Crossing 50x in Story Mode grants +1 Respec Point, sets flag, emits respecEarned, and updates bestComboValid
+    const hit50 = resolveHeroStrike(baseStory, { timingTier: 'good' });
+    expect(hit50.nextState.attack_combo).toBe(50);
+    expect(hit50.nextState.respecPoints).toBe(1);
+    expect(hit50.nextState.activeRun.respecEarnedThisRun).toBe(true);
+    expect(hit50.nextState.challenges.bestComboValid).toBe(50);
+    expect(hit50.events).toContainEqual({
+      type: 'respecEarned',
+      combo: 50,
+      respecPoints: 1,
+    });
+
+    // 2. Reaching 100x in the same run updates bestComboValid but awards NO additional Respec Point
+    const at99 = { ...hit50.nextState, attack_combo: 99 };
+    const hit100 = resolveHeroParry(at99, { inWindow: true });
+    expect(hit100.nextState.attack_combo).toBe(100);
+    expect(hit100.nextState.respecPoints).toBe(1);
+    expect(hit100.nextState.challenges.bestComboValid).toBe(100);
+    expect(hit100.events.some((e) => e.type === 'respecEarned')).toBe(false);
+
+    // 3. Dropping combo to 0 and reaching 50x again in the same run awards NO additional Respec Point
+    const dropped = resolveHeroMiss(hit100.nextState, 'timing').nextState;
+    expect(dropped.attack_combo).toBe(0);
+    expect(dropped.activeRun.respecEarnedThisRun).toBe(true);
+    const second50 = resolveHeroStrike({ ...dropped, attack_combo: 49 }, { timingTier: 'good' });
+    expect(second50.nextState.attack_combo).toBe(50);
+    expect(second50.nextState.respecPoints).toBe(1);
+    expect(second50.events.some((e) => e.type === 'respecEarned')).toBe(false);
+
+    // 4. Assisted Mode reaching 50x awards 0 Respec Points and does NOT update bestComboValid
+    const assistedAt49 = {
+      ...baseStory,
+      respecPoints: 0,
+      activeRun: {
+        ...baseStory.activeRun,
+        mode: 'assisted',
+        heat: 0,
+        modifiers: { enemyTempo: -1, enemyVitality: 0, precisionTrial: 0, enemyPower: 0 },
+        respecEarnedThisRun: false,
+      },
+    };
+    const assistedHit50 = resolveHeroStrike(assistedAt49, { timingTier: 'good' });
+    expect(assistedHit50.nextState.attack_combo).toBe(50);
+    expect(assistedHit50.nextState.respecPoints).toBe(0);
+    expect(assistedHit50.nextState.activeRun.respecEarnedThisRun).toBe(false);
+    expect(assistedHit50.nextState.challenges.bestComboValid).toBe(0);
+    expect(assistedHit50.events.some((e) => e.type === 'respecEarned')).toBe(false);
+  });
+
+  it('records Story vs Challenge Heat act clears accurately and blocks Assisted clears & Legendary drops on Act Boss defeat', () => {
+    const makeBossState = ({ mode, heat, modifiers }) => {
+      const s = makeCombatState(GENDER_MALE, 'A1B2_THE_CULT_INFILTRATOR', {
+        locationId: 'act1',
+        acts_progression: 1,
+        gauntlet: { actId: 'act1', step: 10, total: 10 },
+        activeRun: {
+          actId: 'act1',
+          highestEncounter: 10,
+          peakCombo: 20,
+          equippedUpgradesBySlot: {},
+          levelupRerollsLeft: 1,
+          mode,
+          heat,
+          modifiers,
+          respecEarnedThisRun: false,
+        },
+      });
+      s.active_enemy.health = 1;
+      s.hero.sword = { ...s.hero.sword, itemStats: { attack: 120, bonus_damage: 0, attack_speed: 0 } };
+      return s;
+    };
+
+    // 1. Challenge clear at Heat 11 marks maxHeatCleared = 9 (capped) and does NOT retroactively mark storyCleared
+    const challengeRes = resolveHeroStrike(
+      makeBossState({
+        mode: 'challenge',
+        heat: 11,
+        modifiers: { enemyTempo: 3, enemyVitality: 3, precisionTrial: 3, enemyPower: 2 },
+      }),
+      { timingTier: 'good' },
+    );
+    expect(challengeRes.nextState.challenges.acts.act1).toEqual({
+      storyCleared: false,
+      maxHeatCleared: 9,
+    });
+    expect(challengeRes.nextState.lastRunSummary).toMatchObject({
+      outcome: RUN_OUTCOMES.VICTORY,
+      mode: 'challenge',
+      heat: 11,
+    });
+
+    // 2. Story clear marks storyCleared = true with maxHeatCleared preserved
+    const storyRes = resolveHeroStrike(
+      makeBossState({
+        mode: 'story',
+        heat: 0,
+        modifiers: { enemyTempo: 0, enemyVitality: 0, precisionTrial: 0, enemyPower: 0 },
+      }),
+      { timingTier: 'good' },
+    );
+    expect(storyRes.nextState.challenges.acts.act1).toEqual({
+      storyCleared: true,
+      maxHeatCleared: 0,
+    });
+
+    // 3. Assisted clear updates NEITHER storyCleared NOR maxHeatCleared, and blocks Legendary/Perfect drops
+    // Use item pity >= 10 to guarantee a drop and 0.999 roll to hit the ceiling rarity (Epic in Assisted Mode)
+    Math.random.mockReturnValue(0.999);
+    const assistedBoss = makeBossState({
+      mode: 'assisted',
+      heat: 0,
+      modifiers: { enemyTempo: -2, enemyVitality: 0, precisionTrial: 0, enemyPower: 0 },
+    });
+    assistedBoss.active_enemy.level = 70;
+    assistedBoss.pity = { item: 10, legendary: 5 };
+    const assistedRes = resolveHeroStrike(assistedBoss, { timingTier: 'good' });
+    expect(assistedRes.nextState.challenges.acts.act1).toEqual({
+      storyCleared: false,
+      maxHeatCleared: 0,
+    });
+    const defeatEvent = assistedRes.events.find((e) => e.type === 'enemyDefeated');
+    expect(defeatEvent.loot?.itemRarity).toBe('epic');
+    expect(assistedRes.nextState.pity.legendary).toBe(5);
+  });
+
+  it('triggers the Act 8 ending dialog strictly once per playthrough on non-Assisted clear and skips on repeats or Assisted Mode', () => {
+    const makeAct8BossState = ({ mode = 'story', heat = 0, hasSeenAct8Ending = false } = {}) => {
+      const s = makeCombatState(GENDER_MALE, 'A8B2_THE_ECLIPSE_AVATAR', {
+        locationId: 'act8',
+        acts_progression: 8,
+        hasSeenAct8Ending,
+        gauntlet: { actId: 'act8', step: 30, total: 30 },
+        activeRun: {
+          actId: 'act8',
+          highestEncounter: 30,
+          peakCombo: 45,
+          equippedUpgradesBySlot: {},
+          levelupRerollsLeft: 1,
+          mode,
+          heat,
+          modifiers:
+            mode === 'assisted'
+              ? { enemyTempo: -1, enemyVitality: 0, precisionTrial: 0, enemyPower: 0 }
+              : mode === 'challenge'
+                ? { enemyTempo: 1, enemyVitality: 1, precisionTrial: 0, enemyPower: 0 }
+                : { enemyTempo: 0, enemyVitality: 0, precisionTrial: 0, enemyPower: 0 },
+          respecEarnedThisRun: false,
+        },
+        next_encounters: [],
+      });
+      s.active_enemy.health = 1;
+      s.hero.sword = { ...s.hero.sword, itemStats: { attack: 120, bonus_damage: 0, attack_speed: 0 } };
+      return s;
+    };
+
+    // 1. Assisted clear skips ACT8_ENDING and keeps hasSeenAct8Ending = false
+    const assistedClear = resolveHeroStrike(makeAct8BossState({ mode: 'assisted' }), { timingTier: 'good' });
+    expect(assistedClear.nextState.hasSeenAct8Ending).toBe(false);
+    expect(assistedClear.nextState.next_encounters).toEqual([]);
+
+    // 2. First non-Assisted clear queues ACT8_ENDING and immediately flips hasSeenAct8Ending = true
+    const firstClear = resolveHeroStrike(makeAct8BossState({ mode: 'story' }), { timingTier: 'good' });
+    expect(firstClear.nextState.hasSeenAct8Ending).toBe(true);
+    expect(firstClear.nextState.next_encounters).toEqual([
+      expect.objectContaining({ category: 'story', id: 'STORY_ACT8_ENDING', storyId: 'ACT8_ENDING' }),
+    ]);
+
+    // 3. Subsequent non-Assisted clear skips ACT8_ENDING and goes straight to standard victory summary
+    const secondClear = resolveHeroStrike(
+      makeAct8BossState({ mode: 'challenge', heat: 2, hasSeenAct8Ending: true }),
+      { timingTier: 'good' },
+    );
+    expect(secondClear.nextState.hasSeenAct8Ending).toBe(true);
+    expect(secondClear.nextState.next_encounters).toEqual([]);
+    expect(secondClear.nextState.lastRunSummary).toMatchObject({
+      outcome: RUN_OUTCOMES.VICTORY,
+      mode: 'challenge',
+      heat: 2,
+    });
+  });
+});
+

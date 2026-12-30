@@ -54,6 +54,15 @@ import {
 import { ITEM_SLOT_KEYS, RARITY_META } from '../data/items.js';
 import { CITY_ID, getLocationById } from '../data/locations.js';
 import { computeHeroStats, createActiveRun } from './gameStateFactory.js';
+import {
+  evaluateRunModifiers,
+  getEnemyTempoSpeedMult,
+  getEnemyVitalityMult,
+  getRunHeat,
+  getRunMode,
+  isAssistedRun,
+  normalizeModifiers,
+} from './modifiers.js';
 
 export const UPGRADE_POOL = [
   { key: UPGRADE_DAMAGE, label: UPGRADE_DAMAGE, shortLabel: 'Attack', delta: `+${DAMAGE_INCREMENT}` },
@@ -377,16 +386,22 @@ export function computeUpgradePreview(hero, choiceOrKey, amountOverride) {
   };
 }
 
-export function refundStatUpgrade(hero, upgradeKey) {
+export function refundStatUpgrade(hero, upgradeKey, amount = 1, minCount = 0) {
   const currentCount = hero.upgradeCounts[upgradeKey] || 0;
-  if (currentCount <= 0) return hero;
+  const floor = Math.max(0, Math.floor(Number(minCount) || 0));
+  const refundable = Math.max(0, currentCount - floor);
+  if (refundable <= 0) return hero;
+
+  const requested = Math.max(1, Math.floor(Number(amount) || 1));
+  const applied = Math.min(requested, refundable);
+  if (applied <= 0) return hero;
 
   const updatedHero = {
     ...hero,
-    unspent_points: hero.unspent_points + 1,
+    unspent_points: hero.unspent_points + applied,
     upgradeCounts: {
       ...hero.upgradeCounts,
-      [upgradeKey]: currentCount - 1,
+      [upgradeKey]: currentCount - applied,
     },
   };
 
@@ -395,6 +410,62 @@ export function refundStatUpgrade(hero, upgradeKey) {
     ...updatedHero,
     health: Math.min(updatedHero.health, stats.health_full),
     attack_cooldown: Math.min(updatedHero.attack_cooldown, stats.attack_speed),
+  };
+}
+
+export function getTotalAllocatedStatPoints(hero) {
+  if (!hero?.upgradeCounts) return 0;
+  return UPGRADE_POOL.reduce(
+    (sum, opt) => sum + Math.max(0, Math.floor(Number(hero.upgradeCounts[opt.key]) || 0)),
+    0,
+  );
+}
+
+/* Consumes 1 Respec Point to refund all allocated stat upgrades into unspent_points. */
+export function respecAllHeroStats(state) {
+  if (!state?.hero) {
+    return { nextState: state, didRespec: false, pointsRefunded: 0 };
+  }
+  const availableRespec = Math.max(0, Math.floor(Number(state.respecPoints) || 0));
+  const totalAllocated = getTotalAllocatedStatPoints(state.hero);
+  if (availableRespec <= 0 || totalAllocated <= 0) {
+    return { nextState: state, didRespec: false, pointsRefunded: 0 };
+  }
+
+  const resetCounts = {};
+  for (const opt of UPGRADE_POOL) {
+    resetCounts[opt.key] = 0;
+  }
+
+  const updatedHeroBase = {
+    ...state.hero,
+    unspent_points: Math.max(0, Math.floor(Number(state.hero.unspent_points) || 0)) + totalAllocated,
+    upgradeCounts: {
+      ...(state.hero.upgradeCounts || {}),
+      ...resetCounts,
+    },
+  };
+
+  const stats = computeHeroStats(updatedHeroBase);
+  const nextHealth = state.locationId === CITY_ID
+    ? stats.health_full
+    : Math.min(updatedHeroBase.health, stats.health_full);
+
+  const nextState = {
+    ...state,
+    respecPoints: availableRespec - 1,
+    hero: {
+      ...updatedHeroBase,
+      health: nextHealth,
+      shield: Math.min(updatedHeroBase.shield || 0, stats.shield_max),
+      attack_cooldown: Math.min(updatedHeroBase.attack_cooldown, stats.attack_speed),
+    },
+  };
+
+  return {
+    nextState,
+    didRespec: true,
+    pointsRefunded: totalAllocated,
   };
 }
 
@@ -454,7 +525,7 @@ function scaleValue(baseValue, changePerLevel, targetLevel, baseLevel) {
  * - XP: 0.50x Regular, 0.70x Mini-Boss, 0.90x Act Boss (keeping level XP thresholds unchanged).
  * - HP & Armored Shield: 1.20x Regular, 1.50x Mini-Boss & Act Boss (strictly non-compounded).
  * Strips Vite-resolved `image` URLs so persisted combat state remains strictly serializable. */
-export function createActiveEnemy(enemyId) {
+export function createActiveEnemy(enemyId, modifiers = null) {
   const template = ENEMIES[enemyId];
   if (!template) {
     throw new Error(`[progression] Unknown enemyId: ${enemyId}`);
@@ -486,6 +557,10 @@ export function createActiveEnemy(enemyId) {
     : (enemyTier === 'miniBoss' ? ENEMY_DURABILITY_MULT.MINI_BOSS : ENEMY_DURABILITY_MULT.REGULAR);
 
   health = Math.max(1, Math.round(health * durabilityMult));
+  const vitalityMult = modifiers ? getEnemyVitalityMult(modifiers) : 1;
+  if (vitalityMult !== 1) {
+    health = Math.max(1, Math.round(health * vitalityMult));
+  }
   xp_reward = Math.max(1, Math.round(xp_reward * xpMult));
 
   const archMeta = getEnemyArchetype(template.id, template.archetype);
@@ -494,7 +569,11 @@ export function createActiveEnemy(enemyId) {
   const minBaseSpeed = archetype === ARCHETYPE_FLURRY
     ? ENEMY_ARCHETYPE_TIMING.FLURRY_MIN_WINDUP_MS
     : MIN_ENEMY_ATTACK_SPEED;
-  const baseAttackSpeed = Math.max(minBaseSpeed, template.attack_speed);
+  let baseAttackSpeed = Math.max(minBaseSpeed, template.attack_speed);
+  const tempoSpeedMult = modifiers ? getEnemyTempoSpeedMult(modifiers) : 1;
+  if (tempoSpeedMult !== 1) {
+    baseAttackSpeed = Math.max(750, Math.round(baseAttackSpeed / tempoSpeedMult));
+  }
 
   const shieldFull = archetype === ARCHETYPE_ARMORED
     ? Math.max(20, Math.round(health * ENEMY_ARCHETYPE_TIMING.ARMOR_SHIELD_HP_RATIO))
@@ -825,6 +904,8 @@ export function buildRunSummary(
     actNumber,
     actName: actLocation?.name || actId,
     actShortName: actLocation?.shortName || actLocation?.name || actId,
+    mode: getRunMode(state),
+    heat: getRunHeat(state),
     reachedEncounter,
     totalEncounters,
     encounterContext,
@@ -897,14 +978,20 @@ export const RUN_AFTER_ENEMY_REGISTRY = {
   runAfterEnemyA7B1TheSteppeTitan: (s) => transitionToPhase2(s, 'act7'),
   runAfterEnemyA7B2TheShroudboundHighPriest: (s) => completeActBoss(s, 'act7', 'SHROUDBOUND HIGH PRIEST', 8, 'act8'),
   runAfterEnemyA8B1TheRiftbornDevourer: (s) => transitionToPhase2(s, 'act8'),
-  runAfterEnemyA8B2TheEclipseAvatar: (s) => ({
-    ...s,
-    acts_progression: Math.max(s.acts_progression, 9),
-    next_encounters: [
-      ...s.next_encounters,
-      { category: 'story', id: 'STORY_ACT8_ENDING', storyId: 'ACT8_ENDING', weight: STORY_WEIGHT },
-    ],
-  }),
+  runAfterEnemyA8B2TheEclipseAvatar: (s) => {
+    const shouldTriggerOneTimeEnding = !s.hasSeenAct8Ending && !isAssistedRun(s);
+    return {
+      ...s,
+      acts_progression: Math.max(s.acts_progression, 9),
+      hasSeenAct8Ending: shouldTriggerOneTimeEnding ? true : Boolean(s.hasSeenAct8Ending),
+      next_encounters: shouldTriggerOneTimeEnding
+        ? [
+          ...(s.next_encounters || []),
+          { category: 'story', id: 'STORY_ACT8_ENDING', storyId: 'ACT8_ENDING', weight: STORY_WEIGHT },
+        ]
+        : (s.next_encounters || []),
+    };
+  },
 };
 
 export function runAfterEnemy(state, key) {
@@ -942,7 +1029,7 @@ export const ON_CLOSE_STORY_REGISTRY = {
   onClose_STORY_DIALOG_ACT1_5: (s) => completeStoryAndChain(s, 'act1', 'STORY_ACT1_5', { id: 'STORY_ACT1_6', storyId: 'ACT1_6' }),
   onClose_STORY_DIALOG_ACT1_6: (s) => completeStoryAndChain(s, 'act1', 'STORY_ACT1_6', null),
   onClose_STORY_DIALOG_ACT1_SECRET: (s) => completeStoryAndChain(s, 'act1', 'STORY_ACT1_SECRET', null),
-  onClose_STORY_DIALOG_ACT8_ENDING: (s) => (s.lastRunSummary ? s : returnToCity(s)),
+  onClose_STORY_DIALOG_ACT8_ENDING: (s) => returnToCity(s),
 };
 
 export function runOnCloseStory(state, key) {
@@ -950,8 +1037,8 @@ export function runOnCloseStory(state, key) {
   return fn ? fn(state) : state;
 }
 
-/* Returning to City restores 100% HP and allows free stat/gear management,
- * while resetting the current Act gauntlet, run tracking, Combo, Parry state, and Run Summary state. */
+/* Returning to City restores 100% HP and resets the current Act gauntlet, run tracking,
+ * Combo, Parry state, and Run Summary state while preserving persistent currencies & challenges. */
 export function returnToCity(state) {
   const stats = computeHeroStats(state.hero);
   const prevActId = state.locationId && state.locationId !== CITY_ID ? state.locationId : null;
@@ -986,13 +1073,21 @@ export function returnToCity(state) {
   };
 }
 
-export function enterAct(state, actId) {
+export function saveModifierPreset(state, modifiers) {
+  return {
+    ...state,
+    savedModifierPreset: normalizeModifiers(modifiers),
+  };
+}
+
+export function enterAct(state, actId, { modifiers = null, savePreset = false } = {}) {
   const normalizedHero = {
     ...state.hero,
     current_enchantment: normalizeCombatEnchantment(state.hero.current_enchantment),
   };
   const stats = computeHeroStats(normalizedHero);
   const total = getActGauntletMeta(actId).total;
+  const evalMods = evaluateRunModifiers(modifiers);
   return {
     ...state,
     locationId: actId,
@@ -1002,7 +1097,13 @@ export function enterAct(state, actId) {
       step: 0,
       total,
     },
-    activeRun: createActiveRun(actId, 0),
+    activeRun: createActiveRun(actId, 0, {
+      modifiers: evalMods.modifiers,
+      respecEarnedThisRun: false,
+    }),
+    savedModifierPreset: savePreset
+      ? evalMods.modifiers
+      : normalizeModifiers(state.savedModifierPreset),
     lastRunSummary: null,
     random_encounters: {
       ...state.random_encounters,

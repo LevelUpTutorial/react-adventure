@@ -27,6 +27,7 @@ export default function CombatControls({
   heroStats,
   effectiveAttackSpeed,
   parryWindowMs,
+  precisionWindowMult = 1,
   heroCooldownRef,
   heroAttackSpeedRef,
   enemyCooldownRef,
@@ -187,6 +188,7 @@ export default function CombatControls({
         attackSpeed={effectiveAttackSpeed}
         timingCenter={gameState.timing_center}
         enchantmentId={activeEnchantId}
+        precisionWindowMult={precisionWindowMult}
         isFollowup={isFollowup}
         disruptionType={disruptionType}
         isActive={isCombatActive}
@@ -347,6 +349,7 @@ CombatControls.propTypes = {
   heroStats: PropTypes.object.isRequired,
   effectiveAttackSpeed: PropTypes.number.isRequired,
   parryWindowMs: PropTypes.number.isRequired,
+  precisionWindowMult: PropTypes.number,
   heroCooldownRef: PropTypes.shape({ current: PropTypes.number }).isRequired,
   heroAttackSpeedRef: PropTypes.shape({ current: PropTypes.number }),
   enemyCooldownRef: PropTypes.shape({ current: PropTypes.number }).isRequired,

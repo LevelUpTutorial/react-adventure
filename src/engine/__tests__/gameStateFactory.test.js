@@ -56,9 +56,24 @@ describe('createInitialGameState', () => {
       peakCombo: 0,
       equippedUpgradesBySlot: {},
       levelupRerollsLeft: 1,
+      mode: 'story',
+      heat: 0,
+      modifiers: { enemyTempo: 0, enemyVitality: 0, precisionTrial: 0, enemyPower: 0 },
+      respecEarnedThisRun: false,
     });
     expect(state.lastRunSummary).toBeNull();
     expect(state.legendaryEssence).toBe(0);
+    expect(state.respecPoints).toBe(0);
+    expect(state.hasSeenAct8Ending).toBe(false);
+    expect(state.savedModifierPreset).toEqual({
+      enemyTempo: 0,
+      enemyVitality: 0,
+      precisionTrial: 0,
+      enemyPower: 0,
+    });
+    expect(state.challenges.bestComboValid).toBe(0);
+    expect(Object.keys(state.challenges.acts)).toHaveLength(8);
+    expect(state.challenges.acts.act1).toEqual({ storyCleared: false, maxHeatCleared: 0 });
     expect(state.pity).toEqual({ item: 0, legendary: 0 });
     expect(state.active_enemy).toBeNull();
 
@@ -115,6 +130,10 @@ describe('createInitialGameState', () => {
       peakCombo: 0,
       equippedUpgradesBySlot: {},
       levelupRerollsLeft: 1,
+      mode: 'story',
+      heat: 0,
+      modifiers: { enemyTempo: 0, enemyVitality: 0, precisionTrial: 0, enemyPower: 0 },
+      respecEarnedThisRun: false,
     });
 
     const act4 = createInitialGameState('Alden', GENDER_MALE, 'act4');

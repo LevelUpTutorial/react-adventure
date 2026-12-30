@@ -560,4 +560,46 @@ describe('Legendary Essence salvage & Same-Slot Reforge', () => {
     expect(reforged.item.affixes).toHaveLength(3);
     expect(isLootUpgrade(reforged.nextState.hero, reforged.item)).toBe(true);
   });
+
+  it('strictly blocks Legendary & Perfect Legendary drops and Perfect Legendary rerolls during Assisted Mode', () => {
+    // High-level drop roll with legendary pity >= 5 and max rarity roll still cannot drop Legendary or Perfect Legendary
+    Math.random
+      .mockReturnValueOnce(0.01) // drop succeeds
+      .mockReturnValueOnce(0.05) // Sword
+      .mockReturnValueOnce(0.999) // top of allowed table (Epic)
+      .mockReturnValue(0.5);
+    const assistedDrop = rollEnemyLoot(70, { item: 0, legendary: 5 }, { isAssisted: true });
+    expect(assistedDrop.loot).not.toBeNull();
+    expect(assistedDrop.loot.itemRarity).not.toBe('legendary');
+    expect(assistedDrop.loot.itemRarity).not.toBe('perfectLegendary');
+    expect(assistedDrop.loot.itemRarity).toBe('epic');
+    // Legendary pity is neither consumed nor incremented during Assisted Mode
+    expect(assistedDrop.nextPity.legendary).toBe(5);
+
+    // Reforge in Assisted Mode can NEVER promote a Legendary into a Perfect Legendary
+    const assistedState = {
+      ...createInitialGameState('Alden', GENDER_MALE, 'act8'),
+      legendaryEssence: 15,
+      activeRun: {
+        actId: 'act8',
+        mode: 'assisted',
+        heat: 0,
+        modifiers: { enemyTempo: -1, enemyVitality: 0, precisionTrial: 0, enemyPower: 0 },
+        respecEarnedThisRun: false,
+      },
+    };
+    const legSword = generateLootItem('Sword', 'legendary');
+    Math.random.mockReturnValue(0.0001); // Would normally guarantee Perfect promotion
+    const assistedReforge = reforgeLootItem(assistedState, legSword);
+    expect(assistedReforge.didReforge).toBe(true);
+    expect(assistedReforge.upgradedToPerfect).toBe(false);
+    expect(assistedReforge.item.itemRarity).toBe('legendary');
+
+    // Reforging an existing Perfect Legendary is blocked during Assisted Mode so it can never roll a Perfect Legendary
+    const perfectSword = generateLootItem('Sword', 'perfectLegendary');
+    expect(canReforgeLootItem(assistedState, perfectSword)).toBe(false);
+    const blockedPerfect = reforgeLootItem(assistedState, perfectSword);
+    expect(blockedPerfect.didReforge).toBe(false);
+    expect(blockedPerfect.nextState.legendaryEssence).toBe(15);
+  });
 });

@@ -57,6 +57,9 @@ export default function RunSummaryModal({
   const isDefeat = summary.outcome === RUN_OUTCOMES.DEFEAT;
   const isVictory = summary.outcome === RUN_OUTCOMES.VICTORY;
   const upgrades = Array.isArray(summary.equippedUpgrades) ? summary.equippedUpgrades : [];
+  const modeSuffix = summary.mode === 'challenge' && (summary.heat || 0) > 0
+    ? ` · 🔥 Heat ${summary.heat}`
+    : (summary.mode === 'assisted' ? ' · Assisted' : '');
 
   return (
     <div className={`rpg-modal-backdrop run-summary-backdrop ${meta.variant}`}>
@@ -69,7 +72,7 @@ export default function RunSummaryModal({
         <div className={`rpg-modal-header run-summary-header ${meta.variant}`}>
           {isVictory && <span className="run-summary-shimmer" aria-hidden="true" />}
           <div>
-            <span className="run-summary-kicker">{meta.kicker}</span>
+            <span className="run-summary-kicker">{meta.kicker}{modeSuffix}</span>
             <h3 className="rpg-modal-title">{summary.actName}</h3>
           </div>
           <span className={`run-outcome-badge ${meta.variant}`}>
@@ -198,6 +201,8 @@ RunSummaryModal.propTypes = {
     actNumber: PropTypes.number,
     actName: PropTypes.string.isRequired,
     actShortName: PropTypes.string,
+    mode: PropTypes.string,
+    heat: PropTypes.number,
     reachedEncounter: PropTypes.number.isRequired,
     totalEncounters: PropTypes.number.isRequired,
     encounterContext: PropTypes.string.isRequired,

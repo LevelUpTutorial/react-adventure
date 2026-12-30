@@ -67,13 +67,12 @@ export const STORIES = {
   },
   ACT8_ENDING: {
     id: 'ACT8_ENDING',
-    title: 'The End?',
+    title: 'The Gauntlet Yields—For Now',
     content: [
-      "Thanks for playing!",
-      "You prevented the Eclipse this time, but at what cost? Will you be able to break the cicle?",
-      "[Secret Ending comin soon!]",
-      "['Newgame+' coming soon!]",
+      'You have conquered every realm from Hearthfield Plains to the final summit. The story is written, and the balance has held.',
+      'Yet mastery does not end with survival. Return to the City and test your rhythm against Challenge Runs—raise the Heat with Enemy Tempo, Enemy Vitality, Enemy Power, and the Precision Trial, and claim your place with the Trial Master.',
     ],
+    buttonLabel: 'Return to City',
     onCloseKey: 'onClose_STORY_DIALOG_ACT8_ENDING',
   },
   TUTORIAL1: {
@@ -92,7 +91,7 @@ export const STORIES = {
     content: [
       '<span class="fw-bold text-danger">🔥 Fire</span>: 30% Shield Pierce, 75% Shield Dmg &amp; stacking Burn (5th hit triggers <strong>Scorched</strong> 6s: +45% Lightning Dmg) · <span class="fw-bold text-info">❄️ Ice</span>: Ramping Chill (-5% speed/stack; 5th hit triggers <strong>Frostbit</strong> 6s: -25% cap &amp; +45% Lightning Dmg) · <span class="fw-bold text-primary">⚡ Lightning</span>: Interrupts telegraphed Heavy Slams/Hexes + Stun, -150ms CD, +5% Good zone &amp; 5th hit triggers <strong>Shocked</strong> 6s (+40% Fire &amp; Burn Dmg). Tap <strong>🔥 | ❄️ | ⚡</strong> live mid-combat!',
       '<span class="fw-bold text-warning">Combo Skills</span>: Tap <span class="fw-bold text-primary">Skills</span> to spend <strong>5x–10x Combo</strong> on Elemental Surges, HP/Shield recovery, or Shield-Shattering Stuns!',
-      '<span class="fw-bold text-success">Escalating Act Gauntlets</span>: Your HP persists across <strong>10</strong> fights in Act 1, <strong>15</strong> in Acts 2–3, <strong>20</strong> in Acts 4–5, <strong>25</strong> in Acts 6–7, and <strong>30</strong> in Act 8 — defeating each Mini-Boss restores <strong>+40% Max HP</strong>! Retreating to the <strong>City</strong> heals 100% HP &amp; allows free respec, but resets the current gauntlet.',
+      '<span class="fw-bold text-success">Escalating Act Gauntlets</span>: Your HP persists across <strong>10</strong> fights in Act 1, <strong>15</strong> in Acts 2–3, <strong>20</strong> in Acts 4–5, <strong>25</strong> in Acts 6–7, and <strong>30</strong> in Act 8 — defeating each Mini-Boss restores <strong>+40% Max HP</strong>! Retreating to the <strong>City</strong> heals 100% HP, resets the gauntlet, and lets you spend Respec Points earned at <strong>50x Combo</strong>.',
     ],
     onCloseKey: 'onClose_STORY_DIALOG_TUTORIAL2',
   },

@@ -389,4 +389,62 @@ describe('storage', () => {
     expect(loadAudioPreferences()).toEqual(DEFAULT_AUDIO_PREFERENCES);
     expect(() => saveAudioPreferences({ sfxMuted: true, musicMuted: false })).not.toThrow();
   });
+
+  it('migrates legacy saves missing respecPoints, hasSeenAct8Ending, savedModifierPreset, challenges, and activeRun modifier fields safely', () => {
+    const legacy = createInitialGameState('Alden', GENDER_MALE, 'act4');
+    legacy.acts_progression = 4; // Acts 1-3 previously cleared
+    delete legacy.respecPoints;
+    delete legacy.hasSeenAct8Ending;
+    delete legacy.savedModifierPreset;
+    delete legacy.challenges;
+    delete legacy.activeRun.mode;
+    delete legacy.activeRun.heat;
+    delete legacy.activeRun.modifiers;
+    delete legacy.activeRun.respecEarnedThisRun;
+
+    mockStorage._store.set('react-adventure-male', JSON.stringify(legacy));
+    const loaded = loadGameState(GENDER_MALE);
+
+    expect(loaded.respecPoints).toBe(0);
+    expect(loaded.hasSeenAct8Ending).toBe(false);
+    expect(loaded.savedModifierPreset).toEqual({
+      enemyTempo: 0,
+      enemyVitality: 0,
+      precisionTrial: 0,
+      enemyPower: 0,
+    });
+    expect(loaded.challenges.bestComboValid).toBe(0);
+    expect(loaded.challenges.acts.act1).toEqual({ storyCleared: true, maxHeatCleared: 0 });
+    expect(loaded.challenges.acts.act2).toEqual({ storyCleared: true, maxHeatCleared: 0 });
+    expect(loaded.challenges.acts.act3).toEqual({ storyCleared: true, maxHeatCleared: 0 });
+    expect(loaded.challenges.acts.act4).toEqual({ storyCleared: false, maxHeatCleared: 0 });
+    expect(loaded.challenges.acts.act8).toEqual({ storyCleared: false, maxHeatCleared: 0 });
+    expect(loaded.activeRun.mode).toBe('story');
+    expect(loaded.activeRun.heat).toBe(0);
+    expect(loaded.activeRun.modifiers).toEqual({
+      enemyTempo: 0,
+      enemyVitality: 0,
+      precisionTrial: 0,
+      enemyPower: 0,
+    });
+    expect(loaded.activeRun.respecEarnedThisRun).toBe(false);
+    assertNoNonSerializableArtifacts(loaded);
+
+    // Reloading a save with explicit storyCleared: false (e.g., Assisted clear) never flips it to true
+    const assistedClearSave = {
+      ...loaded,
+      acts_progression: 5,
+      challenges: {
+        ...loaded.challenges,
+        acts: {
+          ...loaded.challenges.acts,
+          act4: { storyCleared: false, maxHeatCleared: 0 },
+        },
+      },
+    };
+    expect(migrateGameState(assistedClearSave).challenges.acts.act4).toEqual({
+      storyCleared: false,
+      maxHeatCleared: 0,
+    });
+  });
 });

@@ -32,11 +32,20 @@ import { createStarterEquipment } from '../data/items.js';
 import { aggregateEquippedAffixes } from '../data/affixes.js';
 import { ACT_ENCOUNTERS, getActGauntletMeta } from '../data/encounters.js';
 import { CITY_ID } from '../data/locations.js';
+import {
+  createDefaultModifiers,
+  createInitialChallenges,
+  evaluateRunModifiers,
+} from './modifiers.js';
 
 export function createActiveRun(
   actId,
   initialStep = 0,
-  { levelupRerollsLeft = LEVELUP_REROLLS_PER_ACT } = {},
+  {
+    levelupRerollsLeft = LEVELUP_REROLLS_PER_ACT,
+    modifiers = null,
+    respecEarnedThisRun = false,
+  } = {},
 ) {
   if (!actId || actId === CITY_ID) return null;
   const total = getActGauntletMeta(actId).total;
@@ -44,12 +53,17 @@ export function createActiveRun(
   const rerolls = typeof levelupRerollsLeft === 'number' && Number.isFinite(levelupRerollsLeft)
     ? Math.max(0, Math.floor(levelupRerollsLeft))
     : 0;
+  const evalMods = evaluateRunModifiers(modifiers);
   return {
     actId,
     highestEncounter,
     peakCombo: 0,
     equippedUpgradesBySlot: {},
     levelupRerollsLeft: rerolls,
+    mode: evalMods.mode,
+    heat: evalMods.heat,
+    modifiers: evalMods.modifiers,
+    respecEarnedThisRun: Boolean(respecEarnedThisRun),
   };
 }
 
@@ -225,6 +239,10 @@ export function createInitialGameState(
     activeRun: isActStart ? createActiveRun(startLocationId, 0) : null,
     lastRunSummary: null,
     legendaryEssence: 0,
+    respecPoints: 0,
+    hasSeenAct8Ending: false,
+    savedModifierPreset: createDefaultModifiers(),
+    challenges: createInitialChallenges(1),
     pity: {
       item: 0,
       legendary: 0,

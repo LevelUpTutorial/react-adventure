@@ -210,6 +210,18 @@ const SUMMARY_SPEC = Object.freeze([
 
 export function summarizeEquippedAffixes(hero) {
   const totals = aggregateEquippedAffixes(hero);
+  const pieceCounts = {};
+  const slots = ['helm', 'armor', 'boots', 'amulet', 'ring', 'sword'];
+  for (const slot of slots) {
+    const affixes = hero?.[slot]?.affixes;
+    if (!Array.isArray(affixes)) continue;
+    for (const affix of affixes) {
+      const val = Number(affix?.value) || 0;
+      if (val <= 0 || !affix?.id) continue;
+      pieceCounts[affix.id] = (pieceCounts[affix.id] || 0) + 1;
+    }
+  }
+
   const summaries = [];
 
   for (const spec of SUMMARY_SPEC) {
@@ -217,6 +229,7 @@ export function summarizeEquippedAffixes(hero) {
     if (rawValue <= 0) continue;
     const isCapped = spec.cap !== null && rawValue >= spec.cap;
     const displayValue = spec.cap !== null ? Math.min(spec.cap, rawValue) : rawValue;
+    const count = pieceCounts[spec.id] || 1;
     const baseLabel = AFFIX_BY_ID[spec.id].format(displayValue);
     const label = spec.id === AFFIX_SKILL_REFUND
       ? `${baseLabel} (max 50% cost)`
@@ -225,6 +238,7 @@ export function summarizeEquippedAffixes(hero) {
     summaries.push({
       id: spec.id,
       value: displayValue,
+      count,
       isCapped,
       label,
     });
