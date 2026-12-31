@@ -6,21 +6,21 @@ import {
   DEFAULT_NAME,
   GAME_MODES,
   GAME_MODE_META,
-  GENDER_FEMALE,
-  GENDER_MALE,
   HERO_ARCHETYPES,
   isHardcoreMode,
   normalizeGameMode,
 } from './data/constants.js';
-import { CITY_ID } from './data/locations.js';
 import { getHeroNeutralImage, img } from './assets/index.js';
 import { unlockAudio } from './engine/audio.js';
-import {
-  isSaveCompatible,
-  isSaveLoadable,
-  loadAllSaveSlots,
-} from './engine/storage.js';
+import { isSaveLoadable, loadAllSaveSlots } from './engine/storage.js';
 import GameShell from './components/GameShell.jsx';
+import {
+  HERO_SLOT_ORDER,
+  getActionDockModel,
+  getModeSlotCount,
+  getSlotSummary,
+  sanitizeHeroName,
+} from './components/titleScreenState.js';
 
 const TITLE_BG = img('backgrounds/background-default.jpg');
 const BUILD_COMMIT = import.meta.env.VITE_BUILD_COMMIT || 'dev';
@@ -28,14 +28,18 @@ const BUILD_TIME = import.meta.env.VITE_BUILD_TIME || '';
 
 const EMPTY_SAVES = {
   [GAME_MODES.SOFTCORE]: {
-    [GENDER_MALE]: null,
-    [GENDER_FEMALE]: null,
+    male: null,
+    female: null,
   },
   [GAME_MODES.HARDCORE]: {
-    [GENDER_MALE]: null,
-    [GENDER_FEMALE]: null,
+    male: null,
+    female: null,
   },
 };
+
+function getModeEmoji(modeId) {
+  return modeId === GAME_MODES.HARDCORE ? '💀' : '🛡️';
+}
 
 export default function App() {
   const [inGame, setInGame] = useState(false);
@@ -44,6 +48,8 @@ export default function App() {
   const [gameMode, setGameMode] = useState(DEFAULT_GAME_MODE);
   const [selectedSave, setSelectedSave] = useState(null);
   const [savedGames, setSavedGames] = useState(EMPTY_SAVES);
+  const [overwriteModalOpen, setOverwriteModalOpen] = useState(false);
+  const [overwriteHeroName, setOverwriteHeroName] = useState(DEFAULT_NAME);
 
   const refreshSaves = () => {
     setSavedGames(loadAllSaveSlots());
@@ -53,32 +59,66 @@ export default function App() {
     refreshSaves();
   }, []);
 
-  const handleStartNew = () => {
+  useEffect(() => {
+    if (!overwriteModalOpen) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setOverwriteModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [overwriteModalOpen]);
+
+  const handleStartNew = (nameOverride) => {
+    const resolvedName = sanitizeHeroName(
+      typeof nameOverride === 'string' ? nameOverride : heroName,
+    );
     unlockAudio();
+    setOverwriteModalOpen(false);
+    setHeroName(resolvedName);
     setSelectedSave(null);
     setInGame(true);
+  };
+
+  const handleOpenOverwriteModal = () => {
+    setOverwriteHeroName(DEFAULT_NAME);
+    setOverwriteModalOpen(true);
+  };
+
+  const handleCancelOverwriteModal = () => {
+    setOverwriteModalOpen(false);
+  };
+
+  const handleConfirmOverwriteStart = (event) => {
+    event.preventDefault();
+    handleStartNew(overwriteHeroName);
   };
 
   const handleContinue = (save) => {
     if (!isSaveLoadable(save)) return;
     unlockAudio();
+    setOverwriteModalOpen(false);
     setSelectedSave(save);
     setGender(save.hero.gender);
     setGameMode(normalizeGameMode(save.gameMode));
-    setHeroName(save.hero.name || DEFAULT_NAME);
     setInGame(true);
   };
 
   const handleExitToTitle = () => {
     setInGame(false);
     setSelectedSave(null);
+    setOverwriteModalOpen(false);
     refreshSaves();
   };
 
   if (inGame) {
+    const activeHeroName = selectedSave
+      ? sanitizeHeroName(selectedSave.hero?.name)
+      : sanitizeHeroName(heroName);
     return (
       <GameShell
-        heroName={heroName.trim() || DEFAULT_NAME}
+        heroName={activeHeroName}
         gender={gender}
         gameMode={gameMode}
         savedGameState={selectedSave}
@@ -90,8 +130,7 @@ export default function App() {
   const isHardcore = isHardcoreMode(gameMode);
   const activeModeMeta = GAME_MODE_META[gameMode] || GAME_MODE_META[DEFAULT_GAME_MODE];
   const modeSaves = savedGames[gameMode] || EMPTY_SAVES[DEFAULT_GAME_MODE];
-  const selectedSlotSave = modeSaves[gender];
-  const hasSelectedSlotSave = isSaveLoadable(selectedSlotSave);
+  const dock = getActionDockModel({ gameMode, gender, savedGames });
 
   return (
     <div
@@ -101,176 +140,245 @@ export default function App() {
       <div className="game-scrim" />
 
       <main className="title-shell">
-        <header className="title-header">
-          <span className="title-kicker">ACTIVE-TIMING RPG</span>
-          <h1 className="title-heading">A React Adventure</h1>
-          <p className="title-tagline">Nail the timing. Chain combos. Break the Eclipse.</p>
-        </header>
+        <div className="title-content">
+          <header className="title-header">
+            <span className="title-kicker">ACTIVE-TIMING RPG</span>
+            <h1 className="title-heading">A React Adventure</h1>
+            <p className="title-tagline">Nail the timing. Chain combos. Break the Eclipse.</p>
+          </header>
 
-        {/* Mode & Archetype Selection */}
-        <section className="title-section">
-          <div className="title-section-head">
-            <h2 className="title-section-label">Mode &amp; Hero</h2>
-            <span className={`mode-status-pill ${isHardcore ? 'is-hardcore' : 'is-softcore'}`}>
-              {activeModeMeta.icon} {activeModeMeta.label}
-            </span>
-          </div>
+          {/* Compact Mode Switcher */}
+          <section className="title-mode-block" aria-label="Game mode selection">
+            <div className="game-mode-toggle" role="group" aria-label="Game mode">
+              {[GAME_MODES.SOFTCORE, GAME_MODES.HARDCORE].map((modeId) => {
+                const meta = GAME_MODE_META[modeId];
+                const isSelected = gameMode === modeId;
+                const slotCount = getModeSlotCount(savedGames, modeId);
+                return (
+                  <button
+                    key={modeId}
+                    type="button"
+                    className={`game-mode-btn is-${modeId} ${isSelected ? 'is-selected' : ''}`}
+                    aria-pressed={isSelected}
+                    onClick={() => {
+                      setGameMode(modeId);
+                      setOverwriteModalOpen(false);
+                    }}
+                  >
+                    <span className="game-mode-btn-title">
+                      <span aria-hidden="true">{getModeEmoji(modeId)}</span>
+                      <span>{meta.label}</span>
+                    </span>
+                    <span className="game-mode-btn-sub">
+                      ({slotCount}/2 Saved)
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
 
-          <div className="game-mode-toggle" role="group" aria-label="Game mode">
-            {[GAME_MODES.SOFTCORE, GAME_MODES.HARDCORE].map((modeId) => {
-              const meta = GAME_MODE_META[modeId];
-              const isSelected = gameMode === modeId;
-              const slotCount = [GENDER_MALE, GENDER_FEMALE].filter((cls) => (
-                isSaveLoadable(savedGames[modeId]?.[cls])
-              )).length;
-              return (
-                <button
-                  key={modeId}
-                  type="button"
-                  className={`game-mode-btn is-${modeId} ${isSelected ? 'is-selected' : ''}`}
-                  aria-pressed={isSelected}
-                  onClick={() => setGameMode(modeId)}
-                >
-                  <span className="game-mode-btn-title">
-                    <span aria-hidden="true">{meta.icon}</span>
-                    <span>{meta.label}</span>
-                  </span>
-                  <span className="game-mode-btn-sub">
-                    {slotCount}/2 saved
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+            <p className={`game-mode-note ${isHardcore ? 'is-hardcore' : 'is-softcore'}`}>
+              {activeModeMeta.tagline}
+            </p>
+          </section>
 
-          <p className={`game-mode-note ${isHardcore ? 'is-hardcore' : ''}`}>
-            {activeModeMeta.tagline}
-          </p>
-
-          <div className="archetype-grid">
-            {[GENDER_MALE, GENDER_FEMALE].map((opt) => {
+          {/* Unified Hero & Save Cards */}
+          <section className="archetype-grid" aria-label="Hero class and save selection">
+            {HERO_SLOT_ORDER.map((opt) => {
               const arch = HERO_ARCHETYPES[opt];
               const isSelected = gender === opt;
-              const slotSave = modeSaves[opt];
-              const slotLoadable = isSaveLoadable(slotSave);
+              const slotSummary = getSlotSummary(modeSaves[opt], gameMode);
               return (
                 <button
                   key={opt}
                   type="button"
+                  aria-pressed={isSelected}
                   className={`archetype-card ${isSelected ? 'is-selected' : ''} ${isHardcore ? 'is-hardcore' : ''}`}
-                  onClick={() => setGender(opt)}
+                  onClick={() => {
+                    setGender(opt);
+                    setOverwriteModalOpen(false);
+                  }}
                 >
-                  <img
-                    src={getHeroNeutralImage(opt)}
-                    alt={`${arch.title} (${opt})`}
-                    className="archetype-portrait"
-                    draggable={false}
-                  />
+                  <div className="archetype-portrait-frame">
+                    <img
+                      src={getHeroNeutralImage(opt)}
+                      alt={`${arch.title} (${opt})`}
+                      className="archetype-portrait"
+                      draggable={false}
+                    />
+                  </div>
                   <div className="archetype-meta">
                     <span className="archetype-title">
                       {arch.title}
                       {arch.roleTag ? ` · ${arch.roleTag}` : ''}
                     </span>
                     <span className="archetype-sub">{arch.summary}</span>
-                    <span className={`archetype-slot-chip ${slotLoadable ? 'has-save' : 'is-empty'}`}>
-                      {slotLoadable
-                        ? `${activeModeMeta.shortLabel} Lv ${slotSave.hero.level}`
-                        : `${activeModeMeta.shortLabel} Empty`}
+                    {slotSummary.isOccupied && (
+                      <span className="archetype-hero-name" title={slotSummary.heroName}>
+                        {slotSummary.heroName}
+                      </span>
+                    )}
+                    <span
+                      className={`archetype-slot-chip ${slotSummary.isOccupied ? 'has-save' : 'is-empty'}`}
+                    >
+                      {slotSummary.statusPillLabel}
                     </span>
                   </div>
                 </button>
               );
             })}
-          </div>
+          </section>
 
-          <label className="hero-name-field">
-            <span>Hero Name</span>
-            <input
-              type="text"
-              value={heroName}
-              maxLength={22}
-              onChange={(e) => setHeroName(e.target.value)}
-              placeholder={DEFAULT_NAME}
-            />
-          </label>
-
-          <button
-            type="button"
-            className={`rpg-btn ${isHardcore ? 'rpg-btn-hardcore' : 'rpg-btn-primary'} btn-start-game`}
-            onClick={handleStartNew}
+          {/* Context-Aware Action Dock */}
+          <section
+            className={`title-action-dock ${isHardcore ? 'is-hardcore' : 'is-softcore'}`}
+            aria-label="Expedition actions"
           >
-            {isHardcore
-              ? `💀 Start New Hardcore ${HERO_ARCHETYPES[gender].title}`
-              : '⚔ Start New Adventure'}
-          </button>
-          {hasSelectedSlotSave && (
-            <p className="title-overwrite-hint">
-              Starting new replaces your current {activeModeMeta.label} {HERO_ARCHETYPES[gender].title} save.
-            </p>
-          )}
-        </section>
+            {dock.hasSave ? (
+              <>
+                <div className={`action-dock-eyebrow ${isHardcore ? 'is-hardcore' : ''}`}>
+                  {dock.eyebrow}
+                </div>
 
-        {/* Continue Saved Game (mode-specific slots) */}
-        <section className="title-section">
-          <div className="title-section-head">
-            <h2 className="title-section-label">
-              {activeModeMeta.label} Expeditions
-            </h2>
-            <span className="title-slots-hint">4 independent slots</span>
-          </div>
-          <div className="saves-list">
-            {[GENDER_MALE, GENDER_FEMALE].map((opt) => {
-              const save = modeSaves[opt];
-              const compatible = isSaveCompatible(save);
-              const loadable = isSaveLoadable(save);
-              const arch = HERO_ARCHETYPES[opt];
-              const inActiveGauntlet = loadable && save.locationId && save.locationId !== CITY_ID;
-              return (
                 <button
-                  key={`${gameMode}-${opt}`}
                   type="button"
-                  className={`save-slot-btn ${loadable ? 'is-valid' : 'is-empty'} ${isHardcore ? 'is-hardcore' : ''}`}
-                  disabled={!loadable}
-                  onClick={() => handleContinue(save)}
+                  className={`rpg-btn title-continue-btn ${isHardcore ? 'rpg-btn-hardcore' : 'rpg-btn-primary'}`}
+                  onClick={() => handleContinue(dock.save)}
                 >
-                  <div className="save-slot-left">
-                    <strong>
-                      {save && loadable
-                        ? save.hero?.name || arch.title
-                        : `${arch.title} · ${activeModeMeta.label}`}
-                    </strong>
-                    <span>
-                      {save
-                        ? loadable
-                          ? `Level ${save.hero.level} · Act ${save.acts_progression}${inActiveGauntlet ? ' · Mid-Run' : ''}`
-                          : !compatible
-                            ? `Level ${save.hero?.level ?? '?'} (Outdated save — start fresh)`
-                            : 'Fallen hero — start a new Hardcore character'
-                        : isHardcore
-                          ? 'Empty Hardcore slot — start a new hero'
-                          : 'Empty slot'}
-                    </span>
-                  </div>
-                  {loadable && (
-                    <span className={`save-slot-go ${isHardcore ? 'is-hardcore' : ''}`}>
-                      {isHardcore ? '💀 Continue →' : 'Continue →'}
-                    </span>
-                  )}
+                  <span className="title-cta-main">
+                    <span aria-hidden="true">▶</span>
+                    <span>{dock.primaryLabel}</span>
+                  </span>
+                  <span className="title-cta-sub">{dock.primarySubLabel}</span>
                 </button>
-              );
-            })}
-          </div>
-        </section>
+
+                <div className="action-dock-secondary-group">
+                  <button
+                    type="button"
+                    className="rpg-btn title-secondary-btn"
+                    onClick={handleOpenOverwriteModal}
+                  >
+                    <span aria-hidden="true">↻</span>
+                    <span>{dock.secondaryLabel}</span>
+                  </button>
+                  <p className="title-action-footnote">{dock.secondarySubLabel}</p>
+                </div>
+              </>
+            ) : (
+              <>
+                <label className="hero-name-field">
+                  <span className="hero-name-label">Hero Name</span>
+                  <span className="hero-name-input-wrap">
+                    <input
+                      type="text"
+                      value={heroName}
+                      maxLength={22}
+                      onChange={(e) => setHeroName(e.target.value)}
+                      placeholder={DEFAULT_NAME}
+                    />
+                    <span className="hero-name-edit-icon" aria-hidden="true">✎</span>
+                  </span>
+                </label>
+
+                <button
+                  type="button"
+                  className={`rpg-btn title-start-btn ${isHardcore ? 'rpg-btn-hardcore' : 'rpg-btn-primary'}`}
+                  onClick={() => handleStartNew()}
+                >
+                  <span aria-hidden="true">{isHardcore ? '💀' : '⚔️'}</span>
+                  <span>{dock.primaryLabel}</span>
+                </button>
+
+                <p className="title-action-footnote">{dock.primarySubLabel}</p>
+              </>
+            )}
+          </section>
+        </div>
+
+        <footer
+          className="title-build-version"
+          title={BUILD_TIME ? `Build ${BUILD_COMMIT} (${BUILD_TIME})` : `Build ${BUILD_COMMIT}`}
+          aria-label={`Build version ${BUILD_COMMIT}`}
+        >
+          build {BUILD_COMMIT}
+          {BUILD_TIME ? ` · ${BUILD_TIME}` : ''}
+        </footer>
       </main>
 
-      <div
-        className="title-build-version"
-        title={BUILD_TIME ? `Build ${BUILD_COMMIT} (${BUILD_TIME})` : `Build ${BUILD_COMMIT}`}
-        aria-label={`Build version ${BUILD_COMMIT}`}
-      >
-        build {BUILD_COMMIT}
-        {BUILD_TIME ? ` · ${BUILD_TIME}` : ''}
-      </div>
+      {/* New Hero / Overwrite Confirmation Modal */}
+      {overwriteModalOpen && dock.hasSave && (
+        <div
+          className="rpg-modal-backdrop"
+          onClick={handleCancelOverwriteModal}
+          role="presentation"
+        >
+          <form
+            className={`rpg-modal title-overwrite-modal ${isHardcore ? 'is-hardcore' : ''}`}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="overwrite-modal-title"
+            onClick={(event) => event.stopPropagation()}
+            onSubmit={handleConfirmOverwriteStart}
+          >
+            <div className={`rpg-modal-header title-overwrite-header ${isHardcore ? 'is-hardcore' : ''}`}>
+              <div>
+                <span className="title-overwrite-kicker">
+                  {getModeEmoji(gameMode)} {dock.modeLabel} · {dock.classTitle}
+                </span>
+                <h2 id="overwrite-modal-title" className="rpg-modal-title">
+                  Start New Adventure?
+                </h2>
+              </div>
+              <button
+                type="button"
+                className="rpg-close-btn title-overwrite-close"
+                aria-label="Close dialog"
+                onClick={handleCancelOverwriteModal}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="rpg-modal-body title-overwrite-body">
+              <div className={`title-overwrite-warning ${isHardcore ? 'is-hardcore' : ''}`}>
+                <span aria-hidden="true">⚠️</span>
+                <span>{dock.overwriteWarning}</span>
+              </div>
+
+              <label className="hero-name-field">
+                <span className="hero-name-label">Hero Name</span>
+                <span className="hero-name-input-wrap">
+                  <input
+                    type="text"
+                    value={overwriteHeroName}
+                    maxLength={22}
+                    onChange={(e) => setOverwriteHeroName(e.target.value)}
+                    placeholder={DEFAULT_NAME}
+                    autoFocus
+                  />
+                  <span className="hero-name-edit-icon" aria-hidden="true">✎</span>
+                </span>
+              </label>
+            </div>
+
+            <div className="title-overwrite-actions">
+              <button
+                type="button"
+                className="rpg-btn rpg-btn-secondary"
+                onClick={handleCancelOverwriteModal}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className={`rpg-btn ${isHardcore ? 'rpg-btn-hardcore' : 'rpg-btn-danger'}`}
+              >
+                Start New Run
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }
