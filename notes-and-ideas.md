@@ -17,6 +17,7 @@ Rework Skills to make them more interesting/useful
 - Lifesteal: cost 15 combo points, grants lifesteal 1% for 20 seconds, excess heal generates shield 
 - No Mercy: cost 15 combo points, +10% dmg and +10% dmg taken for 20 seconds
 - skills can be activated in parallel but the same skill cannot be activated again to stack them while it is active
+  a visual indicator for active skills and cooldowns 
 Balance changes 
 - increase slow of ice by 5% 
 Animationen aufwerten? 
