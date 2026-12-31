@@ -395,7 +395,8 @@ describe('src/data helpers', () => {
       comboCost: 15,
       cooldownMs: 0,
       durationMs: 20000,
-      lifestealPct: 1,
+      lifestealRatio: 0.005,
+      lifestealPct: 0.5,
       attackSpeedBonusPct: 5,
     });
     expect(SKILLS[SKILL_NO_MERCY]).toMatchObject({

@@ -202,7 +202,7 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
       expect(skills).toContain(`${skill.name} (${skill.comboCost}x)`);
     }
     expect(skills).toContain('5s CD');
-    expect(skills).toContain('+1% Lifesteal');
+    expect(skills).toContain('+0.5% Lifesteal');
     expect(skills).toContain('+5% Speed (20s)');
     expect(skills).toContain('+10% DMG dealt/+10% taken (20s)');
 

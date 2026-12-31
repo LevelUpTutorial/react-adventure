@@ -280,7 +280,7 @@ export function buildMechanicsGuide(sources = {}) {
   );
   const bloodLifestealPct = numOr(
     bloodSkill.lifestealPct,
-    numOr(skillRules?.BLOOD_PACT_LIFESTEAL_PCT, 1),
+    numOr(skillRules?.BLOOD_PACT_LIFESTEAL_PCT, 0.5),
   );
   const bloodSpeedPct = numOr(
     bloodSkill.attackSpeedBonusPct,
