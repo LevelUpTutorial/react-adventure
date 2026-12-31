@@ -14,7 +14,8 @@ Story /** erstmal alles andere) **/ für alle akte, wie ausführlich/kurz ist si
 Tutorials 
 Rework Skills to make them more interesting/useful 
 - lifesteal statt festem heal, excess health generates shield 
-- +x dmg and +x dmg taken 
+- +x dmg and +x dmg taken
+- Goldrush: x% more item find 
 Animationen aufwerten? 
 Group battles: 
 - should some encounters have 1-3 enemies? how would that work with parry? Will the hero always attack first enemy? would make an aeo effect for fire possible to give it meaning because now ice and lightning are always better then fire 
