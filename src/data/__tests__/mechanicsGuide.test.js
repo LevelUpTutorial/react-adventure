@@ -178,9 +178,10 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     expect(fire).toContain(`+${Math.round((ENCHANTMENT_RULES.FIRE_SCORCHED_LIGHTNING_MULT - 1) * 100)}% Lightning`);
 
     const ice = findItem(tabs, 'enchant-ice').summary;
-    expect(ice).toContain(`-${ENCHANTMENT_RULES.ICE_CHILL_SLOW_PCT_PER_STACK}%`);
+    expect(ice).toContain(`-${ENCHANTMENT_RULES.ICE_CHILL_BASE_SLOW_PCT}%`);
+    expect(ice).toContain(`+${ENCHANTMENT_RULES.ICE_CHILL_SLOW_PCT_PER_STACK}%/hit`);
     expect(ice).toContain(
-      `-${ENCHANTMENT_RULES.ICE_CHILL_SLOW_PCT_PER_STACK * ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS}%`,
+      `-${ENCHANTMENT_RULES.ICE_CHILL_BASE_SLOW_PCT + (ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS - 1) * ENCHANTMENT_RULES.ICE_CHILL_SLOW_PCT_PER_STACK}%`,
     );
     expect(ice).toContain(`${ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_DURATION_SEC}s Frostbit`);
     expect(ice).toContain(`-${ENCHANTMENT_RULES.ICE_FROSTBIT_SLOW_PCT}%`);
@@ -200,6 +201,10 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     for (const skill of SKILL_LIST) {
       expect(skills).toContain(`${skill.name} (${skill.comboCost}x)`);
     }
+    expect(skills).toContain('5s CD');
+    expect(skills).toContain('+1% Lifesteal');
+    expect(skills).toContain('+5% Speed (20s)');
+    expect(skills).toContain('+10% DMG dealt/+10% taken (20s)');
 
     const antiStun = findItem(tabs, 'anti-stunlock').summary;
     expect(antiStun).toContain(`${STUN_RULES.MAX_STUNS_PER_ENCOUNTER} stuns`);
@@ -340,10 +345,39 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
           ELEMENTAL_PAYOFF_TRIGGER_STACKS: 6,
           ELEMENTAL_PAYOFF_DURATION_MS: 7000,
           ELEMENTAL_PAYOFF_DURATION_SEC: 7,
-          ICE_FROSTBIT_SLOW_PCT: 30,
+          ICE_CHILL_BASE_SLOW_PCT: 12,
+          ICE_FROSTBIT_SLOW_PCT: 35,
           ICE_FROSTBIT_LIGHTNING_MULT: 1.55,
           FIRE_SCORCHED_LIGHTNING_MULT: 1.5,
           LIGHTNING_SHOCKED_FIRE_MULT: 1.35,
+        }),
+      };
+    });
+    vi.doMock('@/data/skills.js', async (importOriginal) => {
+      const orig = await importOriginal();
+      return {
+        ...orig,
+        SKILLS: Object.freeze({
+          ...orig.SKILLS,
+          TACTICAL_SURGE: Object.freeze({
+            ...orig.SKILLS.TACTICAL_SURGE,
+            comboCost: 6,
+            cooldownMs: 7000,
+          }),
+          BLOOD_PACT: Object.freeze({
+            ...orig.SKILLS.BLOOD_PACT,
+            comboCost: 18,
+            durationMs: 25000,
+            lifestealPct: 2,
+            attackSpeedBonusPct: 8,
+          }),
+          NO_MERCY: Object.freeze({
+            ...orig.SKILLS.NO_MERCY,
+            comboCost: 16,
+            durationMs: 22000,
+            damageDealtBonusPct: 14,
+            damageTakenPenaltyPct: 12,
+          }),
         }),
       };
     });
@@ -383,13 +417,23 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
     expect(findItem(tabs, 'levelup-boons').summary).toContain('5% 6× Jackpot');
     expect(findItem(tabs, 'levelup-boons').summary).toContain('4× Empowered pillar on all 4 picks every 4 levels');
     expect(findItem(tabs, 'enchant-swap').summary).toContain('6-hit (7s)');
-    expect(findItem(tabs, 'enchant-ice').summary).toContain('7s Frostbit (-30% max slow, no freeze, and +55% Lightning');
+    expect(findItem(tabs, 'enchant-ice').summary).toContain('-12% to -27%');
+    expect(findItem(tabs, 'enchant-ice').summary).toContain('7s Frostbit (-35% max slow, no freeze, and +55% Lightning');
     expect(findItem(tabs, 'enchant-fire').summary).toContain('7s Scorched (full Burn DoT and +50% Lightning');
     expect(findItem(tabs, 'enchant-lightning').summary).toContain('7s Shocked (+35% Fire/Burn');
+    const mockedSkills = findItem(tabs, 'combo-skills').summary;
+    expect(mockedSkills).toContain('Tactical Surge (6x)');
+    expect(mockedSkills).toContain('7s CD');
+    expect(mockedSkills).toContain('Blood Pact (18x)');
+    expect(mockedSkills).toContain('+2% Lifesteal');
+    expect(mockedSkills).toContain('+8% Speed (25s)');
+    expect(mockedSkills).toContain('No Mercy (16x)');
+    expect(mockedSkills).toContain('+14% DMG dealt/+12% taken (22s)');
     expect(findItem(tabs, 'run-flow').summary).toContain('800ms');
     expect(findItem(tabs, 'act-gauntlets').summary).toContain('12 / 18');
     expect(findItem(tabs, 'act-gauntlets').summary).toContain('+35% Max HP Mini-Boss breather heal');
     expect(findItem(tabs, 'act-gauntlets').summary).toContain('Mini-Bosses Act 1 6/12, Act 2 9/18');
+    vi.doUnmock('@/data/skills.js');
   });
 
   it('handles partial or missing optional constants via safe fallbacks', () => {

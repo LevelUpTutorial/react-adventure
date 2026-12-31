@@ -18,9 +18,9 @@ import {
 import {
   ENCHANTMENT_RULES,
   ID_FIRE,
-  ID_ICE,
   ID_LIGHTNING,
   getEnchantment,
+  getIceChillSlowPctForStacks,
 } from '../data/enchantments.js';
 import { getActGauntletMeta } from '../data/encounters.js';
 import {
@@ -34,9 +34,12 @@ import {
 import { getEffectiveSkillRefund } from '../data/affixes.js';
 import {
   SKILLS,
-  SKILL_ASTRAL_OVERDRIVE,
-  SKILL_ELEMENTAL_BURST,
-  SKILL_GUARD_RECOVER,
+  SKILL_BLOOD_PACT,
+  SKILL_IDS,
+  SKILL_NO_MERCY,
+  SKILL_RULES,
+  SKILL_TACTICAL_SURGE,
+  createCleanSkillState,
 } from '../data/skills.js';
 import { computeHeroStats } from './gameStateFactory.js';
 import { rollEnemyLoot } from './loot.js';
@@ -61,6 +64,57 @@ import {
   syncActiveRun,
 } from './progression.js';
 
+export function normalizeSkillState(skills) {
+  const clean = createCleanSkillState();
+  if (!skills || typeof skills !== 'object') return clean;
+  const active = skills.active && typeof skills.active === 'object' ? skills.active : {};
+  const cooldowns = skills.cooldowns && typeof skills.cooldowns === 'object' ? skills.cooldowns : {};
+  for (const id of SKILL_IDS) {
+    const rawActive = Number(active[id]);
+    const rawCd = Number(cooldowns[id]);
+    clean.active[id] = Number.isFinite(rawActive) && rawActive > 0 ? rawActive : 0;
+    clean.cooldowns[id] = Number.isFinite(rawCd) && rawCd > 0 ? rawCd : 0;
+  }
+  return clean;
+}
+
+export function getSkillActiveRemainingMs(state, skillId) {
+  const val = Number(state?.skills?.active?.[skillId]);
+  return Number.isFinite(val) && val > 0 ? val : 0;
+}
+
+export function getSkillCooldownRemainingMs(state, skillId) {
+  const val = Number(state?.skills?.cooldowns?.[skillId]);
+  return Number.isFinite(val) && val > 0 ? val : 0;
+}
+
+export function isSkillActive(state, skillId) {
+  return getSkillActiveRemainingMs(state, skillId) > 0;
+}
+
+export function isSkillOnCooldown(state, skillId) {
+  return getSkillCooldownRemainingMs(state, skillId) > 0;
+}
+
+export function isBloodPactActive(state) {
+  return isSkillActive(state, SKILL_BLOOD_PACT);
+}
+
+export function isNoMercyActive(state) {
+  return isSkillActive(state, SKILL_NO_MERCY);
+}
+
+export function canActivateSkill(state, skillId) {
+  const skill = SKILLS[skillId];
+  if (!skill || !state?.active_enemy || !state?.hero?.isInCombat) {
+    return false;
+  }
+  if (isSkillActive(state, skillId) || isSkillOnCooldown(state, skillId)) {
+    return false;
+  }
+  return (state.attack_combo || 0) >= skill.comboCost;
+}
+
 export function getComboEscalation(combo) {
   const rawTier = Math.floor(Math.max(0, combo || 0) / TIMING.ESCALATION_STEP_COMBO);
   const damageTier = Math.min(rawTier, TIMING.MAX_ESCALATION_DMG_TIERS);
@@ -79,12 +133,129 @@ export function getComboMultiplierPercent(combo) {
   return 100 + getComboEscalation(combo).damageBonusPct;
 }
 
-export function getEffectiveAttackSpeed(baseAttackSpeed, combo, isFollowup = false) {
+export function getEffectiveAttackSpeed(
+  baseAttackSpeed,
+  combo,
+  isFollowup = false,
+  { bloodPactActive = false } = {},
+) {
   if (isFollowup) {
     return TIMING.FOLLOWUP_DURATION_MS;
   }
   const { speedMultiplier } = getComboEscalation(combo);
-  return Math.max(MIN_ATTACK_SPEED, Math.round(baseAttackSpeed / speedMultiplier));
+  const comboScaled = baseAttackSpeed / speedMultiplier;
+  const buffMult = bloodPactActive ? (1 - SKILL_RULES.BLOOD_PACT_ATTACK_SPEED_PCT / 100) : 1;
+  return Math.max(MIN_ATTACK_SPEED, Math.round(comboScaled * buffMult));
+}
+
+function preserveStrikeCooldownRatio(currentCooldown, prevSpeed, nextSpeed) {
+  if (!(prevSpeed > 0)) return nextSpeed;
+  const ratio = Math.max(0, Math.min(1, (currentCooldown || 0) / prevSpeed));
+  return Math.max(1, Math.min(nextSpeed, Math.round(ratio * nextSpeed)));
+}
+
+function applyBloodPactLifesteal({
+  currentHealth,
+  currentShield,
+  maxHealth,
+  maxShield,
+  damageDealt,
+}) {
+  if (!(damageDealt > 0)) {
+    return {
+      nextHealth: currentHealth,
+      nextShield: currentShield,
+      hpRestored: 0,
+      shieldConverted: 0,
+    };
+  }
+  const healAmount = Math.max(1, Math.round(damageDealt * SKILL_RULES.BLOOD_PACT_LIFESTEAL_RATIO));
+  const nextHealth = Math.min(maxHealth, currentHealth + healAmount);
+  const actualHpRestored = Math.max(0, nextHealth - currentHealth);
+  const excessHeal = Math.max(0, healAmount - actualHpRestored);
+  const nextShield = excessHeal > 0
+    ? Math.min(maxShield, currentShield + excessHeal)
+    : currentShield;
+  const shieldConverted = Math.max(0, nextShield - currentShield);
+  return {
+    nextHealth,
+    nextShield,
+    hpRestored: actualHpRestored,
+    shieldConverted,
+  };
+}
+
+export function advanceHeroSkillTimers(state, dtMs) {
+  if (!state?.hero?.isInCombat || !(dtMs > 0)) {
+    return { nextState: state, events: [] };
+  }
+  const prevSkills = normalizeSkillState(state.skills);
+  let hasAnyTimer = false;
+  for (const id of SKILL_IDS) {
+    if (prevSkills.active[id] > 0 || prevSkills.cooldowns[id] > 0) {
+      hasAnyTimer = true;
+      break;
+    }
+  }
+  if (!hasAnyTimer) {
+    return { nextState: state, events: [] };
+  }
+
+  const nextSkills = createCleanSkillState();
+  const events = [];
+  let bloodPactExpired = false;
+
+  for (const id of SKILL_IDS) {
+    const prevActive = prevSkills.active[id];
+    const prevCd = prevSkills.cooldowns[id];
+    const nextActive = prevActive > 0 ? Math.max(0, prevActive - dtMs) : 0;
+    const nextCd = prevCd > 0 ? Math.max(0, prevCd - dtMs) : 0;
+
+    nextSkills.active[id] = nextActive;
+    nextSkills.cooldowns[id] = nextCd;
+
+    if (prevActive > 0 && nextActive <= 0) {
+      if (id === SKILL_BLOOD_PACT) {
+        bloodPactExpired = true;
+      }
+      events.push({
+        type: 'skillExpired',
+        skillId: id,
+        skillName: SKILLS[id].name,
+      });
+    }
+    if (prevCd > 0 && nextCd <= 0) {
+      events.push({
+        type: 'skillCooldownReady',
+        skillId: id,
+        skillName: SKILLS[id].name,
+      });
+    }
+  }
+
+  let nextHero = state.hero;
+  if (bloodPactExpired && !state.followup_active) {
+    const stats = computeHeroStats(state.hero);
+    const prevSpeed = getEffectiveAttackSpeed(stats.attack_speed, state.attack_combo, false, {
+      bloodPactActive: true,
+    });
+    const nextSpeed = getEffectiveAttackSpeed(stats.attack_speed, state.attack_combo, false, {
+      bloodPactActive: false,
+    });
+    nextHero = {
+      ...state.hero,
+      attack_cooldown: preserveStrikeCooldownRatio(state.hero.attack_cooldown, prevSpeed, nextSpeed),
+    };
+  }
+
+  return {
+    nextState: {
+      ...state,
+      skills: nextSkills,
+      hero: nextHero,
+    },
+    events,
+  };
 }
 
 export function rollNextTimingCenter(prevCenter = TIMING.DEFAULT_CENTER_RATIO) {
@@ -275,21 +446,14 @@ export function getEnemyChillSlowPct(enemy) {
   if (isEnemyFrostbit(enemy)) {
     return ENCHANTMENT_RULES.ICE_FROSTBIT_SLOW_PCT;
   }
-  const stacks = Math.min(
-    ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS,
-    Math.max(0, enemy.status?.chillStacks || 0),
-  );
-  return stacks * ENCHANTMENT_RULES.ICE_CHILL_SLOW_PCT_PER_STACK;
+  return getIceChillSlowPctForStacks(enemy.status?.chillStacks || 0);
 }
 
 export function getEnemyChillCooldownMult(chillStacks = 0, isFrostbit = false) {
   const slowPct = isFrostbit
     ? ENCHANTMENT_RULES.ICE_FROSTBIT_SLOW_PCT
-    : Math.min(
-      ENCHANTMENT_RULES.ICE_FROSTBIT_SLOW_PCT,
-      Math.max(0, chillStacks || 0) * ENCHANTMENT_RULES.ICE_CHILL_SLOW_PCT_PER_STACK,
-    );
-  const slowFraction = slowPct / 100;
+    : getIceChillSlowPctForStacks(chillStacks);
+  const slowFraction = Math.min(0.85, Math.max(0, slowPct / 100));
   return 1 / (1 - slowFraction);
 }
 
@@ -677,7 +841,9 @@ function resolveEnemyDefeat(state, events) {
     };
   }
 
-  const effectiveSpeed = getEffectiveAttackSpeed(stats.attack_speed, state.attack_combo, false);
+  const effectiveSpeed = getEffectiveAttackSpeed(stats.attack_speed, state.attack_combo, false, {
+    bloodPactActive: isBloodPactActive(state),
+  });
   const prevActsProgression = state.acts_progression;
 
   let nextState = syncActiveRun(
@@ -760,7 +926,9 @@ export function resolveFollowupExpire(state) {
     return { nextState: state, events: [] };
   }
   const stats = computeHeroStats(state.hero);
-  const effectiveSpeed = getEffectiveAttackSpeed(stats.attack_speed, state.attack_combo, false);
+  const effectiveSpeed = getEffectiveAttackSpeed(stats.attack_speed, state.attack_combo, false, {
+    bloodPactActive: isBloodPactActive(state),
+  });
   const nextState = {
     ...state,
     followup_active: false,
@@ -782,7 +950,9 @@ export function resolveCounterStanceEnd(state) {
     return { nextState: state, events: [] };
   }
   const stats = computeHeroStats(state.hero);
-  const effectiveSpeed = getEffectiveAttackSpeed(stats.attack_speed, state.attack_combo, false);
+  const effectiveSpeed = getEffectiveAttackSpeed(stats.attack_speed, state.attack_combo, false, {
+    bloodPactActive: isBloodPactActive(state),
+  });
   const nextTimingCenter = state.followup_active
     ? rollNextTimingCenter(state.timing_center)
     : state.timing_center;
@@ -814,7 +984,9 @@ export function resolveHeroTimeout(state) {
   }
   if (state.active_enemy.stance_state === 'active') {
     const stats = computeHeroStats(state.hero);
-    const effectiveSpeed = getEffectiveAttackSpeed(stats.attack_speed, state.attack_combo, false);
+    const effectiveSpeed = getEffectiveAttackSpeed(stats.attack_speed, state.attack_combo, false, {
+      bloodPactActive: isBloodPactActive(state),
+    });
     return {
       nextState: {
         ...state,
@@ -836,7 +1008,9 @@ export function resolveHeroMiss(state, reason = 'timing') {
   }
   const stats = computeHeroStats(state.hero);
   const miss = applyComboMiss();
-  const effectiveSpeed = getEffectiveAttackSpeed(stats.attack_speed, miss.nextCombo, false);
+  const effectiveSpeed = getEffectiveAttackSpeed(stats.attack_speed, miss.nextCombo, false, {
+    bloodPactActive: isBloodPactActive(state),
+  });
 
   const nextState = {
     ...state,
@@ -865,11 +1039,14 @@ function resolveCounterStanceReflect(state) {
   const stats = computeHeroStats(state.hero);
   const enemy = state.active_enemy;
   const enemyPowerMult = getEnemyPowerDamageMult(getActiveRunModifiers(state));
+  const noMercyTakenMult = isNoMercyActive(state)
+    ? 1 + SKILL_RULES.NO_MERCY_DAMAGE_TAKEN_PCT / 100
+    : 1;
 
   const rawReflect = Math.round(enemy.attack * 0.72);
   const finalDamage = Math.max(
     1,
-    Math.round(rawReflect * (1 - stats.damage_reduction / 100) * enemyPowerMult),
+    Math.round(rawReflect * (1 - stats.damage_reduction / 100) * enemyPowerMult * noMercyTakenMult),
   );
 
   const currentShield = Math.max(0, state.hero.shield || 0);
@@ -879,7 +1056,9 @@ function resolveCounterStanceReflect(state) {
   const remainingHeroHp = Math.max(0, state.hero.health - hpDamage);
 
   const miss = applyComboMiss();
-  const effectiveSpeed = getEffectiveAttackSpeed(stats.attack_speed, miss.nextCombo, false);
+  const effectiveSpeed = getEffectiveAttackSpeed(stats.attack_speed, miss.nextCombo, false, {
+    bloodPactActive: isBloodPactActive(state),
+  });
 
   let nextState = {
     ...state,
@@ -933,34 +1112,28 @@ function applyHeroAttackDamageAndEffects({
   combo,
   timingMult,
   bonusCrit = 0,
-  forceCrit = false,
-  ignoreArmorShield = false,
   isPerfectHit = false,
   shatterShield = false,
-  forceStun = false,
-  applyEnchantmentOnHit = true,
   allowHeavyInterrupt = true,
-  extraChillStacks = 0,
   chillSeconds = 0,
   extraStaticStacks = 0,
   burnSeconds = 0,
-  burnStacksBonus = 0,
   staggerMs = 0,
   lightningBoltDmg = 0,
   hasActiveDisruption = false,
+  noMercyActive = false,
 }) {
-  const payoffMult = applyEnchantmentOnHit
-    ? getElementalPayoffDamageMult(enemyState, ench.id)
-    : 1;
+  const payoffMult = getElementalPayoffDamageMult(enemyState, ench.id);
   const payoffBonusApplied = payoffMult > 1;
   const payoffBonusPct = payoffBonusApplied ? Math.round((payoffMult - 1) * 100) : 0;
+  const noMercyMult = noMercyActive ? 1 + SKILL_RULES.NO_MERCY_DAMAGE_DEALT_PCT / 100 : 1;
 
   const comboPct = getComboMultiplierPercent(combo);
   const bonusDmgMult = 1 + stats.bonus_damage / 100;
-  const baseDamage = stats.attack * bonusDmgMult * (comboPct / 100) * timingMult * payoffMult;
+  const baseDamage = stats.attack * bonusDmgMult * (comboPct / 100) * timingMult * payoffMult * noMercyMult;
 
-  const effectiveCritChance = forceCrit ? 100 : Math.min(100, stats.crit_chance + bonusCrit);
-  const isCrit = forceCrit || Math.random() * 100 < effectiveCritChance;
+  const effectiveCritChance = Math.min(100, stats.crit_chance + bonusCrit);
+  const isCrit = Math.random() * 100 < effectiveCritChance;
   const unreducedDamage = Math.max(
     1,
     Math.floor(isCrit ? baseDamage * (1 + stats.crit_damage / 100) : baseDamage),
@@ -984,51 +1157,47 @@ function applyHeroAttackDamageAndEffects({
   let heavyInterrupted = false;
 
   // Armored / Shielded Archetype:
-  // - Heavy Strike / Breaker Skill shatters shield immediately.
+  // - Heavy Strike shatters shield immediately.
   // - Fire enchantment pierces 30% directly to HP & deals 75% to the shield bar.
   // - Non-Fire: 50% HP reduction until shield broken by Perfect (Gold) or Good chip.
   if ((enemy.shield || 0) > 0) {
     if (shatterShield) {
       enemy.shield = 0;
       shieldBroken = true;
-    } else if (!ignoreArmorShield) {
-      if (applyEnchantmentOnHit && ench.shieldDamageRatio > 0 && ench.shieldPierceHpRatio > 0) {
-        const fireShieldDmg = Math.max(1, Math.round(unreducedDamage * ench.shieldDamageRatio));
-        enemy.shield = Math.max(0, enemy.shield - fireShieldDmg);
-        if (enemy.shield === 0) {
-          shieldBroken = true;
-        } else {
-          finalDamage = Math.max(1, Math.round(unreducedDamage * ench.shieldPierceHpRatio));
-        }
-      } else if (isPerfectHit) {
-        const maxShield = enemy.shield_full || enemy.shield;
-        const shieldBreakDmg = Math.max(
-          Math.ceil(Number((maxShield * 0.55).toFixed(6))),
-          unreducedDamage,
-        );
-        enemy.shield = Math.max(0, enemy.shield - shieldBreakDmg);
-        if (enemy.shield === 0) {
-          shieldBroken = true;
-        } else {
-          finalDamage = Math.max(1, Math.round(unreducedDamage * ENEMY_ARCHETYPE_TIMING.ARMOR_DAMAGE_MULT));
-        }
+    } else if (ench.shieldDamageRatio > 0 && ench.shieldPierceHpRatio > 0) {
+      const fireShieldDmg = Math.max(1, Math.round(unreducedDamage * ench.shieldDamageRatio));
+      enemy.shield = Math.max(0, enemy.shield - fireShieldDmg);
+      if (enemy.shield === 0) {
+        shieldBroken = true;
       } else {
-        const chip = Math.max(1, Math.round(unreducedDamage * 0.22));
-        enemy.shield = Math.max(0, enemy.shield - chip);
-        if (enemy.shield === 0) {
-          shieldBroken = true;
-        } else {
-          finalDamage = Math.max(1, Math.round(unreducedDamage * ENEMY_ARCHETYPE_TIMING.ARMOR_DAMAGE_MULT));
-        }
+        finalDamage = Math.max(1, Math.round(unreducedDamage * ench.shieldPierceHpRatio));
+      }
+    } else if (isPerfectHit) {
+      const maxShield = enemy.shield_full || enemy.shield;
+      const shieldBreakDmg = Math.max(
+        Math.ceil(Number((maxShield * 0.55).toFixed(6))),
+        unreducedDamage,
+      );
+      enemy.shield = Math.max(0, enemy.shield - shieldBreakDmg);
+      if (enemy.shield === 0) {
+        shieldBroken = true;
+      } else {
+        finalDamage = Math.max(1, Math.round(unreducedDamage * ENEMY_ARCHETYPE_TIMING.ARMOR_DAMAGE_MULT));
+      }
+    } else {
+      const chip = Math.max(1, Math.round(unreducedDamage * 0.22));
+      enemy.shield = Math.max(0, enemy.shield - chip);
+      if (enemy.shield === 0) {
+        shieldBroken = true;
+      } else {
+        finalDamage = Math.max(1, Math.round(unreducedDamage * ENEMY_ARCHETYPE_TIMING.ARMOR_DAMAGE_MULT));
       }
     }
   }
 
   // Fire Rotation: Burn 1-4 buildup -> 5th hit triggers 6s non-refreshable Scorched (+45% Lightning dmg + full Burn DoT)
   const wasScorched = isEnemyScorched(enemy);
-  const fireBurnGain = applyEnchantmentOnHit && ench.burnMaxStacks > 0
-    ? (burnStacksBonus > 0 ? burnStacksBonus : 1)
-    : (burnSeconds > 0 ? Math.max(1, burnStacksBonus) : 0);
+  const fireBurnGain = ench.burnMaxStacks > 0 || burnSeconds > 0 ? 1 : 0;
   if (fireBurnGain > 0) {
     if (wasScorched) {
       // Non-refreshable while active: preserve remaining Scorched window & full Burn strength
@@ -1051,9 +1220,7 @@ function applyHeroAttackDamageAndEffects({
         enemy.status.scorchedRemainingMs = ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_DURATION_MS;
         appliedScorched = true;
       } else {
-        const baseBurnSec = applyEnchantmentOnHit && ench.burnDurationSec > 0
-          ? ench.burnDurationSec
-          : 0;
+        const baseBurnSec = ench.burnDurationSec > 0 ? ench.burnDurationSec : 0;
         enemy.burn_stacks = nextBurnStacks;
         enemy.burn_ticks = Math.max(enemy.burn_ticks || 0, burnSeconds, baseBurnSec);
       }
@@ -1066,11 +1233,9 @@ function applyHeroAttackDamageAndEffects({
     enemy.current_max_cd = Math.max(enemy.current_max_cd || enemy.attack_speed, enemy.attack_cooldown);
   }
 
-  // Ice Rotation: Chill 1-4 (-5%/stack up to -20%, 4s) -> 5th hit triggers 6s non-refreshable Frostbit (-25% slow cap, +45% Lightning dmg)
+  // Ice Rotation: Chill 1-4 (-10% to -25%, 4s) -> 5th hit triggers 6s non-refreshable Frostbit (-30% slow cap, +45% Lightning dmg)
   const wasFrostbit = isEnemyFrostbit(enemy);
-  const chillGain = extraChillStacks > 0
-    ? extraChillStacks
-    : (applyEnchantmentOnHit && ench.chillMaxStacks > 0 ? 1 : (chillSeconds > 0 ? 1 : 0));
+  const chillGain = ench.chillMaxStacks > 0 || chillSeconds > 0 ? 1 : 0;
   if (chillGain > 0 && !wasFrostbit) {
     const prevStacks = Math.min(ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS, Math.max(0, enemy.status.chillStacks || 0));
     const nextStacks = Math.min(ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_TRIGGER_STACKS, prevStacks + chillGain);
@@ -1092,9 +1257,7 @@ function applyHeroAttackDamageAndEffects({
       enemy.status.frostbitRemainingMs = ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_DURATION_MS;
       appliedFrostbit = true;
     } else {
-      const baseChillMs = applyEnchantmentOnHit && ench.chillDurationMs > 0
-        ? ench.chillDurationMs
-        : 0;
+      const baseChillMs = ench.chillDurationMs > 0 ? ench.chillDurationMs : 0;
       const chillAffixMs = chillSeconds > 0 ? chillSeconds * 1000 : 0;
       enemy.status.chillRemainingMs = Math.max(
         enemy.status.chillRemainingMs || 0,
@@ -1108,7 +1271,7 @@ function applyHeroAttackDamageAndEffects({
   const wasShocked = isEnemyShocked(enemy);
   const staticGain = extraStaticStacks > 0
     ? extraStaticStacks
-    : (applyEnchantmentOnHit && ench.staticMaxStacks > 0 ? 1 : 0);
+    : (ench.staticMaxStacks > 0 ? 1 : 0);
   if (staticGain > 0 && !wasShocked) {
     const prevStatic = Math.min(
       ENCHANTMENT_RULES.LIGHTNING_STATIC_MAX_STACKS,
@@ -1131,21 +1294,18 @@ function applyHeroAttackDamageAndEffects({
   const isCasterChanneling = enemy.archetype === ARCHETYPE_DISRUPTOR && Boolean(enemy.casting);
   const isHeavyChanneling = allowHeavyInterrupt && Boolean(enemy.heavy_attack_next);
   const lightningTelegraphInterrupt = Boolean(
-    applyEnchantmentOnHit
-    && ench.interruptsTelegraphs
-    && (isCasterChanneling || isHeavyChanneling),
+    ench.interruptsTelegraphs && (isCasterChanneling || isHeavyChanneling),
   );
-  const stunRequested = Boolean(forceStun || lightningTelegraphInterrupt);
 
   const stunCount = enemy.stun_count || 0;
   const stunImmuneCycles = enemy.stun_immune_cycles || 0;
   const canBeStunned = stunCount < STUN_RULES.MAX_STUNS_PER_ENCOUNTER && stunImmuneCycles <= 0;
 
-  if (stunRequested && canBeStunned) {
+  if (lightningTelegraphInterrupt && canBeStunned) {
     const drMult = Math.pow(STUN_RULES.DR_DURATION_MULT_PER_STUN, stunCount);
-    const baseBonus = forceStun ? STUN_RULES.SKILL_STUN_BONUS_MS : STUN_RULES.INTERRUPT_STUN_BONUS_MS;
     const chillMult = getEnemyChillCooldownMult(enemy.status.chillStacks || 0, isEnemyFrostbit(enemy));
-    const resetCd = Math.round(enemy.attack_speed * chillMult) + Math.round(baseBonus * drMult);
+    const resetCd = Math.round(enemy.attack_speed * chillMult)
+      + Math.round(STUN_RULES.INTERRUPT_STUN_BONUS_MS * drMult);
 
     enemy.flurry_beat = 0;
     enemy.stance_state = 'idle';
@@ -1162,7 +1322,7 @@ function applyHeroAttackDamageAndEffects({
     enemy.stun_count = stunCount + 1;
     enemy.stun_immune_cycles = STUN_RULES.IMMUNITY_TURNS_AFTER_STUN;
     appliedStun = true;
-  } else if (stunRequested) {
+  } else if (lightningTelegraphInterrupt) {
     stunResisted = true;
   }
 
@@ -1175,7 +1335,7 @@ function applyHeroAttackDamageAndEffects({
   // Armored shield mitigates Combo Lightning bolt if shield is still active; Frostbit/Scorched amplify it +45% (non-stacking)
   const lightningPayoffMult = getElementalPayoffDamageMult(enemyState, ID_LIGHTNING);
   const scaledLightningBolt = lightningBoltDmg > 0
-    ? Math.max(1, Math.round(lightningBoltDmg * lightningPayoffMult))
+    ? Math.max(1, Math.round(lightningBoltDmg * lightningPayoffMult * noMercyMult))
     : 0;
   const effectiveLightningDmg = (
     scaledLightningBolt > 0
@@ -1238,6 +1398,8 @@ export function resolveHeroStrike(state, { timingTier, isHeavy = false }) {
   const ench = getEnchantment(state.hero.current_enchantment);
   const isFollowup = Boolean(state.followup_active);
   const effectiveHeavy = Boolean(isHeavy && stats.mechanicId === 'heavy_charge' && !isFollowup);
+  const bloodPactActive = isBloodPactActive(state);
+  const noMercyActive = isNoMercyActive(state);
 
   // Lightning neutral value: Perfect Lightning strikes grant +1 bonus Combo
   const lightningComboBonus = timingTier === 'perfect' && ench.perfectComboBonus > 0
@@ -1299,6 +1461,7 @@ export function resolveHeroStrike(state, { timingTier, isHeavy = false }) {
     staggerMs,
     lightningBoltDmg: rawLightningBoltDmg,
     hasActiveDisruption: Boolean(state.disruption),
+    noMercyActive,
   });
 
   // Trigger Affix: Breaking an enemy shield grants +X Combo (preserve Lightning Perfect bonus)
@@ -1327,6 +1490,23 @@ export function resolveHeroStrike(state, { timingTier, isHeavy = false }) {
     }
   }
 
+  // Blood Pact active buff: +1% Lifesteal on hero direct strike damage; overheal converts to Shield (clamped to shield_max)
+  let bloodPactHpHealed = 0;
+  let bloodPactShieldGained = 0;
+  if (bloodPactActive) {
+    const lifesteal = applyBloodPactLifesteal({
+      currentHealth: nextHeroHealth,
+      currentShield: nextHeroShield,
+      maxHealth: stats.health_full,
+      maxShield: stats.shield_max,
+      damageDealt: finalDamage + lightningBoltDmg,
+    });
+    nextHeroHealth = lifesteal.nextHealth;
+    nextHeroShield = lifesteal.nextShield;
+    bloodPactHpHealed = lifesteal.hpRestored;
+    bloodPactShieldGained = lifesteal.shieldConverted;
+  }
+
   // Female Duelist spawns a rapid Double-Beat mini-sweet-spot after a primary Perfect strike
   const spawnFollowup = Boolean(
     !isFollowup
@@ -1342,6 +1522,7 @@ export function resolveHeroStrike(state, { timingTier, isHeavy = false }) {
     stats.attack_speed,
     comboResult.nextCombo,
     spawnFollowup,
+    { bloodPactActive },
   );
 
   const syncedState = syncActiveRun(
@@ -1381,6 +1562,8 @@ export function resolveHeroStrike(state, { timingTier, isHeavy = false }) {
       lightningBoltDmg,
       affixShieldGained,
       affixHpHealed,
+      bloodPactHpHealed,
+      bloodPactShieldGained,
       castInterrupted,
       heavyInterrupted,
       stunResisted,
@@ -1433,6 +1616,8 @@ export function resolveHeroParry(state, { inWindow }) {
   const stats = computeHeroStats(state.hero);
   const affixes = stats.affixTotals;
   const ench = getEnchantment(state.hero.current_enchantment);
+  const bloodPactActive = isBloodPactActive(state);
+  const noMercyActive = isNoMercyActive(state);
   let comboResult = applyComboHit(state);
 
   const wasTightParry = Boolean(state.parry_tight_active);
@@ -1483,6 +1668,7 @@ export function resolveHeroParry(state, { inWindow }) {
     staggerMs: affixes.parryStaggerMs,
     lightningBoltDmg: rawLightningBoltDmg,
     hasActiveDisruption: Boolean(state.disruption),
+    noMercyActive,
   });
 
   let shieldBreakComboBonus = 0;
@@ -1493,8 +1679,25 @@ export function resolveHeroParry(state, { inWindow }) {
 
   // Male Vanguard Shield Synergy: every successful Parry generates Shield points!
   const prevShield = Math.max(0, state.hero.shield || 0);
-  const nextShield = Math.min(stats.shield_max, prevShield + stats.parry_shield_gain);
+  let nextShield = Math.min(stats.shield_max, prevShield + stats.parry_shield_gain);
   const shieldGained = Math.max(0, nextShield - prevShield);
+  let nextHeroHealth = state.hero.health;
+  let bloodPactHpHealed = 0;
+  let bloodPactShieldGained = 0;
+
+  if (bloodPactActive) {
+    const lifesteal = applyBloodPactLifesteal({
+      currentHealth: nextHeroHealth,
+      currentShield: nextShield,
+      maxHealth: stats.health_full,
+      maxShield: stats.shield_max,
+      damageDealt: finalDamage + lightningBoltDmg,
+    });
+    nextHeroHealth = lifesteal.nextHealth;
+    nextShield = lifesteal.nextShield;
+    bloodPactHpHealed = lifesteal.hpRestored;
+    bloodPactShieldGained = lifesteal.shieldConverted;
+  }
 
   const counterStanceCleared = state.active_enemy.stance_state === 'active'
     && enemy.stance_state !== 'active';
@@ -1503,6 +1706,7 @@ export function resolveHeroParry(state, { inWindow }) {
     stats.attack_speed,
     comboResult.nextCombo,
     nextFollowup,
+    { bloodPactActive },
   );
   const nextHeroCooldown = counterStanceCleared
     ? effectiveSpeed
@@ -1520,6 +1724,7 @@ export function resolveHeroParry(state, { inWindow }) {
       active_enemy: enemy,
       hero: {
         ...state.hero,
+        health: nextHeroHealth,
         shield: nextShield,
         attack_cooldown: nextHeroCooldown,
       },
@@ -1552,6 +1757,8 @@ export function resolveHeroParry(state, { inWindow }) {
       tierUp: comboResult.tierUp,
       comboMilestone: comboResult.comboMilestone,
       shieldGained,
+      bloodPactHpHealed,
+      bloodPactShieldGained,
       shieldBroken,
       castInterrupted,
       heavyInterrupted,
@@ -1584,47 +1791,93 @@ export function resolveHeroParry(state, { inWindow }) {
   return { nextState, events };
 }
 
-/* Active Combo-Spending Skills (pierce Counter-Stance safely & spend Combo tactically). */
+/* Reworked Combo-Spending Skills:
+ * - TACTICAL_SURGE (5x, 5s CD): Interrupts active Caster Hex (channel + timing bar), Heavy Slam, & Counter-Stance.
+ * - BLOOD_PACT (15x, 20s active): +1% Lifesteal (overheal -> Shield) & +5% Attack Speed.
+ * - NO_MERCY (15x, 20s active): +10% Damage Dealt & +10% Damage Taken.
+ * Different skills may run in parallel; activating while active or on cooldown is strictly blocked. */
 export function resolveHeroSkill(state, skillId) {
-  const skill = SKILLS[skillId];
-  if (!skill || !state.active_enemy || !state.hero.isInCombat) {
-    return { nextState: state, events: [] };
-  }
-  if (state.attack_combo < skill.comboCost) {
+  if (!canActivateSkill(state, skillId)) {
     return { nextState: state, events: [] };
   }
 
+  const skill = SKILLS[skillId];
   const stats = computeHeroStats(state.hero);
   const affixes = stats.affixTotals;
-  const ench = getEnchantment(state.hero.current_enchantment);
   const preSpendCombo = state.attack_combo;
   const refunded = getEffectiveSkillRefund(affixes.skillRefund, skill.comboCost);
-  let remainingCombo = Math.max(0, preSpendCombo - skill.comboCost + refunded);
+  const remainingCombo = Math.max(0, preSpendCombo - skill.comboCost + refunded);
+  const nextSkills = normalizeSkillState(state.skills);
 
-  if (skillId === SKILL_GUARD_RECOVER) {
-    const healAmount = Math.max(15, Math.round(stats.health_full * 0.22));
-    const shieldAmount = Math.max(20, Math.round(stats.shield_max * 0.35));
-    const nextHealth = Math.min(stats.health_full, state.hero.health + healAmount);
-    const nextShield = Math.min(stats.shield_max, (state.hero.shield || 0) + shieldAmount);
-    const actualHealed = Math.max(0, Math.round(nextHealth - state.hero.health));
-    const actualShielded = Math.max(0, Math.round(nextShield - (state.hero.shield || 0)));
-    const nextSpeed = getEffectiveAttackSpeed(stats.attack_speed, remainingCombo, false);
+  if (skillId === SKILL_TACTICAL_SURGE) {
+    const enemy = state.active_enemy;
+    const castInterrupted = Boolean(enemy.casting);
+    const hexCleansed = Boolean(state.disruption);
+    const heavyInterrupted = Boolean(enemy.heavy_attack_next);
+    const wasActiveCounterStance = enemy.stance_state === 'active';
+    const stanceBroken = wasActiveCounterStance || enemy.stance_state === 'warn';
 
-    const nextState = syncActiveRun(
-      {
+    const interruptedTypes = [];
+    if (castInterrupted || hexCleansed) interruptedTypes.push('hex');
+    if (heavyInterrupted) interruptedTypes.push('heavy');
+    if (stanceBroken) interruptedTypes.push('stance');
+    const didInterrupt = interruptedTypes.length > 0;
+
+    nextSkills.cooldowns[SKILL_TACTICAL_SURGE] = skill.cooldownMs;
+
+    let updatedEnemy = {
+      ...enemy,
+      casting: false,
+      heavy_attack_next: false,
+      stance_state: wasActiveCounterStance ? 'active' : 'idle',
+    };
+
+    if (heavyInterrupted) {
+      const chillMult = getEnemyChillCooldownMult(
+        enemy.status?.chillStacks || 0,
+        isEnemyFrostbit(enemy),
+      );
+      const resetCd = Math.round(enemy.attack_speed * chillMult);
+      updatedEnemy = {
+        ...updatedEnemy,
+        attack_cooldown: resetCd,
+        current_max_cd: resetCd,
+      };
+    }
+
+    let nextState;
+    if (wasActiveCounterStance) {
+      const preStanceReset = {
         ...state,
         attack_combo: remainingCombo,
-        followup_active: false,
         disruption: null,
+        skills: nextSkills,
+        active_enemy: updatedEnemy,
+      };
+      nextState = resolveCounterStanceEnd(preStanceReset).nextState;
+    } else {
+      const bloodPactActive = isBloodPactActive({ skills: nextSkills });
+      const isFollowup = Boolean(state.followup_active);
+      const prevSpeed = getEffectiveAttackSpeed(stats.attack_speed, preSpendCombo, isFollowup, {
+        bloodPactActive,
+      });
+      const nextSpeed = getEffectiveAttackSpeed(stats.attack_speed, remainingCombo, isFollowup, {
+        bloodPactActive,
+      });
+      nextState = {
+        ...state,
+        attack_combo: remainingCombo,
+        disruption: null,
+        skills: nextSkills,
+        active_enemy: updatedEnemy,
         hero: {
           ...state.hero,
-          health: nextHealth,
-          shield: nextShield,
-          attack_cooldown: nextSpeed,
+          attack_cooldown: preserveStrikeCooldownRatio(state.hero.attack_cooldown, prevSpeed, nextSpeed),
         },
-      },
-      { combo: Math.max(preSpendCombo, remainingCombo) },
-    );
+      };
+    }
+
+    nextState = syncActiveRun(nextState, { combo: Math.max(preSpendCombo, remainingCombo) });
 
     return {
       nextState,
@@ -1633,191 +1886,65 @@ export function resolveHeroSkill(state, skillId) {
           type: 'heroSkill',
           skillId,
           skillName: skill.name,
-          isHeal: true,
-          healed: actualHealed,
-          shieldGained: actualShielded,
           combo: remainingCombo,
           refunded,
+          durationMs: 0,
+          cooldownMs: skill.cooldownMs,
+          didInterrupt,
+          castInterrupted,
+          hexCleansed,
+          heavyInterrupted,
+          stanceBroken,
+          interruptedTypes,
         },
       ],
     };
   }
 
-  let timingMult = 2.8;
-  let forceCrit = false;
-  let ignoreArmorShield = false;
-  let shatterShield = false;
-  let forceStun = false;
-  let applyEnchantmentOnHit = false;
-  let extraChillStacks = 0;
-  let extraStaticStacks = 0;
-  let burnSeconds = 0;
-  let burnStacksBonus = 0;
-  let clearHexAndCast = false;
+  // Timed self-buff skills: SKILL_BLOOD_PACT & SKILL_NO_MERCY (run in parallel, non-stacking)
+  const wasBloodPactActive = isBloodPactActive(state);
+  nextSkills.active[skillId] = skill.durationMs;
+  const nowBloodPactActive = isBloodPactActive({ skills: nextSkills });
 
-  if (skillId === SKILL_ELEMENTAL_BURST) {
-    applyEnchantmentOnHit = true;
-    if (ench.id === ID_FIRE) {
-      timingMult = 2.8 * 1.35;
-      burnSeconds = ENCHANTMENT_RULES.FIRE_BURN_DURATION_SEC;
-      burnStacksBonus = 2;
-    } else if (ench.id === ID_ICE) {
-      timingMult = 2.8;
-      extraChillStacks = 2;
-    } else if (ench.id === ID_LIGHTNING) {
-      timingMult = 2.8 * 1.25;
-      extraStaticStacks = 2;
-      clearHexAndCast = true;
-    } else {
-      timingMult = 3.2;
-      ignoreArmorShield = true;
-    }
-  } else if (skillId === SKILL_ASTRAL_OVERDRIVE) {
-    timingMult = 3.2;
-    forceCrit = true;
-    ignoreArmorShield = true;
-  } else {
-    // SKILL_SHATTER_STUN
-    timingMult = 2.3;
-    shatterShield = true;
-    forceStun = true;
-    clearHexAndCast = true;
-  }
-
-  const {
-    enemy: enemyAfterHit,
-    finalDamage,
-    isCrit,
-    appliedSlow,
-    appliedFrostbit,
-    appliedShocked,
-    appliedScorched,
-    payoffBonusApplied,
-    payoffBonusPct,
-    chillStacks,
-    chillSlowPct,
-    staticStacks,
-    appliedBurnStacks,
-    appliedStun,
-    stunResisted,
-    shieldBroken,
-    castInterrupted,
-    heavyInterrupted,
-    justEnraged,
-  } = applyHeroAttackDamageAndEffects({
-    stats,
-    ench,
-    enemyState: state.active_enemy,
-    combo: preSpendCombo,
-    timingMult,
-    bonusCrit: 20,
-    forceCrit,
-    ignoreArmorShield,
-    shatterShield,
-    forceStun,
-    applyEnchantmentOnHit,
-    extraChillStacks,
-    extraStaticStacks,
-    burnSeconds,
-    burnStacksBonus,
-    hasActiveDisruption: Boolean(state.disruption),
+  const isFollowup = Boolean(state.followup_active);
+  const prevSpeed = getEffectiveAttackSpeed(stats.attack_speed, preSpendCombo, isFollowup, {
+    bloodPactActive: wasBloodPactActive,
+  });
+  const nextSpeed = getEffectiveAttackSpeed(stats.attack_speed, remainingCombo, isFollowup, {
+    bloodPactActive: nowBloodPactActive,
   });
 
-  // Breaker & Stun and Lightning Elemental Surge always clear Counter-Stance and Hex channels
-  const enemy = clearHexAndCast
-    ? { ...enemyAfterHit, casting: false, stance_state: 'idle' }
-    : enemyAfterHit;
-
-  let shieldBreakComboBonus = 0;
-  let nextBestCombo = Math.max(state.best_combo || 0, remainingCombo);
-  let comboMilestone = 0;
-
-  if (shieldBroken && affixes.shieldBreakCombo > 0) {
-    shieldBreakComboBonus = affixes.shieldBreakCombo;
-    const bonusComboResult = applyComboHit(
-      {
-        ...state,
-        attack_combo: remainingCombo,
-        best_combo: nextBestCombo,
-      },
-      shieldBreakComboBonus - 1,
-    );
-    remainingCombo = bonusComboResult.nextCombo;
-    nextBestCombo = bonusComboResult.bestCombo;
-    comboMilestone = bonusComboResult.comboMilestone;
-  }
-
-  const nextSpeed = getEffectiveAttackSpeed(stats.attack_speed, remainingCombo, false);
-  const hexCleared = clearHexAndCast || castInterrupted;
-
-  const syncedState = syncActiveRun(
+  const nextState = syncActiveRun(
     {
       ...state,
       attack_combo: remainingCombo,
-      best_combo: nextBestCombo,
-      followup_active: false,
-      disruption: hexCleared ? null : state.disruption,
-      active_enemy: enemy,
+      skills: nextSkills,
       hero: {
         ...state.hero,
-        attack_cooldown: nextSpeed,
+        attack_cooldown: preserveStrikeCooldownRatio(state.hero.attack_cooldown, prevSpeed, nextSpeed),
       },
     },
     { combo: Math.max(preSpendCombo, remainingCombo) },
   );
-  const { nextState, earnedRespecPoint } = applyComboChallengeAndRespec(
-    syncedState,
-    Math.max(preSpendCombo, remainingCombo),
-  );
 
-  const events = [
-    {
-      type: 'heroSkill',
-      skillId,
-      skillName: skill.name,
-      isHeal: false,
-      damage: finalDamage,
-      isCrit,
-      shieldBroken,
-      shieldBreakComboBonus,
-      appliedStun,
-      stunResisted,
-      appliedSlow,
-      appliedFrostbit,
-      appliedShocked,
-      appliedScorched,
-      payoffBonusApplied,
-      payoffBonusPct,
-      chillStacks,
-      chillSlowPct,
-      staticStacks,
-      burnSeconds,
-      appliedBurnStacks,
-      castInterrupted: hexCleared && (Boolean(state.disruption) || Boolean(state.active_enemy.casting)),
-      heavyInterrupted,
-      justEnraged,
-      combo: remainingCombo,
-      comboMilestone,
-      refunded,
-    },
-  ];
-  if (earnedRespecPoint) {
-    events.push({
-      type: 'respecEarned',
-      combo: remainingCombo,
-      respecPoints: nextState.respecPoints,
-    });
-  }
-
-  if (enemy.health <= 0) {
-    return resolveEnemyDefeat(nextState, events);
-  }
-
-  return { nextState, events };
+  return {
+    nextState,
+    events: [
+      {
+        type: 'heroSkill',
+        skillId,
+        skillName: skill.name,
+        combo: remainingCombo,
+        refunded,
+        durationMs: skill.durationMs,
+        cooldownMs: 0,
+      },
+    ],
+  };
 }
 
-/* 1-second Burn DoT tick applied by Fire strikes (1-4 buildup, 5 during Scorched), Parry Burn affix,
- * or Fire Elemental Surge. Ignores shields, scales with stacks + Shocked (+40%), and ticks safely during Counter-Stance. */
+/* 1-second Burn DoT tick applied by Fire strikes (1-4 buildup, 5 during Scorched) or Parry Burn affix.
+ * Ignores shields, scales with stacks + Shocked (+40%) + No Mercy (+10%), and ticks safely during Counter-Stance. */
 export function resolveEnemyBurnTick(state) {
   const enemy = state.active_enemy;
   if (!enemy || !state.hero.isInCombat || (enemy.burn_ticks || 0) <= 0) {
@@ -1834,6 +1961,9 @@ export function resolveEnemyBurnTick(state) {
     );
   const shockedActive = isEnemyShocked(enemy);
   const shockedMult = shockedActive ? ENCHANTMENT_RULES.LIGHTNING_SHOCKED_FIRE_MULT : 1;
+  const noMercyMult = isNoMercyActive(state)
+    ? 1 + SKILL_RULES.NO_MERCY_DAMAGE_DEALT_PCT / 100
+    : 1;
 
   const atkPart = stats.attack
     * (1 + stats.bonus_damage / 100)
@@ -1842,7 +1972,7 @@ export function resolveEnemyBurnTick(state) {
   const hpPart = (enemy.health_full || 0)
     * ENCHANTMENT_RULES.FIRE_BURN_MAX_HP_RATIO_PER_STACK
     * stacks;
-  const burnDamage = Math.max(2, Math.round((atkPart + hpPart) * shockedMult));
+  const burnDamage = Math.max(2, Math.round((atkPart + hpPart) * shockedMult * noMercyMult));
 
   const nextTicks = Math.max(0, enemy.burn_ticks - 1);
   let updatedEnemy = {
@@ -1888,6 +2018,9 @@ export function resolveEnemyStrike(state) {
   const runModifiers = getActiveRunModifiers(state);
   const tempoSpeedMult = getEnemyTempoSpeedMult(runModifiers);
   const enemyPowerMult = getEnemyPowerDamageMult(runModifiers);
+  const noMercyTakenMult = isNoMercyActive(state)
+    ? 1 + SKILL_RULES.NO_MERCY_DAMAGE_TAKEN_PCT / 100
+    : 1;
   const isHeavySwing = Boolean(enemy.heavy_attack_next);
   const isFlurry = enemy.archetype === ARCHETYPE_FLURRY;
 
@@ -1906,7 +2039,7 @@ export function resolveEnemyStrike(state) {
   const updatedEnemy = advanceEnemySwingCycle(enemy, { tempoSpeedMult });
   const finalDamage = Math.max(
     1,
-    Math.round(rawDamage * (1 - stats.damage_reduction / 100) * enemyPowerMult),
+    Math.round(rawDamage * (1 - stats.damage_reduction / 100) * enemyPowerMult * noMercyTakenMult),
   );
 
   // Hero Shield absorbs incoming damage before HP is lost
@@ -1931,7 +2064,9 @@ export function resolveEnemyStrike(state) {
     comboReset = true;
   }
 
-  const effectiveSpeed = getEffectiveAttackSpeed(stats.attack_speed, nextCombo, false);
+  const effectiveSpeed = getEffectiveAttackSpeed(stats.attack_speed, nextCombo, false, {
+    bloodPactActive: isBloodPactActive(state),
+  });
 
   let nextState = {
     ...state,
@@ -1994,15 +2129,20 @@ export function selectHeroEnchantment(state, enchantmentId, { preserveCooldown =
     return state;
   }
 
+  const bloodPactActive = isBloodPactActive(state);
   const prevStats = computeHeroStats(state.hero);
-  const prevEffectiveSpeed = getEffectiveAttackSpeed(prevStats.attack_speed, state.attack_combo, false);
+  const prevEffectiveSpeed = getEffectiveAttackSpeed(prevStats.attack_speed, state.attack_combo, false, {
+    bloodPactActive,
+  });
 
   const updatedHero = {
     ...state.hero,
     current_enchantment: enchantmentId,
   };
   const nextStats = computeHeroStats(updatedHero);
-  const nextEffectiveSpeed = getEffectiveAttackSpeed(nextStats.attack_speed, state.attack_combo, false);
+  const nextEffectiveSpeed = getEffectiveAttackSpeed(nextStats.attack_speed, state.attack_combo, false, {
+    bloodPactActive,
+  });
 
   let nextCooldown = nextEffectiveSpeed;
   if (preserveCooldown && state.hero.isInCombat && !state.followup_active && prevEffectiveSpeed > 0) {

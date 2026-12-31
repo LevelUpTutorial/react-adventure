@@ -2,17 +2,26 @@
  * Keeps dual HP+Shield/Armor bar segmentation, center-outward status mirroring,
  * buildup vs. 6s payoff chip distinction, and inactive element corner-pip cues
  * deterministic and unit-testable across all hero/enemy combat states. */
-import { ENCHANTMENT_RULES, ID_FIRE, ID_ICE, ID_LIGHTNING } from '../data/enchantments.js';
+import {
+  ENCHANTMENT_RULES,
+  ID_FIRE,
+  ID_ICE,
+  ID_LIGHTNING,
+  getIceChillSlowPctForStacks,
+} from '../data/enchantments.js';
+import { SKILL_RULES } from '../data/skills.js';
 import { isEnemyFrostbit, isEnemyScorched, isEnemyShocked } from './combat.js';
 
 /**
  * Canonical center-outward status priority order.
  * Index 0 sits closest to the center axis; higher indices extend outward.
- * Active 6s payoffs sit ahead of 1-4 buildup chips so narrow phones always show active payoffs first.
+ * Active 6s payoffs & hero skill buffs sit ahead of 1-4 buildup chips so narrow phones always show them first.
  * Shared hero/enemy buildup statuses (armor, burn, slow) still mirror identically around center.
  */
 export const STATUS_BADGE_PRIORITY = Object.freeze([
   'armor',
+  'blood_pact',
+  'no_mercy',
   'scorched',
   'frostbit',
   'shocked',
@@ -94,6 +103,8 @@ function formatCountdownSec(ms) {
  */
 export function buildMirroredStatusBadges({
   heroShield = 0,
+  heroBloodPactRemainingMs = 0,
+  heroNoMercyRemainingMs = 0,
   heroBurnStacks = 0,
   heroBurnTicks = 0,
   heroSlowPct = 0,
@@ -127,6 +138,37 @@ export function buildMirroredStatusBadges({
       hasShieldIcon: true,
       isPayoff: false,
       title: `Active Hero Shield: absorbs ${cleanHeroShield} incoming damage`,
+    });
+  }
+
+  // 1b. Hero Active Timed Combo Skill Buffs (Blood Pact & No Mercy)
+  const cleanBloodPactMs = Math.max(0, Number(heroBloodPactRemainingMs) || 0);
+  if (cleanBloodPactMs > 0) {
+    const secLabel = formatCountdownSec(cleanBloodPactMs);
+    heroCenterOut.push({
+      id: 'hero-blood-pact',
+      type: 'blood_pact',
+      variant: 'chip-skill-buff chip-blood-pact',
+      text: `🩸 BLOOD ${secLabel}`,
+      hasShieldIcon: false,
+      isPayoff: false,
+      isSkillBuff: true,
+      title: `Blood Pact (${secLabel}): +${SKILL_RULES.BLOOD_PACT_LIFESTEAL_PCT}% Lifesteal (overheal to Shield) & +${SKILL_RULES.BLOOD_PACT_ATTACK_SPEED_PCT}% Attack Speed`,
+    });
+  }
+
+  const cleanNoMercyMs = Math.max(0, Number(heroNoMercyRemainingMs) || 0);
+  if (cleanNoMercyMs > 0) {
+    const secLabel = formatCountdownSec(cleanNoMercyMs);
+    heroCenterOut.push({
+      id: 'hero-no-mercy',
+      type: 'no_mercy',
+      variant: 'chip-skill-buff chip-no-mercy',
+      text: `💥 MERCY ${secLabel}`,
+      hasShieldIcon: false,
+      isPayoff: false,
+      isSkillBuff: true,
+      title: `No Mercy (${secLabel}): +${SKILL_RULES.NO_MERCY_DAMAGE_DEALT_PCT}% Damage Dealt & +${SKILL_RULES.NO_MERCY_DAMAGE_TAKEN_PCT}% Damage Taken`,
     });
   }
 
@@ -188,7 +230,7 @@ export function buildMirroredStatusBadges({
     });
   }
 
-  // 3. Ice: Chill buildup (1-4x, -5% to -20%) vs Frostbit 6s payoff (-25% slow cap)
+  // 3. Ice: Chill buildup (1-4x, -10% to -25%) vs Frostbit 6s payoff (-30% slow cap)
   const cleanHeroSlowPct = Math.max(0, Math.round(heroSlowPct || 0));
   if (cleanHeroSlowPct > 0) {
     heroCenterOut.push({
@@ -207,7 +249,7 @@ export function buildMirroredStatusBadges({
     ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS,
     Math.max(0, Math.round(enemyChillStacks || 0)),
   );
-  const chillPct = cleanChillStacks * ENCHANTMENT_RULES.ICE_CHILL_SLOW_PCT_PER_STACK;
+  const chillPct = getIceChillSlowPctForStacks(cleanChillStacks);
 
   if (cleanFrostbitMs > 0) {
     const secLabel = formatCountdownSec(cleanFrostbitMs);

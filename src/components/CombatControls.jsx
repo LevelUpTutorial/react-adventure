@@ -4,13 +4,23 @@
  *   2. Utility Row: [🔥 | ❄️ | ⚡] Enchantment Switcher · [City] · [✨ Skills {combo}x]
  *   3. Tall Primary Touch Action Row: [STRIKE] · [COUNTER]
  *   4. Bottom XP Progress Strip */
-import { useCallback, useLayoutEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import PropTypes from 'prop-types';
 import { STUN_RULES, isHardcoreMode } from '../data/constants.js';
 import { COMBAT_ENCHANTMENT_LIST, getEnchantment, normalizeCombatEnchantment } from '../data/enchantments.js';
 import { ARCHETYPE_FLURRY, ENEMY_ARCHETYPE_TIMING } from '../data/enemyArchetypes.js';
-import { SKILL_LIST } from '../data/skills.js';
-import { getComboEscalation, getEnemyChillCooldownMult, isEnemyFrostbit } from '../engine/combat.js';
+import {
+  SKILL_BLOOD_PACT,
+  SKILL_LIST,
+  SKILL_NO_MERCY,
+  SKILLS,
+} from '../data/skills.js';
+import {
+  canActivateSkill,
+  getComboEscalation,
+  getEnemyChillCooldownMult,
+  isEnemyFrostbit,
+} from '../engine/combat.js';
 import { getReadyPayoffElements } from '../engine/combatHud.js';
 import ClashTimingBar from './ClashTimingBar.jsx';
 import ShieldIcon from './ShieldIcon.jsx';
@@ -33,6 +43,8 @@ export default function CombatControls({
   enemyCooldownRef,
   parryLockoutRef,
   chargeStartRef,
+  skillActiveRefs = null,
+  skillCooldownRefs = null,
   isPaused,
   comboMilestoneFx = null,
   onParryStateChange,
@@ -50,6 +62,8 @@ export default function CombatControls({
   const counterBtnRef = useRef(null);
   const counterSubRef = useRef(null);
   const skillsBtnRef = useRef(null);
+  const skillsCdBarRef = useRef(null);
+  const skillsCdTagRef = useRef(null);
 
   const enemy = gameState.active_enemy;
   const combo = Math.max(0, Math.floor(gameState.attack_combo || 0));
@@ -57,7 +71,14 @@ export default function CombatControls({
   const comboHeatTier = combo >= 25 ? 'blazing' : combo >= 10 ? 'hot' : combo >= 5 ? 'warm' : 'cool';
   const activeEnchantId = normalizeCombatEnchantment(gameState.hero.current_enchantment);
   const ench = getEnchantment(activeEnchantId);
-  const readySkillsCount = SKILL_LIST.filter((s) => combo >= s.comboCost).length;
+  const bloodPactRemainingMs = gameState.skills?.active?.[SKILL_BLOOD_PACT] || 0;
+  const noMercyRemainingMs = gameState.skills?.active?.[SKILL_NO_MERCY] || 0;
+  const isBloodPactActive = bloodPactRemainingMs > 0;
+  const isNoMercyActive = noMercyRemainingMs > 0;
+  const hasAnySkillCooldown = SKILL_LIST.some(
+    (s) => (gameState.skills?.cooldowns?.[s.id] || 0) > 0,
+  );
+  const readySkillsCount = SKILL_LIST.filter((s) => canActivateSkill(gameState, s.id)).length;
   const xpPct = Math.max(0, Math.min(100, (gameState.hero.xp / gameState.hero.xp_to_levelup) * 100));
   const isCombatActive = Boolean(gameState.hero.isInCombat && enemy && !isPaused);
   const isHeavyClass = heroStats.mechanicId === 'heavy_charge';
@@ -93,6 +114,54 @@ export default function CombatControls({
   const flurryGapMs = Math.round(
     ENEMY_ARCHETYPE_TIMING.FLURRY_GAP_MS * getEnemyChillCooldownMult(chillStacks, isFrostbit),
   );
+
+  // Smooth 60fps sweeping cooldown indicator on the [Skills] button without React re-renders
+  useEffect(() => {
+    const syncCooldownDom = () => {
+      const cdMap = skillCooldownRefs?.current || gameState.skills?.cooldowns || {};
+      let maxRatio = 0;
+      let maxRemainingMs = 0;
+      for (const s of SKILL_LIST) {
+        const rem = Math.max(0, Number(cdMap[s.id]) || 0);
+        if (rem > 0) {
+          const total = SKILLS[s.id]?.cooldownMs || 1;
+          const ratio = Math.max(0, Math.min(1, rem / total));
+          if (ratio > maxRatio) maxRatio = ratio;
+          if (rem > maxRemainingMs) maxRemainingMs = rem;
+        }
+      }
+
+      if (skillsCdBarRef.current) {
+        skillsCdBarRef.current.style.transform = `scaleX(${maxRatio})`;
+        skillsCdBarRef.current.style.opacity = maxRatio > 0 ? '1' : '0';
+      }
+      if (skillsCdTagRef.current) {
+        if (maxRemainingMs > 0) {
+          skillsCdTagRef.current.textContent = `⏳${Math.max(0.1, maxRemainingMs / 1000).toFixed(1)}s`;
+          skillsCdTagRef.current.style.opacity = '1';
+        } else {
+          skillsCdTagRef.current.textContent = '';
+          skillsCdTagRef.current.style.opacity = '0';
+        }
+      }
+    };
+
+    syncCooldownDom();
+
+    if (!hasAnySkillCooldown || !isCombatActive) {
+      return undefined;
+    }
+
+    let rafId = null;
+    const tick = () => {
+      syncCooldownDom();
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
+  }, [gameState.skills?.cooldowns, hasAnySkillCooldown, isCombatActive, skillActiveRefs, skillCooldownRefs]);
 
   const milestoneId = comboMilestoneFx?.id || 0;
   useLayoutEffect(() => {
@@ -180,6 +249,16 @@ export default function CombatControls({
     onCounter();
   };
 
+  const skillsBtnClasses = [
+    'btn-utility',
+    'btn-skills',
+    readySkillsCount > 0 ? 'is-ready' : '',
+    isBloodPactActive || isNoMercyActive ? 'has-active-buff' : '',
+    hasAnySkillCooldown ? 'has-cooldown' : '',
+    `heat-${comboHeatTier}`,
+    milestoneClass,
+  ].filter(Boolean).join(' ');
+
   return (
     <div className="combat-dock" onContextMenu={(e) => e.preventDefault()}>
       {/* 1. Mirrored Status Badge Row + Split Clash Timing Bar */}
@@ -202,6 +281,8 @@ export default function CombatControls({
         isParryTight={isParryTight}
         parryLockoutRef={parryLockoutRef}
         heroShield={heroShield}
+        heroBloodPactRemainingMs={bloodPactRemainingMs}
+        heroNoMercyRemainingMs={noMercyRemainingMs}
         heroBurnStacks={heroBurnStacks}
         heroBurnTicks={heroBurnTicks}
         heroSlowPct={heroSlowPct}
@@ -290,14 +371,22 @@ export default function CombatControls({
         <button
           ref={skillsBtnRef}
           type="button"
-          className={`btn-utility btn-skills ${readySkillsCount > 0 ? 'is-ready' : ''} heat-${comboHeatTier} ${milestoneClass}`}
+          className={skillsBtnClasses}
           title={damageBonusPct > 0
-            ? `Combo ${combo}x (+${damageBonusPct}% DMG) · Tap to spend Combo on Skills`
-            : `Combo ${combo}x · Build 5x Combo to unlock Skills`}
+            ? `Combo ${combo}x (+${damageBonusPct}% DMG) · Tap to open Combo Skills`
+            : `Combo ${combo}x · Build 5x Combo for Tactical Surge or 15x for Stances`}
           onClick={onOpenSkills}
         >
+          <span ref={skillsCdTagRef} className="skills-btn-cd-tag" aria-hidden="true" />
+          {(isBloodPactActive || isNoMercyActive) && (
+            <span className="skills-btn-pips" aria-hidden="true">
+              {isBloodPactActive && <span className="skills-btn-pip is-blood" />}
+              {isNoMercyActive && <span className="skills-btn-pip is-mercy" />}
+            </span>
+          )}
           <span className="btn-skills-label">✨ Skills</span>{' '}
           <span className="skills-combo-count">{combo}x</span>
+          <span ref={skillsCdBarRef} className="skills-btn-cd-bar" aria-hidden="true" />
         </button>
       </div>
 
@@ -368,6 +457,8 @@ CombatControls.propTypes = {
   enemyCooldownRef: PropTypes.shape({ current: PropTypes.number }).isRequired,
   parryLockoutRef: PropTypes.shape({ current: PropTypes.number }),
   chargeStartRef: PropTypes.shape({ current: PropTypes.number }),
+  skillActiveRefs: PropTypes.shape({ current: PropTypes.object }),
+  skillCooldownRefs: PropTypes.shape({ current: PropTypes.object }),
   isPaused: PropTypes.bool.isRequired,
   comboMilestoneFx: PropTypes.shape({
     id: PropTypes.number.isRequired,

@@ -15,6 +15,7 @@ import { ENCHANTMENT_LIST } from '../data/enchantments.js';
 import { getEnemyImage } from '../data/enemies.js';
 import { getEnemyArchetype } from '../data/enemyArchetypes.js';
 import { RARITY_META } from '../data/items.js';
+import { SKILL_BLOOD_PACT, SKILL_NO_MERCY } from '../data/skills.js';
 import { computeDualBarSegments } from '../engine/combatHud.js';
 import ShieldIcon from './ShieldIcon.jsx';
 
@@ -76,24 +77,24 @@ function renderBurstAccent(variant) {
       </>
     );
   }
-  if (variant === 'skill-astral') {
+  if (variant === 'skill-surge') {
     return (
       <>
-        <span className="slash-arc slash-primary" />
-        <span className="slash-arc slash-cross" />
+        <span className="surge-ring-secondary" />
+        {RADIAL_SPARKS.map((s) => (
+          <span key={s.id} className="radial-spark surge-spark" style={{ '--spark-angle': s.angle }} />
+        ))}
       </>
     );
+  }
+  if (variant === 'skill-blood' || variant === 'skill-mercy') {
+    return <span className={`skill-buff-ring ${variant === 'skill-blood' ? 'is-blood' : 'is-mercy'}`} />;
   }
   if (
     variant === 'perfect'
     || variant === 'crit'
     || variant === 'heavy'
     || variant === 'counter'
-    || variant === 'skill-fire'
-    || variant === 'skill-ice'
-    || variant === 'skill-lightning'
-    || variant === 'skill-kinetic'
-    || variant === 'skill-shatter'
   ) {
     return <span className="slash-arc" />;
   }
@@ -168,6 +169,9 @@ export default function CombatArena({
   const heroBursts = fx.bursts.filter((b) => b.target === 'hero');
   const enemyBursts = fx.bursts.filter((b) => b.target === 'enemy');
 
+  const isBloodPactActive = (gameState.skills?.active?.[SKILL_BLOOD_PACT] || 0) > 0;
+  const isNoMercyActive = (gameState.skills?.active?.[SKILL_NO_MERCY] || 0) > 0;
+
   const shakeClass = fx.screenShake ? `shake-${fx.screenShake.intensity}` : '';
 
   const enemyStateClasses = [
@@ -187,7 +191,7 @@ export default function CombatArena({
         </div>
 
         <div
-          className="hp-bar-track"
+          className={`hp-bar-track ${isBloodPactActive ? 'is-blood-pact' : ''}`}
           title={heroShield > 0
             ? `HP ${heroHp}/${heroStats.health_full} + ${heroShield} Shield`
             : `HP ${heroHp}/${heroStats.health_full}`}
@@ -198,6 +202,9 @@ export default function CombatArena({
               <div className="hp-bar-shield-fill hero-shield" style={{ width: `${heroBar.shieldPct}%` }} />
             )}
           </div>
+          {isBloodPactActive && (
+            <span className="hp-bar-blood-sheen" aria-hidden="true" />
+          )}
           <span className="hp-bar-text">
             <span>{heroHp}/{heroStats.health_full}</span>
             {heroShield > 0 && (
@@ -213,6 +220,14 @@ export default function CombatArena({
 
         <div className="fighter-stage hero-stage">
           <div className="hero-portrait-wrap">
+            {/* Dedicated GPU skill buff aura layers (stackable, pointer-events: none) */}
+            {isBloodPactActive && (
+              <span className="hero-skill-aura aura-blood-pact" aria-hidden="true" />
+            )}
+            {isNoMercyActive && (
+              <span className="hero-skill-aura aura-no-mercy" aria-hidden="true" />
+            )}
+
             <div
               ref={heroMotionRef}
               className={`fighter-motion hero-motion ${fx.heroAnim ? `anim-${fx.heroAnim.type}` : ''}`}

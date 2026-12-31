@@ -19,16 +19,30 @@ export const ENCHANTMENT_RULES = Object.freeze({
   FIRE_BURN_ATK_RATIO_PER_STACK: 0.24,
   FIRE_BURN_MAX_HP_RATIO_PER_STACK: 0.004,
   FIRE_SCORCHED_LIGHTNING_MULT: 1.45,
+  ICE_CHILL_BASE_SLOW_PCT: 10,
   ICE_CHILL_SLOW_PCT_PER_STACK: 5,
   ICE_CHILL_MAX_STACKS: 4,
   ICE_CHILL_DURATION_MS: 4000,
-  ICE_FROSTBIT_SLOW_PCT: 25,
+  ICE_FROSTBIT_SLOW_PCT: 30,
   ICE_FROSTBIT_LIGHTNING_MULT: 1.45,
   LIGHTNING_STATIC_MAX_STACKS: 4,
   LIGHTNING_SHOCKED_FIRE_MULT: 1.40,
   LIGHTNING_ATTACK_SPEED_BONUS_MS: 150,
   LIGHTNING_PERFECT_COMBO_BONUS: 1,
 });
+
+export function getIceChillSlowPctForStacks(stacks, rules = ENCHANTMENT_RULES) {
+  const maxStacks = rules?.ICE_CHILL_MAX_STACKS ?? ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS;
+  const clamped = Math.min(maxStacks, Math.max(0, Math.floor(Number(stacks) || 0)));
+  if (clamped <= 0) return 0;
+  const basePct = rules?.ICE_CHILL_BASE_SLOW_PCT ?? ENCHANTMENT_RULES.ICE_CHILL_BASE_SLOW_PCT;
+  const stepPct = rules?.ICE_CHILL_SLOW_PCT_PER_STACK ?? ENCHANTMENT_RULES.ICE_CHILL_SLOW_PCT_PER_STACK;
+  const capPct = rules?.ICE_FROSTBIT_SLOW_PCT ?? ENCHANTMENT_RULES.ICE_FROSTBIT_SLOW_PCT;
+  return Math.min(capPct, basePct + (clamped - 1) * stepPct);
+}
+
+const ICE_CHILL_MAX_BUILDUP_SLOW_PCT = getIceChillSlowPctForStacks(ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS);
+const ICE_FROSTBIT_LIGHTNING_BONUS_PCT = Math.round((ENCHANTMENT_RULES.ICE_FROSTBIT_LIGHTNING_MULT - 1) * 100);
 
 export const ENCHANTMENTS = Object.freeze({
   [ID_NONE]: Object.freeze({
@@ -46,6 +60,7 @@ export const ENCHANTMENTS = Object.freeze({
     burnMaxStacks: 0,
     burnDurationSec: 0,
     scorchedLightningMult: 1,
+    chillBaseSlowPct: 0,
     chillSlowPctPerStack: 0,
     chillMaxStacks: 0,
     chillDurationMs: 0,
@@ -75,6 +90,7 @@ export const ENCHANTMENTS = Object.freeze({
     burnMaxStacks: ENCHANTMENT_RULES.FIRE_BURN_MAX_STACKS,
     burnDurationSec: ENCHANTMENT_RULES.FIRE_BURN_DURATION_SEC,
     scorchedLightningMult: ENCHANTMENT_RULES.FIRE_SCORCHED_LIGHTNING_MULT,
+    chillBaseSlowPct: 0,
     chillSlowPctPerStack: 0,
     chillMaxStacks: 0,
     chillDurationMs: 0,
@@ -93,7 +109,7 @@ export const ENCHANTMENTS = Object.freeze({
     id: ID_ICE,
     label: 'Ice',
     icon: '❄️',
-    shortDesc: 'Chill -5%/hit (max -20%) → 5th Frostbit (6s, -25% Slow, +45% Lightning Dmg)',
+    shortDesc: `Chill -${ENCHANTMENT_RULES.ICE_CHILL_BASE_SLOW_PCT}% to -${ICE_CHILL_MAX_BUILDUP_SLOW_PCT}% (+${ENCHANTMENT_RULES.ICE_CHILL_SLOW_PCT_PER_STACK}%/hit) → ${ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_TRIGGER_STACKS}th Frostbit (${ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_DURATION_SEC}s, -${ENCHANTMENT_RULES.ICE_FROSTBIT_SLOW_PCT}% Slow, +${ICE_FROSTBIT_LIGHTNING_BONUS_PCT}% Lightning Dmg)`,
     accent: '#38bdf8',
     critDamage: 0,
     reflectDamage: 0,
@@ -104,6 +120,7 @@ export const ENCHANTMENTS = Object.freeze({
     burnMaxStacks: 0,
     burnDurationSec: 0,
     scorchedLightningMult: 1,
+    chillBaseSlowPct: ENCHANTMENT_RULES.ICE_CHILL_BASE_SLOW_PCT,
     chillSlowPctPerStack: ENCHANTMENT_RULES.ICE_CHILL_SLOW_PCT_PER_STACK,
     chillMaxStacks: ENCHANTMENT_RULES.ICE_CHILL_MAX_STACKS,
     chillDurationMs: ENCHANTMENT_RULES.ICE_CHILL_DURATION_MS,
@@ -133,6 +150,7 @@ export const ENCHANTMENTS = Object.freeze({
     burnMaxStacks: 0,
     burnDurationSec: 0,
     scorchedLightningMult: 1,
+    chillBaseSlowPct: 0,
     chillSlowPctPerStack: 0,
     chillMaxStacks: 0,
     chillDurationMs: 0,

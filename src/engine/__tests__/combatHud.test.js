@@ -129,8 +129,35 @@ describe('buildMirroredStatusBadges', () => {
     // Enemy reads center -> right: [armor, burn, slow]
     expect(enemyBadges.map((b) => b.type)).toEqual(['armor', 'burn', 'slow']);
     expect(heroBadges.map((b) => b.type).reverse()).toEqual(enemyBadges.map((b) => b.type));
-    expect(enemyBadges.find((b) => b.type === 'slow').text).toBe('❄️ CHILL -10%');
+    expect(enemyBadges.find((b) => b.type === 'slow').text).toBe('❄️ CHILL -15%');
     expect(enemyBadges.find((b) => b.type === 'burn').text).toBe('🔥 BURN ×4');
+  });
+
+  it('surfaces Blood Pact and No Mercy active hero buff chips cleanly inside the mirrored status rail', () => {
+    const { heroBadges, enemyBadges } = buildMirroredStatusBadges({
+      heroShield: 90,
+      heroBloodPactRemainingMs: 14200,
+      heroNoMercyRemainingMs: 8400,
+      heroDisruption: 'shrink',
+    });
+
+    expect(enemyBadges).toEqual([]);
+    // Hero reads left -> center: [hex, no_mercy, blood_pact, armor] (reversed from canonical priority)
+    expect(heroBadges.map((b) => b.type)).toEqual(['hex', 'no_mercy', 'blood_pact', 'armor']);
+
+    const blood = heroBadges.find((b) => b.type === 'blood_pact');
+    expect(blood.text).toBe('🩸 BLOOD 15s');
+    expect(blood.variant).toContain('chip-skill-buff');
+    expect(blood.variant).toContain('chip-blood-pact');
+
+    const mercy = heroBadges.find((b) => b.type === 'no_mercy');
+    expect(mercy.text).toBe('💥 MERCY 9s');
+    expect(mercy.variant).toContain('chip-skill-buff');
+    expect(mercy.variant).toContain('chip-no-mercy');
+
+    for (const badge of heroBadges) {
+      expect(STATUS_BADGE_PRIORITY).toContain(badge.type);
+    }
   });
 
   it('uses identical blue armor chip styling and numeric-only text without the word ARMOR on both sides', () => {
@@ -212,7 +239,7 @@ describe('buildMirroredStatusBadges', () => {
     expect(shockedBadges[0].variant).toContain('chip-shocked');
     expect(shockedBadges[0].text).toBe('⚡ SHOCKED 3s');
     expect(shockedBadges[1].text).toBe('🔥 BURN ×2');
-    expect(shockedBadges[2].text).toBe('❄️ CHILL -15%');
+    expect(shockedBadges[2].text).toBe('❄️ CHILL -20%');
 
     // Every emitted badge type exists in canonical STATUS_BADGE_PRIORITY and contains NO arrow cue
     for (const badge of [...heroBadges, ...enemyBadges, ...shockedBadges]) {

@@ -11,6 +11,7 @@ import {
 } from '../data/constants.js';
 import { ENCHANTMENT_RULES, normalizeCombatEnchantment } from '../data/enchantments.js';
 import { getActGauntletMeta } from '../data/encounters.js';
+import { SKILL_LIST, createCleanSkillState } from '../data/skills.js';
 import { computeHeroStats } from './gameStateFactory.js';
 import {
   evaluateRunModifiers,
@@ -170,6 +171,26 @@ export function migrateGameState(saved) {
   const savedModifierPreset = normalizeModifiers(saved.savedModifierPreset);
   const challenges = normalizeChallenges(saved.challenges, saved.acts_progression);
 
+  const cleanSkills = createCleanSkillState();
+  const savedActiveSkills = saved.skills?.active && typeof saved.skills.active === 'object'
+    ? saved.skills.active
+    : {};
+  const savedCooldownSkills = saved.skills?.cooldowns && typeof saved.skills.cooldowns === 'object'
+    ? saved.skills.cooldowns
+    : {};
+  for (const skill of SKILL_LIST) {
+    const rawActive = Number(savedActiveSkills[skill.id]);
+    const rawCd = Number(savedCooldownSkills[skill.id]);
+    const maxDuration = Math.max(0, skill.durationMs || 0);
+    const maxCd = Math.max(0, skill.cooldownMs || 0);
+    cleanSkills.active[skill.id] = Number.isFinite(rawActive) && rawActive > 0
+      ? Math.min(maxDuration, Math.max(0, Math.round(rawActive)))
+      : 0;
+    cleanSkills.cooldowns[skill.id] = Number.isFinite(rawCd) && rawCd > 0
+      ? Math.min(maxCd, Math.max(0, Math.round(rawCd)))
+      : 0;
+  }
+
   const cleanedSaved = { ...saved };
   delete cleanedSaved.combo_shield;
   delete cleanedSaved.shield_charge;
@@ -177,6 +198,7 @@ export function migrateGameState(saved) {
   return {
     ...cleanedSaved,
     gameMode,
+    skills: cleanSkills,
     normalEssence,
     legendaryEssence,
     respecPoints,

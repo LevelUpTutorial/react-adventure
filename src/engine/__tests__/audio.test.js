@@ -3,10 +3,9 @@ import { LOW_HP_THRESHOLD_RATIO, RUN_OUTCOMES, SAVE_COMPATIBILITY } from '@/data
 import { ID_FIRE, ID_ICE, ID_LIGHTNING, ID_NONE } from '@/data/enchantments.js';
 import { CITY_ID } from '@/data/locations.js';
 import {
-  SKILL_ASTRAL_OVERDRIVE,
-  SKILL_ELEMENTAL_BURST,
-  SKILL_GUARD_RECOVER,
-  SKILL_SHATTER_STUN,
+  SKILL_BLOOD_PACT,
+  SKILL_NO_MERCY,
+  SKILL_TACTICAL_SURGE,
 } from '@/data/skills.js';
 import { AUDIO_PREFS_STORAGE_KEY } from '@/engine/storage.js';
 
@@ -739,14 +738,29 @@ describe('procedural Web Audio engine & multi-voice fantasy sequencer (src/engin
     audio.playEnchantmentSwapFeedback(ID_LIGHTNING);
     audio.playEnchantmentSwapFeedback(ID_NONE);
 
-    // Skills (all 4 + elemental variants)
-    audio.playSkillFeedback(true, { skillId: SKILL_GUARD_RECOVER });
-    audio.playSkillFeedback(false, { skillId: SKILL_ASTRAL_OVERDRIVE });
-    audio.playSkillFeedback(false, { skillId: SKILL_SHATTER_STUN });
-    audio.playSkillFeedback(false, { skillId: SKILL_ELEMENTAL_BURST, enchantmentId: ID_FIRE });
-    audio.playSkillFeedback(false, { skillId: SKILL_ELEMENTAL_BURST, enchantmentId: ID_ICE });
-    audio.playSkillFeedback(false, { skillId: SKILL_ELEMENTAL_BURST, enchantmentId: ID_LIGHTNING });
-    audio.playSkillFeedback(false, { skillId: SKILL_ELEMENTAL_BURST, enchantmentId: ID_NONE });
+    // Skills: distinct procedural Web Audio cues for Tactical Surge, Blood Pact, and No Mercy
+    const oscBeforeSurge = ctx._oscillators.length;
+    audio.playSkillFeedback(false, { skillId: SKILL_TACTICAL_SURGE, didInterrupt: false });
+    const surgeOscs = ctx._oscillators.length - oscBeforeSurge;
+    expect(surgeOscs).toBeGreaterThanOrEqual(2);
+
+    const oscBeforeSurgeInt = ctx._oscillators.length;
+    audio.playSkillFeedback(false, { skillId: SKILL_TACTICAL_SURGE, didInterrupt: true });
+    const surgeIntOscs = ctx._oscillators.length - oscBeforeSurgeInt;
+    expect(surgeIntOscs).toBeGreaterThan(surgeOscs);
+
+    const oscBeforeBlood = ctx._oscillators.length;
+    audio.playSkillFeedback(true, { skillId: SKILL_BLOOD_PACT });
+    expect(ctx._oscillators.length - oscBeforeBlood).toBeGreaterThanOrEqual(3);
+
+    const oscBeforeMercy = ctx._oscillators.length;
+    audio.playSkillFeedback(false, { skillId: SKILL_NO_MERCY });
+    expect(ctx._oscillators.length - oscBeforeMercy).toBeGreaterThanOrEqual(3);
+
+    // Fallback unknown skill id still synthesizes safely
+    const oscBeforeUnknownSkill = ctx._oscillators.length;
+    audio.playSkillFeedback(false, { skillId: 'UNKNOWN_SKILL' });
+    expect(ctx._oscillators.length - oscBeforeUnknownSkill).toBeGreaterThanOrEqual(1);
 
     // Combo milestones 15x, 25x, 50x + sub-15 no-op
     const oscBeforeNoMilestone = ctx._oscillators.length;

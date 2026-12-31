@@ -78,7 +78,7 @@ export const AFFIX_CAPS = Object.freeze({
   PARRY_BURN_SEC: 8,            // Max aggregated parry burn duration (highest base + 1s per extra piece)
   PARRY_CHILL_SEC: 8,           // Max aggregated parry chill duration (highest base + 1s per extra piece)
   PARRY_STATIC_STACKS: 2,       // Max aggregated parry static stacks applied per parry
-  MAX_SKILL_REFUND_DISPLAY: 5,  // Max effective refund on highest-cost (10x) skill
+  MAX_SKILL_REFUND_DISPLAY: 7,  // Max effective refund on highest-cost (15x) skill
 });
 
 /* Normal Essence salvage & same-slot Reforge (Common–Epic, strictly separate from Legendary Essence) */
@@ -100,7 +100,6 @@ export const STUN_RULES = Object.freeze({
   IMMUNITY_TURNS_AFTER_STUN: 1,  // Enemy must complete 1 full swing cycle before another stun applies
   DR_DURATION_MULT_PER_STUN: 0.5, // Bonus stun delay halves after each stun (100% -> 50% -> 25%)
   INTERRUPT_STUN_BONUS_MS: 750,  // Extra cooldown delay from Lightning Telegraph Interrupt
-  SKILL_STUN_BONUS_MS: 900,      // Extra cooldown delay from Breaker & Stun skill
 });
 
 /* Level-up upgrades */

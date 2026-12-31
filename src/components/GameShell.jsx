@@ -50,6 +50,8 @@ export default function GameShell({
     enemyCooldownRef,
     parryLockoutRef,
     chargeStartRef,
+    skillActiveRefs,
+    skillCooldownRefs,
     fx,
     modals,
     actions,
@@ -300,6 +302,8 @@ export default function GameShell({
               enemyCooldownRef={enemyCooldownRef}
               parryLockoutRef={parryLockoutRef}
               chargeStartRef={chargeStartRef}
+              skillActiveRefs={skillActiveRefs}
+              skillCooldownRefs={skillCooldownRefs}
               isPaused={isPaused}
               comboMilestoneFx={fx.comboMilestoneFx}
               onParryStateChange={handleParryStateChange}
@@ -307,7 +311,7 @@ export default function GameShell({
               onStrikeRelease={actions.handleStrikeRelease}
               onCounter={actions.handleCounter}
               onSelectEnchantment={actions.handleSelectEnchantment}
-              onOpenSkills={() => actions.setSkillsOpen(true)}
+              onOpenSkills={actions.handleOpenSkills}
               onReturnToCity={actions.handleRequestCityRetreat}
               onPause={actions.handleOpenPause}
             />
@@ -412,7 +416,7 @@ export default function GameShell({
       <SkillsSheet
         show={modals.isSkillsOpen}
         combo={gameState.attack_combo}
-        enchantmentId={gameState.hero.current_enchantment}
+        skills={gameState.skills}
         skillRefund={heroStats.affixTotals?.skillRefund || 0}
         isInCombat={Boolean(gameState.hero.isInCombat && gameState.active_enemy)}
         onUseSkill={actions.handleUseSkill}

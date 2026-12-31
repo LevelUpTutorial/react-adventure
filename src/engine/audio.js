@@ -6,10 +6,9 @@ import { LOW_HP_THRESHOLD_RATIO, RUN_OUTCOMES } from '../data/constants.js';
 import { ID_FIRE, ID_ICE, ID_LIGHTNING } from '../data/enchantments.js';
 import { CITY_ID } from '../data/locations.js';
 import {
-  SKILL_ASTRAL_OVERDRIVE,
-  SKILL_ELEMENTAL_BURST,
-  SKILL_GUARD_RECOVER,
-  SKILL_SHATTER_STUN,
+  SKILL_BLOOD_PACT,
+  SKILL_NO_MERCY,
+  SKILL_TACTICAL_SURGE,
 } from '../data/skills.js';
 import { loadAudioPreferences, saveAudioPreferences } from './storage.js';
 
@@ -2638,94 +2637,161 @@ export function playEnchantmentSwapFeedback(enchantmentId) {
   vibrate(10);
 }
 
-/* Combo-Spending Skill cast stings */
-export function playSkillFeedback(isHeal = false, { skillId = null, enchantmentId = null } = {}) {
+/* Combo-Spending Skill cast stings:
+ * - Tactical Surge: crisp cyan/white interrupt shockwave snap (+ heightened chime on interrupt)
+ * - Blood Pact: deep resonant crimson heartbeat thrum + rising ruby harmonic shimmer
+ * - No Mercy: fierce fiery detuned sawtooth power-fifth roar + rising crackle sweep */
+export function playSkillFeedback(skillIdOrOptions = null, opts = {}) {
+  const skillId = typeof skillIdOrOptions === 'string'
+    ? skillIdOrOptions
+    : (skillIdOrOptions?.skillId ?? opts?.skillId ?? null);
+  const didInterrupt = Boolean(
+    typeof skillIdOrOptions === 'object' && skillIdOrOptions !== null
+      ? skillIdOrOptions.didInterrupt
+      : opts?.didInterrupt,
+  );
   const graph = getSfxGraph();
-  if (isHeal || skillId === SKILL_GUARD_RECOVER) {
+
+  if (skillId === SKILL_TACTICAL_SURGE) {
     if (graph) {
-      [440, 554.37, 659.25, 880].forEach((freq, idx) => {
+      // Punchy kinetic pulse + crisp cyan-white shockwave snap
+      scheduleTone(graph, graph.sfxGain, {
+        freq: 210,
+        endFreq: 58,
+        duration: 0.16,
+        type: 'sine',
+        gain: 0.24,
+      });
+      scheduleNoise(graph, graph.sfxGain, {
+        duration: 0.14,
+        gain: didInterrupt ? 0.19 : 0.13,
+        filterType: 'bandpass',
+        filterFreq: 2600,
+        filterEndFreq: 5400,
+        filterQ: 1.8,
+      });
+      const notes = didInterrupt
+        ? [783.99, 1174.66, 1567.98, 2093.0]
+        : [659.25, 987.77, 1318.51];
+      notes.forEach((freq, idx) => {
         scheduleTone(graph, graph.sfxGain, {
           freq,
-          startOffset: idx * 0.05,
-          duration: 0.22,
-          type: 'sine',
-          gain: 0.15,
+          endFreq: freq * 1.04,
+          startOffset: idx * 0.032,
+          duration: 0.15,
+          type: idx % 2 === 0 ? 'triangle' : 'sine',
+          gain: didInterrupt ? 0.15 : 0.12,
         });
       });
     }
-    vibrate([14, 18, 22]);
+    vibrate(didInterrupt ? [20, 14, 28] : [14, 14]);
+    return;
+  }
+
+  if (skillId === SKILL_BLOOD_PACT) {
+    if (graph) {
+      // Deep double heartbeat pulse + velvety rising ruby harmonic shimmer
+      scheduleTone(graph, graph.sfxGain, {
+        freq: 112,
+        endFreq: 56,
+        duration: 0.18,
+        type: 'sine',
+        gain: 0.26,
+      });
+      scheduleTone(graph, graph.sfxGain, {
+        freq: 146.83,
+        endFreq: 73.42,
+        startOffset: 0.095,
+        duration: 0.2,
+        type: 'triangle',
+        gain: 0.2,
+      });
+      [293.66, 440.0, 587.33].forEach((freq, idx) => {
+        scheduleTone(graph, graph.sfxGain, {
+          freq,
+          endFreq: freq * 1.02,
+          startOffset: 0.04 + idx * 0.055,
+          duration: 0.28,
+          type: idx === 0 ? 'triangle' : 'sine',
+          gain: 0.13,
+          attack: 0.014,
+          filterType: 'lowpass',
+          filterFreq: 1850,
+        });
+      });
+      scheduleNoise(graph, graph.sfxGain, {
+        startOffset: 0.03,
+        duration: 0.18,
+        gain: 0.08,
+        filterType: 'bandpass',
+        filterFreq: 720,
+        filterEndFreq: 1480,
+        filterQ: 2.0,
+      });
+    }
+    vibrate([18, 28, 22]);
+    return;
+  }
+
+  if (skillId === SKILL_NO_MERCY) {
+    if (graph) {
+      // Aggressive fiery detuned sawtooth power-fifth roar + blazing crackle sweep
+      scheduleTone(graph, graph.sfxGain, {
+        freq: 220,
+        endFreq: 246.94,
+        duration: 0.3,
+        type: 'sawtooth',
+        gain: 0.16,
+        detune: -9,
+        filterType: 'lowpass',
+        filterFreq: 920,
+        filterEndFreq: 3400,
+        filterQ: 2.2,
+      });
+      scheduleTone(graph, graph.sfxGain, {
+        freq: 329.63,
+        endFreq: 369.99,
+        startOffset: 0.02,
+        duration: 0.28,
+        type: 'sawtooth',
+        gain: 0.14,
+        detune: 9,
+        filterType: 'lowpass',
+        filterFreq: 1200,
+        filterEndFreq: 3800,
+        filterQ: 2.0,
+      });
+      scheduleTone(graph, graph.sfxGain, {
+        freq: 659.25,
+        endFreq: 880,
+        startOffset: 0.06,
+        duration: 0.22,
+        type: 'triangle',
+        gain: 0.14,
+      });
+      scheduleNoise(graph, graph.sfxGain, {
+        duration: 0.22,
+        gain: 0.17,
+        filterType: 'bandpass',
+        filterFreq: 1500,
+        filterEndFreq: 4600,
+        filterQ: 1.5,
+      });
+    }
+    vibrate([26, 14, 34]);
     return;
   }
 
   if (graph) {
-    if (skillId === SKILL_ASTRAL_OVERDRIVE) {
-      [523.25, 783.99, 1046.5, 1567.98].forEach((freq, idx) => {
-        scheduleTone(graph, graph.sfxGain, {
-          freq,
-          endFreq: freq * 1.12,
-          startOffset: idx * 0.04,
-          duration: 0.2,
-          type: idx % 2 === 0 ? 'triangle' : 'sine',
-          gain: 0.16,
-        });
-      });
-      scheduleNoise(graph, graph.sfxGain, {
-        duration: 0.14,
-        gain: 0.13,
-        filterType: 'highpass',
-        filterFreq: 3600,
-      });
-    } else if (skillId === SKILL_SHATTER_STUN) {
-      scheduleTone(graph, graph.sfxGain, {
-        freq: 180,
-        endFreq: 48,
-        duration: 0.24,
-        type: 'sine',
-        gain: 0.28,
-      });
-      scheduleTone(graph, graph.sfxGain, {
-        freq: 420,
-        endFreq: 1180,
-        duration: 0.22,
-        type: 'sawtooth',
-        gain: 0.16,
-        filterType: 'lowpass',
-        filterFreq: 2600,
-      });
-      scheduleNoise(graph, graph.sfxGain, {
-        duration: 0.12,
-        gain: 0.18,
-        filterType: 'bandpass',
-        filterFreq: 2400,
-        filterEndFreq: 900,
-      });
-    } else {
-      // Elemental Surge (or generic offensive skill)
-      const elemFreq = skillId === SKILL_ELEMENTAL_BURST && enchantmentId === ID_ICE
-        ? 660
-        : skillId === SKILL_ELEMENTAL_BURST && enchantmentId === ID_LIGHTNING
-          ? 784
-          : 340;
-      const elemEnd = skillId === SKILL_ELEMENTAL_BURST && enchantmentId === ID_FIRE
-        ? 980
-        : 1240;
-      scheduleNoise(graph, graph.sfxGain, {
-        duration: 0.14,
-        gain: 0.16,
-        filterType: 'bandpass',
-        filterFreq: 1800,
-        filterEndFreq: 4200,
-      });
-      scheduleTone(graph, graph.sfxGain, {
-        freq: elemFreq,
-        endFreq: elemEnd,
-        duration: 0.25,
-        type: 'triangle',
-        gain: 0.2,
-      });
-    }
+    scheduleTone(graph, graph.sfxGain, {
+      freq: 440,
+      endFreq: 880,
+      duration: 0.2,
+      type: 'triangle',
+      gain: 0.16,
+    });
   }
-  vibrate([24, 16, 36]);
+  vibrate([16, 16]);
 }
 
 /* Loot Drop: ascending pitch & harmonic richness by item rarity */

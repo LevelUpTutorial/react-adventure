@@ -12,17 +12,26 @@ import {
   TIMING,
   isHardcoreMode,
 } from '../data/constants.js';
-import { ID_FIRE, ID_ICE, ID_LIGHTNING, ID_NONE } from '../data/enchantments.js';
+import {
+  ID_FIRE,
+  ID_ICE,
+  ID_LIGHTNING,
+  ID_NONE,
+  getIceChillSlowPctForStacks,
+} from '../data/enchantments.js';
 import {
   ARCHETYPE_COUNTER,
   ARCHETYPE_DISRUPTOR,
   ENEMY_ARCHETYPE_TIMING,
 } from '../data/enemyArchetypes.js';
 import {
-  SKILL_ASTRAL_OVERDRIVE,
-  SKILL_ELEMENTAL_BURST,
+  SKILL_BLOOD_PACT,
+  SKILL_IDS,
   SKILL_LIST,
-  SKILL_SHATTER_STUN,
+  SKILL_NO_MERCY,
+  SKILL_RULES,
+  SKILL_TACTICAL_SURGE,
+  createCleanSkillState,
 } from '../data/skills.js';
 import { CITY_ID, getLocationById } from '../data/locations.js';
 import { STORIES } from '../data/stories.js';
@@ -39,10 +48,13 @@ import {
 } from '../engine/chestReveal.js';
 import {
   advanceEnemyElementalTimers,
+  advanceHeroSkillTimers,
   evaluateTiming,
   getEffectiveAttackSpeed,
   getParryWindowMs,
   getTimingWindows,
+  isBloodPactActive,
+  normalizeSkillState,
   resolveCounterStanceEnd,
   resolveEnemyBurnTick,
   resolveEnemyStrike,
@@ -138,13 +150,6 @@ function nextFxId() {
   return fxIdCounter;
 }
 
-function getElementalSkillVariant(enchantmentId) {
-  if (enchantmentId === ID_FIRE) return 'skill-fire';
-  if (enchantmentId === ID_ICE) return 'skill-ice';
-  if (enchantmentId === ID_LIGHTNING) return 'skill-lightning';
-  return 'skill-kinetic';
-}
-
 export function useGameEngine({
   heroName,
   gender,
@@ -175,6 +180,7 @@ export function useGameEngine({
       computeHeroStats(gameState.hero).attack_speed,
       gameState.attack_combo,
       Boolean(gameState.followup_active),
+      { bloodPactActive: isBloodPactActive(gameState) },
     ),
   );
   const enemyCooldownRef = useRef(gameState.active_enemy?.attack_cooldown || 0);
@@ -193,6 +199,9 @@ export function useGameEngine({
   const frostbitRemainingRef = useRef(gameState.active_enemy?.status?.frostbitRemainingMs || 0);
   const shockedRemainingRef = useRef(gameState.active_enemy?.status?.shockedRemainingMs || 0);
   const scorchedRemainingRef = useRef(gameState.active_enemy?.status?.scorchedRemainingMs || 0);
+  const initialNormalizedSkills = normalizeSkillState(gameState.skills);
+  const skillActiveRefs = useRef({ ...initialNormalizedSkills.active });
+  const skillCooldownRefs = useRef({ ...initialNormalizedSkills.cooldowns });
   const burnAccumulatorRef = useRef(0);
   const hitstopRemainingRef = useRef(0);
   const encounterDelayRef = useRef(0);
@@ -289,13 +298,15 @@ export function useGameEngine({
   const heroStats = useMemo(() => computeHeroStats(gameState.hero), [gameState.hero]);
   const heroMaxHpRef = useRef(heroStats.health_full);
   heroMaxHpRef.current = heroStats.health_full;
+  const bloodPactActive = isBloodPactActive(gameState);
   const effectiveAttackSpeed = useMemo(
     () => getEffectiveAttackSpeed(
       heroStats.attack_speed,
       gameState.attack_combo,
       Boolean(gameState.followup_active),
+      { bloodPactActive },
     ),
-    [heroStats.attack_speed, gameState.attack_combo, gameState.followup_active],
+    [heroStats.attack_speed, gameState.attack_combo, gameState.followup_active, bloodPactActive],
   );
   heroAttackSpeedRef.current = effectiveAttackSpeed;
   const enemyTotalSpeed = gameState.active_enemy
@@ -378,11 +389,34 @@ export function useGameEngine({
     };
   }, []);
 
-  const syncLiveTimers = useCallback((baseState, { heroCd, enemyCd, statusOverrides } = {}) => {
+  const resetSkillTimerRefs = useCallback(() => {
+    const clean = createCleanSkillState();
+    skillActiveRefs.current = { ...clean.active };
+    skillCooldownRefs.current = { ...clean.cooldowns };
+  }, []);
+
+  const syncLiveTimers = useCallback((baseState, {
+    heroCd,
+    enemyCd,
+    statusOverrides,
+    skillOverrides,
+  } = {}) => {
     const nextHeroCd = heroCd !== undefined ? heroCd : heroCooldownRef.current;
     const nextEnemyCd = enemyCd !== undefined ? enemyCd : enemyCooldownRef.current;
+    const nextSkills = createCleanSkillState();
+    for (const id of SKILL_IDS) {
+      nextSkills.active[id] = Math.max(0, skillActiveRefs.current[id] || 0);
+      nextSkills.cooldowns[id] = Math.max(0, skillCooldownRefs.current[id] || 0);
+    }
+    if (skillOverrides?.active) {
+      Object.assign(nextSkills.active, skillOverrides.active);
+    }
+    if (skillOverrides?.cooldowns) {
+      Object.assign(nextSkills.cooldowns, skillOverrides.cooldowns);
+    }
     return {
       ...baseState,
+      skills: nextSkills,
       hero: {
         ...baseState.hero,
         attack_cooldown: nextHeroCd,
@@ -411,6 +445,7 @@ export function useGameEngine({
       nextStats.attack_speed,
       nextState.attack_combo,
       Boolean(nextState.followup_active),
+      { bloodPactActive: isBloodPactActive(nextState) },
     );
     heroCooldownRef.current = nextState.hero.attack_cooldown;
     enemyCooldownRef.current = nextState.active_enemy?.attack_cooldown || 0;
@@ -418,6 +453,9 @@ export function useGameEngine({
     frostbitRemainingRef.current = nextState.active_enemy?.status?.frostbitRemainingMs || 0;
     shockedRemainingRef.current = nextState.active_enemy?.status?.shockedRemainingMs || 0;
     scorchedRemainingRef.current = nextState.active_enemy?.status?.scorchedRemainingMs || 0;
+    const normalizedSkills = normalizeSkillState(nextState.skills);
+    skillActiveRefs.current = { ...normalizedSkills.active };
+    skillCooldownRefs.current = { ...normalizedSkills.cooldowns };
     setGameState(nextState);
   }, []);
 
@@ -740,6 +778,33 @@ export function useGameEngine({
             duration: 820,
           });
         }
+        if (ev.bloodPactHpHealed > 0 || ev.bloodPactShieldGained > 0) {
+          const postBloodStats = computeHeroStats(nextState.hero);
+          if (
+            postBloodStats.health_full > 0
+            && nextState.hero.health / postBloodStats.health_full >= LOW_HP_THRESHOLD_RATIO
+          ) {
+            resetLowHpPulseCooldown();
+          }
+          if (ev.bloodPactHpHealed > 0) {
+            pushFloatingText({
+              target: 'hero',
+              text: `+${ev.bloodPactHpHealed}🩸`,
+              variant: 'good',
+              offsetY: 18,
+              duration: 740,
+            });
+          }
+          if (ev.bloodPactShieldGained > 0) {
+            pushFloatingText({
+              target: 'hero',
+              text: `+${ev.bloodPactShieldGained}🛡`,
+              variant: 'shield',
+              offsetY: ev.bloodPactHpHealed > 0 ? 34 : 18,
+              duration: 740,
+            });
+          }
+        }
         if (ev.shieldBreakComboBonus > 0) {
           pushFloatingText({
             target: 'hero',
@@ -795,7 +860,7 @@ export function useGameEngine({
         } else if (ev.appliedSlow) {
           pushFloatingText({
             target: 'enemy',
-            text: `❄️ CHILL -${ev.chillSlowPct || (ev.chillStacks || 1) * 5}%`,
+            text: `❄️ CHILL -${ev.chillSlowPct || getIceChillSlowPctForStacks(ev.chillStacks || 1)}%`,
             variant: 'slow',
             offsetY: -26,
             duration: 800,
@@ -863,6 +928,33 @@ export function useGameEngine({
           variant: 'shield',
           duration: 840,
         });
+        if (ev.bloodPactHpHealed > 0 || ev.bloodPactShieldGained > 0) {
+          const postBloodStats = computeHeroStats(nextState.hero);
+          if (
+            postBloodStats.health_full > 0
+            && nextState.hero.health / postBloodStats.health_full >= LOW_HP_THRESHOLD_RATIO
+          ) {
+            resetLowHpPulseCooldown();
+          }
+          if (ev.bloodPactHpHealed > 0) {
+            pushFloatingText({
+              target: 'hero',
+              text: `+${ev.bloodPactHpHealed}🩸`,
+              variant: 'good',
+              offsetY: 22,
+              duration: 740,
+            });
+          }
+          if (ev.bloodPactShieldGained > 0) {
+            pushFloatingText({
+              target: 'hero',
+              text: `+${ev.bloodPactShieldGained}🛡`,
+              variant: 'shield',
+              offsetY: ev.bloodPactHpHealed > 0 ? 38 : 22,
+              duration: 740,
+            });
+          }
+        }
         pushFloatingText({
           target: 'enemy',
           text: ev.isCrit || ev.parriedHeavy ? `${ev.damage}!` : `${ev.damage}`,
@@ -947,7 +1039,7 @@ export function useGameEngine({
         } else if (ev.appliedSlow) {
           pushFloatingText({
             target: 'enemy',
-            text: `❄️ CHILL -${ev.chillSlowPct || (ev.chillStacks || 1) * 5}%`,
+            text: `❄️ CHILL -${ev.chillSlowPct || getIceChillSlowPctForStacks(ev.chillStacks || 1)}%`,
             variant: 'slow',
             offsetY: -26,
             duration: 800,
@@ -959,104 +1051,111 @@ export function useGameEngine({
           triggerComboMilestoneFx(ev.comboMilestone, ev.comboMilestone >= 50 ? 820 : 640);
         }
       } else if (ev.type === 'heroSkill') {
-        playSkillFeedback(ev.isHeal, {
-          skillId: ev.skillId,
-          enchantmentId: nextState.hero.current_enchantment,
-        });
-        if (ev.isHeal) {
-          const healedStats = computeHeroStats(nextState.hero);
-          if (healedStats.health_full > 0 && nextState.hero.health / healedStats.health_full >= LOW_HP_THRESHOLD_RATIO) {
-            resetLowHpPulseCooldown();
+        playSkillFeedback(ev.skillId, { didInterrupt: Boolean(ev.didInterrupt) });
+
+        if (ev.skillId === SKILL_TACTICAL_SURGE) {
+          if (ev.castInterrupted || ev.hexCleansed) {
+            disruptionRemainingRef.current = 0;
           }
-          triggerHeroAnim('skill-heal', 260);
-          triggerHeroFlash('heal', 300);
-          pushBurst({ target: 'hero', variant: 'skill-heal', duration: 480 });
-          triggerBanner(
-            ev.skillName.toUpperCase(),
-            'shield',
-            `+${ev.healed} HP · +${ev.shieldGained} SHIELD`,
-          );
-          if (ev.healed > 0) {
-            pushFloatingText({ target: 'hero', text: `+${ev.healed} HP`, variant: 'good', duration: 920 });
+          if (ev.castInterrupted) {
+            enemyArchetypeTimerRef.current = ENEMY_ARCHETYPE_TIMING.DISRUPTOR_COOLDOWN_MS;
           }
-          if (ev.shieldGained > 0) {
-            pushFloatingText({ target: 'hero', text: `+${ev.shieldGained} 🛡`, variant: 'shield', offsetY: -24, duration: 920 });
-          }
-        } else {
-          hitstopRemainingRef.current = HITSTOP_MS.heavy;
-          if (ev.shieldBroken) {
-            playShieldShatterFeedback();
-            triggerShieldBreakFx(420);
-          }
-          if (ev.castInterrupted || ev.heavyInterrupted) {
-            if (ev.castInterrupted) {
-              disruptionRemainingRef.current = 0;
-              enemyArchetypeTimerRef.current = ENEMY_ARCHETYPE_TIMING.DISRUPTOR_COOLDOWN_MS;
-            }
-            playDisruptionFeedback(true);
-          }
-          if (ev.justEnraged) {
-            playEnrageFeedback();
-            pushBurst({ target: 'enemy', variant: 'enrage', duration: 460 });
+          if (ev.stanceBroken) {
+            enemyArchetypeTimerRef.current = ENEMY_ARCHETYPE_TIMING.COUNTER_COOLDOWN_MS;
+            chargeStartRef.current = 0;
+            chargeReadyChimedRef.current = false;
           }
 
-          let skillBurstVariant = 'skill-kinetic';
-          if (ev.skillId === SKILL_ELEMENTAL_BURST) {
-            skillBurstVariant = getElementalSkillVariant(nextState.hero.current_enchantment);
-          } else if (ev.skillId === SKILL_ASTRAL_OVERDRIVE) {
-            skillBurstVariant = 'skill-astral';
-          } else if (ev.skillId === SKILL_SHATTER_STUN) {
-            skillBurstVariant = 'skill-shatter';
+          triggerHeroAnim('skill-surge', 225);
+          triggerHeroFlash('skill-surge', 260);
+          pushBurst({ target: 'hero', variant: 'skill-surge', duration: 420 });
+
+          if (ev.didInterrupt) {
+            hitstopRemainingRef.current = HITSTOP_MS.parry;
+            triggerEnemyAnim('heavy-hit', 235);
+            triggerEnemyFlash('skill-surge', 270);
+            pushBurst({ target: 'enemy', variant: 'skill-surge', duration: 460 });
+            triggerShake('medium', 210);
           }
 
-          triggerHeroAnim(ev.skillId === SKILL_SHATTER_STUN ? 'strike-heavy' : 'skill-cast', 255);
-          triggerHeroFlash('skill', 240);
-          triggerEnemyAnim(ev.justEnraged ? 'enrage-burst' : 'heavy-hit', ev.justEnraged ? 340 : 265);
-          triggerEnemyFlash(ev.shieldBroken ? 'shield-break' : skillBurstVariant, 280);
-          triggerShake('heavy', 250);
-          pushBurst({ target: 'enemy', variant: skillBurstVariant, duration: 480 });
-
-          triggerBanner(
-            `${ev.skillName.toUpperCase()}!`,
-            'perfect',
-            ev.shieldBroken
-              ? 'SHIELD SHATTERED!'
-              : (ev.heavyInterrupted
-                ? 'SLAM INTERRUPTED!'
-                : (ev.appliedStun ? 'ENEMY STUNNED!' : (ev.stunResisted ? 'STUN RESISTED' : 'SKILL UNLEASHED'))),
-          );
-          pushFloatingText({
-            target: 'enemy',
-            text: `${ev.damage}!`,
-            tag: ev.skillName.toUpperCase(),
-            variant: 'perfect-crit',
-            duration: 980,
-          });
-          if (ev.appliedFrostbit) {
-            pushFloatingText({ target: 'enemy', text: '❄️ FROSTBIT!', variant: 'slow', offsetY: -30, duration: 940 });
-          } else if (ev.appliedShocked) {
-            pushFloatingText({ target: 'enemy', text: '⚡ SHOCKED!', variant: 'stun', offsetY: -30, duration: 940 });
-          } else if (ev.appliedScorched) {
-            pushFloatingText({ target: 'enemy', text: '🔥 SCORCHED!', variant: 'reflect', offsetY: -30, duration: 940 });
-          } else if (ev.appliedStun) {
-            pushFloatingText({ target: 'enemy', text: 'STUNNED!', variant: 'stun', offsetY: -30, duration: 920 });
-          } else if (ev.stunResisted) {
-            pushFloatingText({ target: 'enemy', text: 'STUN IMMUNE', variant: 'miss', offsetY: -30, duration: 860 });
+          const cdSec = Math.round((ev.cooldownMs || SKILL_RULES.TACTICAL_SURGE_COOLDOWN_MS) / 1000);
+          let bannerTitle = 'TACTICAL SURGE!';
+          let bannerSub = `SHOCKWAVE · ${cdSec}S CD`;
+          if ((ev.interruptedTypes?.length || 0) > 1) {
+            const labels = ev.interruptedTypes.map((t) => (
+              t === 'hex' ? 'HEX' : (t === 'heavy' ? 'HEAVY' : 'STANCE')
+            ));
+            bannerTitle = 'SURGE INTERRUPT!';
+            bannerSub = `${labels.join(' + ')} BROKEN · ${cdSec}S CD`;
+          } else if (ev.heavyInterrupted) {
+            bannerTitle = 'HEAVY INTERRUPTED!';
+            bannerSub = `TACTICAL SURGE · ${cdSec}S CD`;
+          } else if (ev.stanceBroken) {
+            bannerTitle = 'STANCE BROKEN!';
+            bannerSub = `STRIKE RESET · ${cdSec}S CD`;
+          } else if (ev.castInterrupted || ev.hexCleansed) {
+            bannerTitle = 'HEX INTERRUPTED!';
+            bannerSub = `TACTICAL SURGE · ${cdSec}S CD`;
           }
-          if (ev.burnSeconds > 0 && !ev.appliedScorched) {
+
+          triggerBanner(bannerTitle, 'counter', bannerSub);
+          if (ev.didInterrupt) {
             pushFloatingText({
               target: 'enemy',
-              text: `🔥 BURN ×${ev.appliedBurnStacks || 1}`,
-              variant: 'reflect',
-              offsetY: 24,
-              duration: 880,
+              text: '💠 INTERRUPTED!',
+              tag: 'TACTICAL SURGE',
+              variant: 'counter',
+              offsetY: -26,
+              duration: 920,
+            });
+          } else {
+            pushFloatingText({
+              target: 'hero',
+              text: '💠 SURGE',
+              variant: 'counter',
+              offsetY: -22,
+              duration: 800,
             });
           }
-          if (ev.comboMilestone) {
-            playComboMilestoneFeedback(ev.comboMilestone);
-            triggerComboMilestoneFx(ev.comboMilestone, ev.comboMilestone >= 50 ? 820 : 640);
-          }
+        } else if (ev.skillId === SKILL_BLOOD_PACT) {
+          const durSec = Math.round((ev.durationMs || SKILL_RULES.BLOOD_PACT_DURATION_MS) / 1000);
+          triggerHeroAnim('skill-buff', 250);
+          triggerHeroFlash('skill-blood', 300);
+          pushBurst({ target: 'hero', variant: 'skill-blood', duration: 480 });
+          triggerBanner(
+            'BLOOD PACT!',
+            'crit',
+            `+${SKILL_RULES.BLOOD_PACT_LIFESTEAL_PCT}% LIFESTEAL · +${SKILL_RULES.BLOOD_PACT_ATTACK_SPEED_PCT}% SPEED · ${durSec}S`,
+          );
+          pushFloatingText({
+            target: 'hero',
+            text: '🩸 BLOOD PACT',
+            tag: `${durSec}S BUFF`,
+            variant: 'reflect',
+            offsetY: -24,
+            duration: 940,
+          });
+        } else if (ev.skillId === SKILL_NO_MERCY) {
+          const durSec = Math.round((ev.durationMs || SKILL_RULES.NO_MERCY_DURATION_MS) / 1000);
+          triggerHeroAnim('skill-buff', 250);
+          triggerHeroFlash('skill-mercy', 300);
+          pushBurst({ target: 'hero', variant: 'skill-mercy', duration: 480 });
+          triggerShake('light', 180);
+          triggerBanner(
+            'NO MERCY!',
+            'perfect',
+            `+${SKILL_RULES.NO_MERCY_DAMAGE_DEALT_PCT}% DMG DEALT · +${SKILL_RULES.NO_MERCY_DAMAGE_TAKEN_PCT}% TAKEN · ${durSec}S`,
+          );
+          pushFloatingText({
+            target: 'hero',
+            text: '💥 NO MERCY',
+            tag: `${durSec}S BUFF`,
+            variant: 'perfect',
+            offsetY: -24,
+            duration: 940,
+          });
         }
+
         if (ev.refunded > 0) {
           pushFloatingText({ target: 'hero', text: `+${ev.refunded}x REFUND`, variant: 'counter', offsetY: 22, duration: 820 });
         }
@@ -1220,6 +1319,7 @@ export function useGameEngine({
         frostbitRemainingRef.current = 0;
         shockedRemainingRef.current = 0;
         scorchedRemainingRef.current = 0;
+        resetSkillTimerRefs();
         burnAccumulatorRef.current = 0;
         resetLowHpPulseCooldown();
         playRunOutcomeFeedback(RUN_OUTCOMES.DEFEAT);
@@ -1252,6 +1352,9 @@ export function useGameEngine({
         burnAccumulatorRef.current = 0;
 
         const isActBossKill = Boolean(ev.actBossDefeated);
+        if (isActBossKill) {
+          resetSkillTimerRefs();
+        }
         const deathMs = isActBossKill ? BOSS_DEATH_TRANSITION_MS : ENCOUNTER_TRANSITION_MS;
 
         hitstopRemainingRef.current = isActBossKill ? 120 : HITSTOP_MS.enemyDeath;
@@ -1336,6 +1439,7 @@ export function useGameEngine({
     clearChestTimers,
     pushBurst,
     pushFloatingText,
+    resetSkillTimerRefs,
     startDeathWindow,
     triggerBanner,
     triggerComboMilestoneFx,
@@ -1442,7 +1546,9 @@ export function useGameEngine({
     if (!rolledEncounter) return currentState;
 
     const stats = computeHeroStats(currentState.hero);
-    const effSpeed = getEffectiveAttackSpeed(stats.attack_speed, currentState.attack_combo, false);
+    const effSpeed = getEffectiveAttackSpeed(stats.attack_speed, currentState.attack_combo, false, {
+      bloodPactActive: isBloodPactActive(currentState),
+    });
     parryLockoutRef.current = 0;
     chargeStartRef.current = 0;
     chargeReadyChimedRef.current = false;
@@ -1587,6 +1693,50 @@ export function useGameEngine({
             burnAccumulatorRef.current = 0;
           }
 
+          // Tick active Hero Combo Skill buffs & cooldowns (freeze automatically whenever isPaused is true)
+          // Commits React state ONLY on expiry or 1Hz integer-second boundary (zero 60/120fps React churn)
+          let anySkillActiveOrCd = false;
+          let anySkillExpired = false;
+          let anySkillSecondTicked = false;
+          const prevSkillActive = {};
+          const prevSkillCd = {};
+          for (const id of SKILL_IDS) {
+            const pa = skillActiveRefs.current[id] || 0;
+            const pc = skillCooldownRefs.current[id] || 0;
+            prevSkillActive[id] = pa;
+            prevSkillCd[id] = pc;
+            if (pa > 0 || pc > 0) {
+              anySkillActiveOrCd = true;
+              const na = pa > 0 ? Math.max(0, pa - dt) : 0;
+              const nc = pc > 0 ? Math.max(0, pc - dt) : 0;
+              skillActiveRefs.current[id] = na;
+              skillCooldownRefs.current[id] = nc;
+              if ((pa > 0 && na <= 0) || (pc > 0 && nc <= 0)) {
+                anySkillExpired = true;
+              }
+              if (
+                (pa > 0 && Math.ceil(pa / 1000) !== Math.ceil(na / 1000))
+                || (pc > 0 && Math.ceil(pc / 1000) !== Math.ceil(nc / 1000))
+              ) {
+                anySkillSecondTicked = true;
+              }
+            }
+          }
+          if (anySkillActiveOrCd) {
+            if (anySkillExpired) {
+              const preSkillState = syncLiveTimers(stateRef.current, {
+                skillOverrides: {
+                  active: prevSkillActive,
+                  cooldowns: prevSkillCd,
+                },
+              });
+              const skillTimerRes = advanceHeroSkillTimers(preSkillState, dt);
+              commitState(skillTimerRes.nextState);
+            } else if (anySkillSecondTicked) {
+              commitState(syncLiveTimers(stateRef.current));
+            }
+          }
+
           // Tick active Elemental timers (Chill buildup + Frostbit/Shocked/Scorched 6s payoffs)
           // Commits React state ONLY on expiry or when a payoff countdown integer second ticks (<= 1Hz)
           const prevChillMs = chillRemainingRef.current;
@@ -1685,7 +1835,7 @@ export function useGameEngine({
                 triggerBanner(
                   'HEX: GOLD ZONE SHRUNK!',
                   'crit',
-                  '⚡ LIGHTNING INTERRUPTS CASTS',
+                  '⚡ LIGHTNING OR 💠 SURGE INTERRUPTS',
                 );
               }
             }
@@ -1717,7 +1867,7 @@ export function useGameEngine({
                     stance_state: 'active',
                   },
                 });
-                triggerBanner('COUNTER-STANCE!', 'miss', 'HOLD FIRE · BURN & SKILLS PIERCE');
+                triggerBanner('COUNTER-STANCE!', 'miss', 'HOLD FIRE · BURN OR 💠 SURGE BREAKS');
               } else {
                 enemyArchetypeTimerRef.current = ENEMY_ARCHETYPE_TIMING.COUNTER_COOLDOWN_MS;
                 chargeStartRef.current = 0;
@@ -1787,7 +1937,10 @@ export function useGameEngine({
     const liveCooldown = Math.max(0, heroCooldownRef.current);
     const stats = computeHeroStats(cur.hero);
     const isFollowup = Boolean(cur.followup_active);
-    const effSpeed = getEffectiveAttackSpeed(stats.attack_speed, cur.attack_combo, isFollowup);
+    const synced = syncLiveTimers(cur, { heroCd: liveCooldown });
+    const effSpeed = getEffectiveAttackSpeed(stats.attack_speed, cur.attack_combo, isFollowup, {
+      bloodPactActive: isBloodPactActive(synced),
+    });
     const disruptionType = cur.disruption?.type || null;
     const activePrecisionMult = getPrecisionWindowMult(getActiveRunModifiers(cur));
     const tier = evaluateTiming(liveCooldown, effSpeed, cur.timing_center, {
@@ -1796,8 +1949,6 @@ export function useGameEngine({
       enchantmentId: cur.hero.current_enchantment,
       precisionWindowMult: activePrecisionMult,
     });
-
-    const synced = syncLiveTimers(cur, { heroCd: liveCooldown });
 
     const { nextState, events } = resolveHeroStrike(synced, { timingTier: tier, isHeavy });
     commitState(nextState);
@@ -1818,7 +1969,9 @@ export function useGameEngine({
 
     const stats = computeHeroStats(cur.hero);
     if (stats.mechanicId === 'heavy_charge' && !cur.followup_active) {
-      const effSpeed = getEffectiveAttackSpeed(stats.attack_speed, cur.attack_combo, false);
+      const effSpeed = getEffectiveAttackSpeed(stats.attack_speed, cur.attack_combo, false, {
+        bloodPactActive: (skillActiveRefs.current[SKILL_BLOOD_PACT] || 0) > 0,
+      });
       const windows = getTimingWindows(effSpeed, cur.timing_center, {
         isFollowup: false,
         disruptionType: cur.disruption?.type || null,
@@ -1875,6 +2028,13 @@ export function useGameEngine({
     commitState(nextState);
     processCombatEvents(events, nextState);
   }, [commitState, processCombatEvents, syncLiveTimers, triggerHeroAnim, triggerHeroFlash]);
+
+  const handleOpenSkills = useCallback(() => {
+    chargeStartRef.current = 0;
+    chargeReadyChimedRef.current = false;
+    commitState(syncLiveTimers(stateRef.current));
+    setSkillsOpen(true);
+  }, [commitState, syncLiveTimers]);
 
   const handleUseSkill = useCallback((skillId) => {
     const cur = stateRef.current;
@@ -1942,6 +2102,7 @@ export function useGameEngine({
     frostbitRemainingRef.current = 0;
     shockedRemainingRef.current = 0;
     scorchedRemainingRef.current = 0;
+    resetSkillTimerRefs();
     burnAccumulatorRef.current = 0;
     setCityConfirmOpen(false);
     setPauseOpen(false);
@@ -1950,7 +2111,7 @@ export function useGameEngine({
     if (savePreset || isHardcoreMode(nextState)) {
       saveGameState(nextState);
     }
-  }, [clearTransientOverlays, commitState]);
+  }, [clearTransientOverlays, commitState, resetSkillTimerRefs]);
 
   const handleSaveModifierPreset = useCallback((modifiers) => {
     const nextState = saveModifierPreset(stateRef.current, modifiers);
@@ -1982,6 +2143,7 @@ export function useGameEngine({
     frostbitRemainingRef.current = 0;
     shockedRemainingRef.current = 0;
     scorchedRemainingRef.current = 0;
+    resetSkillTimerRefs();
     burnAccumulatorRef.current = 0;
     resetLowHpPulseCooldown();
     clearTransientOverlays();
@@ -1993,7 +2155,7 @@ export function useGameEngine({
     const nextState = retreatWithRunSummary(stateRef.current);
     commitState(nextState);
     saveGameState(nextState);
-  }, [clearTransientOverlays, commitState]);
+  }, [clearTransientOverlays, commitState, resetSkillTimerRefs]);
 
   const handleOpenPause = useCallback(() => {
     if (stateRef.current.locationId === CITY_ID) return;
@@ -2022,6 +2184,7 @@ export function useGameEngine({
     frostbitRemainingRef.current = 0;
     shockedRemainingRef.current = 0;
     scorchedRemainingRef.current = 0;
+    resetSkillTimerRefs();
     burnAccumulatorRef.current = 0;
     resetLowHpPulseCooldown();
     clearTransientOverlays();
@@ -2037,7 +2200,7 @@ export function useGameEngine({
     if (onExitToTitle) {
       onExitToTitle();
     }
-  }, [clearTransientOverlays, onExitToTitle]);
+  }, [clearTransientOverlays, onExitToTitle, resetSkillTimerRefs]);
 
   const handleFinalizeReturnToCity = useCallback(() => {
     const cur = stateRef.current;
@@ -2057,6 +2220,7 @@ export function useGameEngine({
     frostbitRemainingRef.current = 0;
     shockedRemainingRef.current = 0;
     scorchedRemainingRef.current = 0;
+    resetSkillTimerRefs();
     burnAccumulatorRef.current = 0;
     resetLowHpPulseCooldown();
     clearTransientOverlays();
@@ -2066,7 +2230,7 @@ export function useGameEngine({
     setGuideOpen(false);
     commitState(nextState);
     saveGameState(nextState);
-  }, [clearTransientOverlays, commitState, handleHardcoreDeathExit]);
+  }, [clearTransientOverlays, commitState, handleHardcoreDeathExit, resetSkillTimerRefs]);
 
   const handleCloseStory = useCallback(() => {
     if (!activeStory) return;
@@ -2310,7 +2474,7 @@ export function useGameEngine({
     });
   }, []);
 
-  // Optional desktop keyboard shortcuts (Space = Strike, C/Shift = Parry, Q/W/E = Fire/Ice/Lightning, 1-4 = Skills)
+  // Optional desktop keyboard shortcuts (Space = Strike, C/Shift = Parry, Q/W/E = Fire/Ice/Lightning, 1-3 = Skills)
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.repeat || isPausedRef.current) return;
@@ -2329,7 +2493,7 @@ export function useGameEngine({
       } else if (e.code === 'KeyE') {
         e.preventDefault();
         handleSelectEnchantment(ID_LIGHTNING);
-      } else if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' || e.code === 'Digit4') {
+      } else if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') {
         const idx = Number(e.code.replace('Digit', '')) - 1;
         const skill = SKILL_LIST[idx];
         if (skill) {
@@ -2372,6 +2536,8 @@ export function useGameEngine({
     enemyCooldownRef,
     parryLockoutRef,
     chargeStartRef,
+    skillActiveRefs,
+    skillCooldownRefs,
     fx: {
       floatingTexts,
       bursts,
@@ -2413,6 +2579,7 @@ export function useGameEngine({
       handleStrikePress,
       handleStrikeRelease,
       handleCounter,
+      handleOpenSkills,
       handleUseSkill,
       handleSelectEnchantment,
       handleTravelToAct,

@@ -1,63 +1,101 @@
 /* Declarative Combo-Spending Active Skills.
  * Spending Combo creates a tactical trade-off between maintaining high 5x Escalation
- * DPS tiers vs. unleashing elemental bursts, sustain, or guaranteed shield-shatter stuns. */
-import { ID_FIRE, ID_ICE, ID_LIGHTNING } from './enchantments.js';
+ * DPS tiers vs. triggering reactive interrupts or timed combat stances.
+ * Different skills may run in parallel; self-stacking/refresh while active or on cooldown is blocked. */
 
-export const SKILL_ELEMENTAL_BURST = 'ELEMENTAL_BURST';
-export const SKILL_GUARD_RECOVER = 'GUARD_RECOVER';
-export const SKILL_SHATTER_STUN = 'SHATTER_STUN';
-export const SKILL_ASTRAL_OVERDRIVE = 'ASTRAL_OVERDRIVE';
+export const SKILL_TACTICAL_SURGE = 'TACTICAL_SURGE';
+export const SKILL_BLOOD_PACT = 'BLOOD_PACT';
+export const SKILL_NO_MERCY = 'NO_MERCY';
+
+export const SKILL_RULES = Object.freeze({
+  TACTICAL_SURGE_COST: 5,
+  TACTICAL_SURGE_COOLDOWN_MS: 5000,
+  BLOOD_PACT_COST: 15,
+  BLOOD_PACT_DURATION_MS: 20000,
+  BLOOD_PACT_LIFESTEAL_RATIO: 0.01,
+  BLOOD_PACT_LIFESTEAL_PCT: 1,
+  BLOOD_PACT_ATTACK_SPEED_PCT: 5,
+  NO_MERCY_COST: 15,
+  NO_MERCY_DURATION_MS: 20000,
+  NO_MERCY_DAMAGE_DEALT_PCT: 10,
+  NO_MERCY_DAMAGE_TAKEN_PCT: 10,
+});
+
+function formatDurationSec(ms) {
+  return `${Math.round(ms / 1000)}s`;
+}
 
 export const SKILLS = Object.freeze({
-  [SKILL_ELEMENTAL_BURST]: Object.freeze({
-    id: SKILL_ELEMENTAL_BURST,
+  [SKILL_TACTICAL_SURGE]: Object.freeze({
+    id: SKILL_TACTICAL_SURGE,
     hotkey: '1',
-    name: 'Elemental Surge',
-    icon: '🔥',
-    comboCost: 5,
-    accent: '#f97316',
-    baseDesc: 'Heavy 2.8× elemental strike scaling with active Enchantment. Pierces Counter-Stance.',
-  }),
-  [SKILL_GUARD_RECOVER]: Object.freeze({
-    id: SKILL_GUARD_RECOVER,
-    hotkey: '2',
-    name: 'Guard & Recover',
-    icon: '🛡',
-    comboCost: 5,
-    accent: '#22c55e',
-    baseDesc: 'Restores 22% Max HP, generates 35% Max Shield, and cleanses Timing Bar hexes.',
-  }),
-  [SKILL_ASTRAL_OVERDRIVE]: Object.freeze({
-    id: SKILL_ASTRAL_OVERDRIVE,
-    hotkey: '3',
-    name: 'Astral Overdrive',
-    icon: '✨',
-    comboCost: 8,
+    name: 'Tactical Surge',
+    shortLabel: 'SURGE',
+    icon: '💠',
+    theme: 'surge',
+    comboCost: SKILL_RULES.TACTICAL_SURGE_COST,
+    cooldownMs: SKILL_RULES.TACTICAL_SURGE_COOLDOWN_MS,
+    durationMs: 0,
     accent: '#38bdf8',
-    baseDesc: 'Guaranteed-Crit 3.2× astral barrage that pierces Counter-Stance and armor.',
+    baseDesc: `Interrupts active Caster Hex, Heavy Slam, and Counter-Stance (${formatDurationSec(SKILL_RULES.TACTICAL_SURGE_COOLDOWN_MS)} CD).`,
   }),
-  [SKILL_SHATTER_STUN]: Object.freeze({
-    id: SKILL_SHATTER_STUN,
-    hotkey: '4',
-    name: 'Breaker & Stun',
-    icon: '⚡',
-    comboCost: 10,
-    accent: '#facc15',
-    baseDesc: '2.3× impact + shatters 100% Enemy Shield, breaks Stance/Hex, and Stuns.',
+  [SKILL_BLOOD_PACT]: Object.freeze({
+    id: SKILL_BLOOD_PACT,
+    hotkey: '2',
+    name: 'Blood Pact',
+    shortLabel: 'BLOOD',
+    icon: '🩸',
+    theme: 'blood',
+    comboCost: SKILL_RULES.BLOOD_PACT_COST,
+    cooldownMs: 0,
+    durationMs: SKILL_RULES.BLOOD_PACT_DURATION_MS,
+    lifestealRatio: SKILL_RULES.BLOOD_PACT_LIFESTEAL_RATIO,
+    lifestealPct: SKILL_RULES.BLOOD_PACT_LIFESTEAL_PCT,
+    attackSpeedBonusPct: SKILL_RULES.BLOOD_PACT_ATTACK_SPEED_PCT,
+    accent: '#f43f5e',
+    baseDesc: `${formatDurationSec(SKILL_RULES.BLOOD_PACT_DURATION_MS)}: +${SKILL_RULES.BLOOD_PACT_LIFESTEAL_PCT}% Lifesteal (overheal converts to Shield) & +${SKILL_RULES.BLOOD_PACT_ATTACK_SPEED_PCT}% Attack Speed.`,
+  }),
+  [SKILL_NO_MERCY]: Object.freeze({
+    id: SKILL_NO_MERCY,
+    hotkey: '3',
+    name: 'No Mercy',
+    shortLabel: 'MERCY',
+    icon: '💥',
+    theme: 'mercy',
+    comboCost: SKILL_RULES.NO_MERCY_COST,
+    cooldownMs: 0,
+    durationMs: SKILL_RULES.NO_MERCY_DURATION_MS,
+    damageDealtBonusPct: SKILL_RULES.NO_MERCY_DAMAGE_DEALT_PCT,
+    damageTakenPenaltyPct: SKILL_RULES.NO_MERCY_DAMAGE_TAKEN_PCT,
+    accent: '#f97316',
+    baseDesc: `${formatDurationSec(SKILL_RULES.NO_MERCY_DURATION_MS)}: +${SKILL_RULES.NO_MERCY_DAMAGE_DEALT_PCT}% Damage Dealt and +${SKILL_RULES.NO_MERCY_DAMAGE_TAKEN_PCT}% Damage Taken.`,
   }),
 });
 
-export const SKILL_LIST = Object.freeze([
-  SKILLS[SKILL_ELEMENTAL_BURST],
-  SKILLS[SKILL_GUARD_RECOVER],
-  SKILLS[SKILL_ASTRAL_OVERDRIVE],
-  SKILLS[SKILL_SHATTER_STUN],
+export const SKILL_IDS = Object.freeze([
+  SKILL_TACTICAL_SURGE,
+  SKILL_BLOOD_PACT,
+  SKILL_NO_MERCY,
 ]);
 
-export function getSkillEnchantmentNote(skillId, enchantmentId) {
-  if (skillId !== SKILL_ELEMENTAL_BURST) return null;
-  if (enchantmentId === ID_FIRE) return 'Fire Bonus: +35% Dmg & +2 Burn Stacks (5× triggers 6s Scorched)';
-  if (enchantmentId === ID_ICE) return 'Ice Bonus: +2 Chill Stacks (5× triggers 6s Frostbit -25% Slow)';
-  if (enchantmentId === ID_LIGHTNING) return 'Lightning Bonus: +25% Dmg, +2 Static Stacks (5× Shocked) & interrupts Heavy/Hex';
-  return 'Kinetic Bonus: 3.2× True Damage (ignores Armor Shield)';
+export const SKILL_LIST = Object.freeze([
+  SKILLS[SKILL_TACTICAL_SURGE],
+  SKILLS[SKILL_BLOOD_PACT],
+  SKILLS[SKILL_NO_MERCY],
+]);
+
+/* Plain JSON initial / clean skill timer container (strictly serializable). */
+export function createCleanSkillState() {
+  return {
+    active: {
+      [SKILL_TACTICAL_SURGE]: 0,
+      [SKILL_BLOOD_PACT]: 0,
+      [SKILL_NO_MERCY]: 0,
+    },
+    cooldowns: {
+      [SKILL_TACTICAL_SURGE]: 0,
+      [SKILL_BLOOD_PACT]: 0,
+      [SKILL_NO_MERCY]: 0,
+    },
+  };
 }

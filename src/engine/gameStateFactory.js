@@ -34,6 +34,7 @@ import { createStarterEquipment } from '../data/items.js';
 import { aggregateEquippedAffixes } from '../data/affixes.js';
 import { ACT_ENCOUNTERS, getActGauntletMeta } from '../data/encounters.js';
 import { CITY_ID } from '../data/locations.js';
+import { createCleanSkillState } from '../data/skills.js';
 import {
   createDefaultModifiers,
   createInitialChallenges,
@@ -237,6 +238,7 @@ export function createInitialGameState(
     timing_center: TIMING.DEFAULT_CENTER_RATIO,
     followup_active: false,
     disruption: null,
+    skills: createCleanSkillState(),
     gauntlet: isActStart
       ? { actId: startLocationId, step: 0, total: actTotal }
       : null,

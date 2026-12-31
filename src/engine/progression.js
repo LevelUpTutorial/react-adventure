@@ -57,6 +57,7 @@ import {
 } from '../data/encounters.js';
 import { ITEM_SLOT_KEYS, RARITY_META } from '../data/items.js';
 import { CITY_ID, getLocationById } from '../data/locations.js';
+import { createCleanSkillState } from '../data/skills.js';
 import { computeHeroStats, createActiveRun, createInitialGameState } from './gameStateFactory.js';
 import {
   evaluateRunModifiers,
@@ -965,6 +966,7 @@ export function stageRunSummary(state, summaryOptions) {
     parry_tight_active: false,
     followup_active: false,
     disruption: null,
+    skills: createCleanSkillState(),
     lastRunSummary: summary,
     hero: {
       ...state.hero,
@@ -1106,6 +1108,7 @@ export function returnToCity(state) {
     parry_tight_active: false,
     followup_active: false,
     disruption: null,
+    skills: createCleanSkillState(),
     timing_center: TIMING.DEFAULT_CENTER_RATIO,
     hero: {
       ...state.hero,
@@ -1156,6 +1159,7 @@ export function enterAct(state, actId, { modifiers = null, savePreset = false } 
     parry_tight_active: false,
     followup_active: false,
     disruption: null,
+    skills: createCleanSkillState(),
     timing_center: TIMING.DEFAULT_CENTER_RATIO,
     hero: {
       ...normalizedHero,

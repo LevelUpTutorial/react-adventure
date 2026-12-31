@@ -34,18 +34,25 @@ import {
   AFFIX_SKILL_REFUND,
 } from '@/data/affixes.js';
 import {
-  SKILL_ASTRAL_OVERDRIVE,
-  SKILL_ELEMENTAL_BURST,
-  SKILL_GUARD_RECOVER,
-  SKILL_SHATTER_STUN,
+  SKILL_BLOOD_PACT,
+  SKILL_NO_MERCY,
+  SKILL_RULES,
+  SKILL_TACTICAL_SURGE,
 } from '@/data/skills.js';
 import { CITY_ID } from '@/data/locations.js';
 import { createInitialGameState, computeHeroStats } from '@/engine/gameStateFactory.js';
-import { createActiveEnemy, returnToCity } from '@/engine/progression.js';
+import {
+  createActiveEnemy,
+  enterAct,
+  retreatWithRunSummary,
+  returnToCity,
+} from '@/engine/progression.js';
 import {
   advanceEnemyElementalTimers,
+  advanceHeroSkillTimers,
   applyComboHit,
   applyComboMiss,
+  canActivateSkill,
   createCleanEnemyStatus,
   evaluateTiming,
   getComboEscalation,
@@ -58,10 +65,12 @@ import {
   getHeavySlamWindupMs,
   getParryWindowMs,
   getTimingWindows,
+  isBloodPactActive,
   isEnemyFrostbit,
   isEnemyScorched,
   isEnemyShocked,
   isEnemyTelegraphChanneling,
+  isNoMercyActive,
   resolveCounterStanceEnd,
   resolveEnemyBurnTick,
   resolveEnemyChillExpire,
@@ -263,16 +272,19 @@ describe('combo escalation & timing helpers', () => {
 
   it('computes Chill/Frostbit slow %, payoff flags/multipliers, Heavy Slam windup, and telegraph channeling helpers', () => {
     expect(getEnemyChillSlowPct(null)).toBe(0);
-    expect(getEnemyChillSlowPct({ status: { chillStacks: 1 } })).toBe(5);
-    expect(getEnemyChillSlowPct({ status: { chillStacks: 2 } })).toBe(10);
-    expect(getEnemyChillSlowPct({ status: { chillStacks: 4 } })).toBe(20);
-    expect(getEnemyChillSlowPct({ status: { chillStacks: 9 } })).toBe(20);
-    expect(getEnemyChillSlowPct({ status: { chillStacks: 5, frostbitRemainingMs: 6000 } })).toBe(25);
+    expect(getEnemyChillSlowPct({ status: { chillStacks: 1 } })).toBe(10);
+    expect(getEnemyChillSlowPct({ status: { chillStacks: 2 } })).toBe(15);
+    expect(getEnemyChillSlowPct({ status: { chillStacks: 3 } })).toBe(20);
+    expect(getEnemyChillSlowPct({ status: { chillStacks: 4 } })).toBe(25);
+    expect(getEnemyChillSlowPct({ status: { chillStacks: 9 } })).toBe(25);
+    expect(getEnemyChillSlowPct({ status: { chillStacks: 5, frostbitRemainingMs: 6000 } })).toBe(30);
 
     expect(getEnemyChillCooldownMult(0, false)).toBe(1);
-    expect(getEnemyChillCooldownMult(2, false)).toBeCloseTo(1 / 0.9, 5);
-    expect(getEnemyChillCooldownMult(4, false)).toBeCloseTo(1 / 0.8, 5);
-    expect(getEnemyChillCooldownMult(5, true)).toBeCloseTo(1 / 0.75, 5);
+    expect(getEnemyChillCooldownMult(1, false)).toBeCloseTo(1 / 0.9, 5);
+    expect(getEnemyChillCooldownMult(2, false)).toBeCloseTo(1 / 0.85, 5);
+    expect(getEnemyChillCooldownMult(3, false)).toBeCloseTo(1 / 0.8, 5);
+    expect(getEnemyChillCooldownMult(4, false)).toBeCloseTo(1 / 0.75, 5);
+    expect(getEnemyChillCooldownMult(5, true)).toBeCloseTo(1 / 0.7, 5);
 
     expect(isEnemyFrostbit(null)).toBe(false);
     expect(isEnemyFrostbit({ status: { chillStacks: 4, frostbitRemainingMs: 0 } })).toBe(false);
@@ -595,7 +607,7 @@ describe('resolveHeroStrike', () => {
     expect(hitBreak.events[0].damage).toBe(100);
   });
 
-  it('Ice ramps Chill (-5% per stack up to 4x = -20%), triggers 6s Frostbit on hit 5 (-25% cap, no freeze, +45% Lightning), and expires smoothly', () => {
+  it('Ice ramps Chill (-10%/-15%/-20%/-25% up to 4x), triggers 6s Frostbit on hit 5 (-30% cap, no freeze, +45% Lightning), and expires smoothly', () => {
     Math.random.mockReturnValue(0.99); // no crit
     let state = makeCombatState(GENDER_MALE, 'WILD_BOAR');
     state.hero.current_enchantment = ID_ICE;
@@ -607,20 +619,20 @@ describe('resolveHeroStrike', () => {
     state.active_enemy.attack_cooldown = 1500;
     state.active_enemy.current_max_cd = 1500;
 
-    // Hits 1-4 ramp Chill (-5%, -10%, -15%, -20%) with 4s buildup timer
+    // Hits 1-4 ramp Chill (-10%, -15%, -20%, -25%) with 4s buildup timer
     for (let i = 1; i <= 4; i += 1) {
       const res = resolveHeroStrike(state, { timingTier: 'good' });
       state = res.nextState;
       expect(res.events[0].appliedSlow).toBe(true);
       expect(res.events[0].chillStacks).toBe(i);
-      expect(getEnemyChillSlowPct(state.active_enemy)).toBe(i * 5);
+      expect(getEnemyChillSlowPct(state.active_enemy)).toBe(10 + (i - 1) * 5);
       expect(state.active_enemy.status.chillRemainingMs).toBe(ENCHANTMENT_RULES.ICE_CHILL_DURATION_MS);
       expect(res.events[0].appliedFrostbit).toBe(false);
       expect(isEnemyFrostbit(state.active_enemy)).toBe(false);
     }
 
-    // At 4 stacks (-20% speed), cooldown multiplier is 1 / 0.8 = 1.25x (1500 -> 1875ms)
-    expect(state.active_enemy.current_max_cd).toBeCloseTo(1875, -1);
+    // At 4 stacks (-25% speed), cooldown multiplier is 1 / 0.75 = 1.3333x (1500 -> 2000ms)
+    expect(state.active_enemy.current_max_cd).toBeCloseTo(2000, -1);
 
     // Expire Chill during buildup -> smoothly rescales enemy cooldown back to unchilled tempo
     const chillExpired = resolveEnemyChillExpire(state);
@@ -636,15 +648,15 @@ describe('resolveHeroStrike', () => {
       events: [],
     });
 
-    // Hit 5 triggers 6s Frostbit (-25% slow cap, no hard freeze: enemy cooldown stays finite at 2000ms)
+    // Hit 5 triggers 6s Frostbit (-30% slow cap, no hard freeze: enemy cooldown stays finite at 2143ms)
     const hit5 = resolveHeroStrike(state, { timingTier: 'good' });
     state = hit5.nextState;
     expect(hit5.events[0].appliedFrostbit).toBe(true);
     expect(isEnemyFrostbit(state.active_enemy)).toBe(true);
-    expect(getEnemyChillSlowPct(state.active_enemy)).toBe(25);
+    expect(getEnemyChillSlowPct(state.active_enemy)).toBe(30);
     expect(state.active_enemy.status.frostbitRemainingMs).toBe(ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_DURATION_MS);
     expect(state.active_enemy.status.chillRemainingMs).toBe(0);
-    expect(state.active_enemy.current_max_cd).toBeCloseTo(2000, -1); // 1500 / 0.75 = 2000ms (never halted)
+    expect(state.active_enemy.current_max_cd).toBeCloseTo(Math.round(1500 / 0.7), -1); // 2143ms (never halted)
     expect(state.active_enemy.attack_cooldown).toBeGreaterThan(0);
 
     // Swapping to Lightning cashes in Frostbit for +45% damage!
@@ -1057,7 +1069,7 @@ describe('resolveHeroParry', () => {
   });
 });
 
-describe('resolveHeroSkill', () => {
+describe('resolveHeroSkill (Tactical Surge, Blood Pact, No Mercy)', () => {
   beforeEach(() => {
     vi.spyOn(Math, 'random').mockReturnValue(0.99);
   });
@@ -1066,127 +1078,359 @@ describe('resolveHeroSkill', () => {
     vi.restoreAllMocks();
   });
 
-  it('guards against unknown skill, out-of-combat, and insufficient combo', () => {
+  it('guards against unknown skill, out-of-combat, insufficient combo, active skill, and cooldown', () => {
     const idle = createInitialGameState();
-    expect(resolveHeroSkill(idle, SKILL_ELEMENTAL_BURST)).toEqual({ nextState: idle, events: [] });
+    expect(canActivateSkill(idle, SKILL_TACTICAL_SURGE)).toBe(false);
+    expect(resolveHeroSkill(idle, SKILL_TACTICAL_SURGE)).toEqual({ nextState: idle, events: [] });
 
-    const combat = makeCombatState(GENDER_MALE, 'WILD_BOAR', { attack_combo: 2 });
+    const combat = makeCombatState(GENDER_MALE, 'WILD_BOAR', { attack_combo: 4 });
+    expect(canActivateSkill(combat, 'UNKNOWN')).toBe(false);
     expect(resolveHeroSkill(combat, 'UNKNOWN')).toEqual({ nextState: combat, events: [] });
-    expect(resolveHeroSkill(combat, SKILL_ELEMENTAL_BURST)).toEqual({ nextState: combat, events: [] });
+    expect(canActivateSkill(combat, SKILL_TACTICAL_SURGE)).toBe(false);
+    expect(resolveHeroSkill(combat, SKILL_TACTICAL_SURGE)).toEqual({ nextState: combat, events: [] });
+
+    const rich = makeCombatState(GENDER_MALE, 'WILD_BOAR', { attack_combo: 50 });
+    expect(canActivateSkill(rich, SKILL_TACTICAL_SURGE)).toBe(true);
+    expect(canActivateSkill(rich, SKILL_BLOOD_PACT)).toBe(true);
+    expect(canActivateSkill(rich, SKILL_NO_MERCY)).toBe(true);
   });
 
-  it('executes GUARD_RECOVER with heal/shield, hex cleanse, and capped skill refund', () => {
-    let state = makeCombatState(GENDER_MALE, 'WILD_BOAR', {
+  it('TACTICAL_SURGE (5x, 5s CD) interrupts Caster Hex, Heavy Slam, and Counter-Stance (preserving far-left strike reset) and enforces 5s cooldown', () => {
+    // 1. Interrupts both channeling Caster Hex AND active Timing Bar Hex, respects capped 2x refund
+    let hexState = makeCombatState(GENDER_MALE, 'DARK_ACOLYTE', {
       attack_combo: 10,
       disruption: { type: 'shrink' },
+    });
+    hexState = withAffixes(hexState, [{ id: AFFIX_SKILL_REFUND, value: 99 }]); // capped at floor(5 * 0.5) = 2
+    hexState.active_enemy.casting = true;
+
+    const hexRes = resolveHeroSkill(hexState, SKILL_TACTICAL_SURGE);
+    expect(hexRes.events[0]).toMatchObject({
+      type: 'heroSkill',
+      skillId: SKILL_TACTICAL_SURGE,
+      didInterrupt: true,
+      castInterrupted: true,
+      hexCleansed: true,
+      heavyInterrupted: false,
+      stanceBroken: false,
+      interruptedTypes: ['hex'],
+      cooldownMs: SKILL_RULES.TACTICAL_SURGE_COOLDOWN_MS,
+      refunded: 2,
+      combo: 7, // 10 - 5 + 2
+    });
+    expect(hexRes.nextState.active_enemy.casting).toBe(false);
+    expect(hexRes.nextState.disruption).toBeNull();
+    expect(hexRes.nextState.skills.cooldowns[SKILL_TACTICAL_SURGE]).toBe(5000);
+
+    // Blocked while on cooldown even with 50x Combo
+    const onCd = { ...hexRes.nextState, attack_combo: 50 };
+    expect(canActivateSkill(onCd, SKILL_TACTICAL_SURGE)).toBe(false);
+    expect(resolveHeroSkill(onCd, SKILL_TACTICAL_SURGE)).toEqual({ nextState: onCd, events: [] });
+
+    // Partial timer tick (3000ms) keeps cooldown active at 2000ms; remaining 2000ms clears cooldown cleanly
+    const partialCd = advanceHeroSkillTimers(onCd, 3000);
+    expect(partialCd.nextState.skills.cooldowns[SKILL_TACTICAL_SURGE]).toBe(2000);
+    expect(canActivateSkill(partialCd.nextState, SKILL_TACTICAL_SURGE)).toBe(false);
+    const doneCd = advanceHeroSkillTimers(partialCd.nextState, 2000);
+    expect(doneCd.nextState.skills.cooldowns[SKILL_TACTICAL_SURGE]).toBe(0);
+    expect(doneCd.events).toEqual([
+      { type: 'skillCooldownReady', skillId: SKILL_TACTICAL_SURGE, skillName: 'Tactical Surge' },
+    ]);
+    expect(canActivateSkill(doneCd.nextState, SKILL_TACTICAL_SURGE)).toBe(true);
+
+    // 2. Interrupts Heavy Slam channel and resets heavy swing cooldown to normal chilled cycle
+    const heavyState = makeCombatState(GENDER_MALE, 'WILD_WOLF', { attack_combo: 5 });
+    heavyState.active_enemy.attack_speed = 1400;
+    heavyState.active_enemy.heavy_attack_next = true;
+    heavyState.active_enemy.attack_cooldown = 350;
+    heavyState.active_enemy.current_max_cd = 1800;
+
+    const heavyRes = resolveHeroSkill(heavyState, SKILL_TACTICAL_SURGE);
+    expect(heavyRes.events[0]).toMatchObject({
+      didInterrupt: true,
+      heavyInterrupted: true,
+      interruptedTypes: ['heavy'],
+      combo: 0,
+    });
+    expect(heavyRes.nextState.active_enemy.heavy_attack_next).toBe(false);
+    expect(heavyRes.nextState.active_enemy.attack_cooldown).toBe(1400);
+    expect(heavyRes.nextState.active_enemy.current_max_cd).toBe(1400);
+
+    // 3. Breaks active Counter-Stance preserving exact resolveCounterStanceEnd() far-left reset invariant
+    const counterState = makeCombatState(GENDER_FEMALE, 'BANDIT_CAPTAIN', {
+      attack_combo: 12,
       followup_active: true,
     });
-    state = withAffixes(state, [{ id: AFFIX_SKILL_REFUND, value: 99 }]); // capped at floor(5 * 0.5) = 2
-    state.hero.health = 100;
-    state.hero.shield = 10;
+    counterState.active_enemy.stance_state = 'active';
+    counterState.hero.attack_cooldown = 15; // stranded near center
 
-    const res = resolveHeroSkill(state, SKILL_GUARD_RECOVER);
-    expect(res.events[0]).toMatchObject({
-      type: 'heroSkill',
-      skillId: SKILL_GUARD_RECOVER,
-      isHeal: true,
-      healed: Math.round(416 * 0.22),
-      shieldGained: Math.round(270 * 0.35),
-      refunded: 2,
+    const counterRes = resolveHeroSkill(counterState, SKILL_TACTICAL_SURGE);
+    expect(counterRes.events[0]).toMatchObject({
+      didInterrupt: true,
+      stanceBroken: true,
+      interruptedTypes: ['stance'],
       combo: 7,
     });
-    expect(res.nextState.disruption).toBeNull();
-    expect(res.nextState.followup_active).toBe(false);
+    expect(counterRes.nextState.active_enemy.stance_state).toBe('idle');
+    expect(counterRes.nextState.followup_active).toBe(false);
+    const duelistStats = computeHeroStats(counterRes.nextState.hero);
+    expect(counterRes.nextState.hero.attack_cooldown).toBe(
+      getEffectiveAttackSpeed(duelistStats.attack_speed, 7, false),
+    );
+
+    // 4. Casting with no active telegraph still activates cleanly with didInterrupt: false & starts 5s CD
+    const calmState = makeCombatState(GENDER_MALE, 'WILD_BOAR', { attack_combo: 5 });
+    const calmRes = resolveHeroSkill(calmState, SKILL_TACTICAL_SURGE);
+    expect(calmRes.events[0]).toMatchObject({
+      skillId: SKILL_TACTICAL_SURGE,
+      didInterrupt: false,
+      interruptedTypes: [],
+      cooldownMs: 5000,
+    });
+    expect(calmRes.nextState.skills.cooldowns[SKILL_TACTICAL_SURGE]).toBe(5000);
   });
 
-  it('executes ELEMENTAL_BURST across all 4 enchantments (Fire +2 Burn, Ice +2 Chill/Frostbit, Lightning +2 Static + Interrupt, Kinetic)', () => {
-    const base = makeCombatState(GENDER_MALE, 'DARK_ACOLYTE', {
-      attack_combo: 6,
-      disruption: { type: 'reverse' },
+  it('BLOOD_PACT (15x, 20s) grants +1% Lifesteal, converts overheal to Shield clamped to shield_max, and gives +5% Attack Speed respecting MIN_ATTACK_SPEED', () => {
+    let state = makeCombatState(GENDER_MALE, 'WILD_BOAR', { attack_combo: 18 });
+    state = withAffixes(state, [{ id: AFFIX_SKILL_REFUND, value: 12 }]); // capped at floor(15 * 0.5) = 7
+    state.hero.sword = { ...state.hero.sword, itemStats: { attack: 995, bonus_damage: 0, attack_speed: 0 } }; // total atk = 1000
+    state.active_enemy.health = 50000;
+    state.active_enemy.health_full = 50000;
+    state.active_enemy.shield = 0;
+
+    const stats = computeHeroStats(state.hero);
+    const maxHp = stats.health_full; // 416
+    const shieldMax = stats.shield_max; // 270
+
+    // Activate Blood Pact
+    const castRes = resolveHeroSkill(state, SKILL_BLOOD_PACT);
+    expect(castRes.events[0]).toMatchObject({
+      type: 'heroSkill',
+      skillId: SKILL_BLOOD_PACT,
+      durationMs: 20000,
+      refunded: 7,
+      combo: 10, // 18 - 15 + 7
     });
-    base.active_enemy.health = 500;
-    base.active_enemy.shield = 80;
-    base.active_enemy.casting = true;
+    expect(isBloodPactActive(castRes.nextState)).toBe(true);
+    expect(castRes.nextState.skills.active[SKILL_BLOOD_PACT]).toBe(20000);
 
-    const fire = resolveHeroSkill(
-      { ...base, hero: { ...base.hero, current_enchantment: ID_FIRE } },
-      SKILL_ELEMENTAL_BURST,
+    // +5% Attack Speed in getEffectiveAttackSpeed() and respects MIN_ATTACK_SPEED = 350
+    const baseSpeed = getEffectiveAttackSpeed(1540, 10, false, { bloodPactActive: false });
+    const boostedSpeed = getEffectiveAttackSpeed(1540, 10, false, { bloodPactActive: true });
+    expect(boostedSpeed).toBe(Math.max(MIN_ATTACK_SPEED, Math.round(baseSpeed * 0.95)));
+    expect(getEffectiveAttackSpeed(360, 0, false, { bloodPactActive: true })).toBe(MIN_ATTACK_SPEED);
+
+    // 1. Injured hero heals HP directly (+1% lifesteal on 1500 dmg = 15 HP), zero overheal shield
+    const injuredState = {
+      ...castRes.nextState,
+      hero: { ...castRes.nextState.hero, health: 200, shield: 0 },
+    };
+    const hit1 = resolveHeroStrike(injuredState, { timingTier: 'good' });
+    const expectedLifesteal1 = Math.max(1, Math.round(hit1.events[0].damage * 0.01));
+    expect(hit1.events[0].bloodPactHpHealed).toBe(expectedLifesteal1);
+    expect(hit1.events[0].bloodPactShieldGained).toBe(0);
+    expect(hit1.nextState.hero.health).toBe(200 + expectedLifesteal1);
+    expect(hit1.nextState.hero.shield).toBe(0);
+    // Next cooldown uses Blood Pact +5% attack speed automatically
+    expect(hit1.nextState.hero.attack_cooldown).toBe(
+      getEffectiveAttackSpeed(stats.attack_speed, hit1.nextState.attack_combo, false, { bloodPactActive: true }),
     );
-    expect(fire.events[0].burnSeconds).toBe(ENCHANTMENT_RULES.FIRE_BURN_DURATION_SEC);
-    expect(fire.events[0].appliedBurnStacks).toBe(2);
-    expect(fire.nextState.active_enemy.burn_ticks).toBe(ENCHANTMENT_RULES.FIRE_BURN_DURATION_SEC);
-    expect(fire.nextState.active_enemy.burn_stacks).toBe(2);
 
-    // Ice Elemental Surge adds +2 Chill -> from 3 stacks hits 5 and triggers 6s Frostbit
-    const ice = resolveHeroSkill(
-      {
-        ...base,
-        hero: { ...base.hero, current_enchantment: ID_ICE },
-        active_enemy: {
-          ...base.active_enemy,
-          status: { ...createCleanEnemyStatus(), chillStacks: 3, chillRemainingMs: 2000 },
-        },
+    // 2. Partial overheal splits cleanly between missing HP and Shield
+    const nearFullState = {
+      ...castRes.nextState,
+      hero: { ...castRes.nextState.hero, health: maxHp - 4, shield: 10 },
+    };
+    const hit2 = resolveHeroStrike(nearFullState, { timingTier: 'good' });
+    const expectedLifesteal2 = Math.max(1, Math.round(hit2.events[0].damage * 0.01));
+    expect(expectedLifesteal2).toBeGreaterThan(4);
+    expect(hit2.events[0].bloodPactHpHealed).toBe(4);
+    expect(hit2.events[0].bloodPactShieldGained).toBe(expectedLifesteal2 - 4);
+    expect(hit2.nextState.hero.health).toBe(maxHp);
+    expect(hit2.nextState.hero.shield).toBe(10 + (expectedLifesteal2 - 4));
+
+    // 3. Full HP + near-capped Shield clamps converted overheal strictly to shield_max
+    const nearCapShield = {
+      ...castRes.nextState,
+      hero: { ...castRes.nextState.hero, health: maxHp, shield: shieldMax - 3 },
+    };
+    const hit3 = resolveHeroStrike(nearCapShield, { timingTier: 'good' });
+    expect(hit3.events[0].bloodPactHpHealed).toBe(0);
+    expect(hit3.events[0].bloodPactShieldGained).toBe(3);
+    expect(hit3.nextState.hero.shield).toBe(shieldMax);
+
+    // 4. Parry Riposte also triggers Blood Pact lifesteal & overheal -> shield
+    const parryState = {
+      ...castRes.nextState,
+      hero: { ...castRes.nextState.hero, health: maxHp - 2, shield: 0 },
+    };
+    const parryRes = resolveHeroParry(parryState, { inWindow: true });
+    expect(parryRes.events[0].bloodPactHpHealed).toBe(2);
+    expect(parryRes.events[0].bloodPactShieldGained).toBeGreaterThan(0);
+
+    // 5. Expires cleanly after 20000ms
+    const expired = advanceHeroSkillTimers(castRes.nextState, 20000);
+    expect(isBloodPactActive(expired.nextState)).toBe(false);
+    expect(expired.events).toEqual([
+      { type: 'skillExpired', skillId: SKILL_BLOOD_PACT, skillName: 'Blood Pact' },
+    ]);
+  });
+
+  it('NO_MERCY (15x, 20s) applies +10% Damage Dealt and +10% Damage Taken without breaking shield order or death-cause classification', () => {
+    let base = makeCombatState(GENDER_MALE, 'WILD_BOAR', { attack_combo: 15 });
+    base.hero.sword = { ...base.hero.sword, itemStats: { attack: 995, bonus_damage: 0, attack_speed: 0 } }; // total atk = 1000
+    base.hero.current_enchantment = ID_FIRE;
+    base.active_enemy.health = 50000;
+    base.active_enemy.health_full = 50000;
+    base.active_enemy.shield = 0;
+    base.active_enemy.attack = 100;
+
+    // Baseline strike without No Mercy (at combo 0)
+    const controlHit = resolveHeroStrike({ ...base, attack_combo: 0 }, { timingTier: 'good' });
+    expect(controlHit.events[0].damage).toBe(1000);
+
+    // Activate No Mercy (15x -> 0x combo, 20s duration)
+    const castRes = resolveHeroSkill(base, SKILL_NO_MERCY);
+    expect(castRes.events[0]).toMatchObject({
+      type: 'heroSkill',
+      skillId: SKILL_NO_MERCY,
+      durationMs: 20000,
+      combo: 0,
+    });
+    expect(isNoMercyActive(castRes.nextState)).toBe(true);
+    expect(castRes.nextState.skills.active[SKILL_NO_MERCY]).toBe(20000);
+
+    // 1. +10% Damage Dealt on hero direct strikes (1000 -> 1100)
+    const mercyHit = resolveHeroStrike(castRes.nextState, { timingTier: 'good' });
+    expect(mercyHit.events[0].damage).toBe(1100);
+
+    // 2. +10% Damage Dealt on Fire Burn DoT ticks
+    const controlBurn = resolveEnemyBurnTick(controlHit.nextState);
+    const mercyBurn = resolveEnemyBurnTick(mercyHit.nextState);
+    expect(mercyBurn.events[0].damage).toBe(Math.round(controlBurn.events[0].damage * 1.1));
+
+    // 3. +10% Damage Taken on incoming enemy strike, keeping Shield-before-HP absorption order
+    const shieldedHero = {
+      ...castRes.nextState,
+      hero: { ...castRes.nextState.hero, health: 300, shield: 40 },
+    };
+    const enemyStrike = resolveEnemyStrike(shieldedHero);
+    expect(enemyStrike.events[0].damage).toBe(110); // 100 * 1.10
+    expect(enemyStrike.events[0].shieldAbsorbed).toBe(40);
+    expect(enemyStrike.events[0].hpDamage).toBe(70);
+    expect(enemyStrike.nextState.hero.shield).toBe(0);
+    expect(enemyStrike.nextState.hero.health).toBe(230);
+
+    // 4. Preserves exact causeOfDeath classification when No Mercy +10% makes an enemy strike lethal
+    const lethalState = {
+      ...castRes.nextState,
+      parry_tight_active: true,
+      hero: { ...castRes.nextState.hero, health: 105, shield: 0 }, // survives 100, dies to 110!
+    };
+    const lethalRes = resolveEnemyStrike(lethalState);
+    expect(lethalRes.nextState.hero.health).toBe(0);
+    expect(lethalRes.nextState.lastRunSummary.causeOfDeath).toBe(CAUSE_OF_DEATH.MISSED_TIGHT_PARRY);
+    // Hero defeat resets active skill timers cleanly
+    expect(isNoMercyActive(lethalRes.nextState)).toBe(false);
+
+    // 5. +10% Damage Taken on Counter-Stance reflection
+    const controlCounterState = {
+      ...base,
+      attack_combo: 0,
+      hero: { ...base.hero, health: 300, shield: 0 },
+      active_enemy: {
+        ...base.active_enemy,
+        archetype: ARCHETYPE_COUNTER,
+        stance_state: 'active',
       },
-      SKILL_ELEMENTAL_BURST,
-    );
-    expect(ice.events[0].appliedSlow).toBe(true);
-    expect(ice.events[0].chillStacks).toBe(5);
-    expect(ice.events[0].appliedFrostbit).toBe(true);
-    expect(isEnemyFrostbit(ice.nextState.active_enemy)).toBe(true);
-    expect(ice.nextState.active_enemy.status.frostbitRemainingMs).toBe(
-      ENCHANTMENT_RULES.ELEMENTAL_PAYOFF_DURATION_MS,
-    );
+    };
+    const controlReflect = resolveHeroStrike(controlCounterState, { timingTier: 'good' });
+    const mercyCounterState = {
+      ...castRes.nextState,
+      hero: { ...castRes.nextState.hero, health: 300, shield: 0 },
+      active_enemy: {
+        ...castRes.nextState.active_enemy,
+        archetype: ARCHETYPE_COUNTER,
+        stance_state: 'active',
+      },
+    };
+    const reflectRes = resolveHeroStrike(mercyCounterState, { timingTier: 'good' });
+    expect(reflectRes.events[0].type).toBe('counterReflected');
+    expect(reflectRes.events[0].damage).toBe(Math.round(controlReflect.events[0].damage * 1.1));
 
-    const lightning = resolveHeroSkill(
-      { ...base, hero: { ...base.hero, current_enchantment: ID_LIGHTNING } },
-      SKILL_ELEMENTAL_BURST,
-    );
-    expect(lightning.events[0].castInterrupted).toBe(true);
-    expect(lightning.events[0].appliedStun).toBe(true);
-    expect(lightning.events[0].staticStacks).toBe(2);
-    expect(lightning.nextState.active_enemy.status.staticStacks).toBe(2);
-    expect(lightning.nextState.disruption).toBeNull();
-
-    const kinetic = resolveHeroSkill(
-      { ...base, hero: { ...base.hero, current_enchantment: ID_NONE } },
-      SKILL_ELEMENTAL_BURST,
-    );
-    expect(kinetic.events[0].damage).toBe(Math.floor(5 * (1 + 25 / 100) * 3.2));
-    expect(kinetic.nextState.active_enemy.shield).toBe(80); // ignored, not reduced
+    // 6. Expires cleanly after 20000ms
+    const expired = advanceHeroSkillTimers(castRes.nextState, 20000);
+    expect(isNoMercyActive(expired.nextState)).toBe(false);
+    expect(expired.events).toEqual([
+      { type: 'skillExpired', skillId: SKILL_NO_MERCY, skillName: 'No Mercy' },
+    ]);
   });
 
-  it('executes ASTRAL_OVERDRIVE (forced crit + armor pierce) and SHATTER_STUN (full break + stun + combo affix)', () => {
-    let state = makeCombatState(GENDER_MALE, 'BANDIT_CAPTAIN', {
-      attack_combo: 12,
-      disruption: { type: 'shrink' },
-    });
-    state = withAffixes(state, [{ id: AFFIX_SHIELD_BREAK_COMBO, value: 5 }]);
-    state.active_enemy.stance_state = 'active';
-    state.active_enemy.health = 500;
-    state.active_enemy.shield = 100;
-    state.active_enemy.shield_full = 100;
+  it('supports parallel activation of different skills, blocks self-stacking/refresh, and resets timers on City/Act/Retreat', () => {
+    let state = makeCombatState(GENDER_MALE, 'DARK_ACOLYTE', { attack_combo: 40 });
+    state.hero.sword = { ...state.hero.sword, itemStats: { attack: 995, bonus_damage: 0, attack_speed: 0 } };
+    state.active_enemy.health = 50000;
+    state.active_enemy.health_full = 50000;
+    state.active_enemy.shield = 0;
+    state.active_enemy.casting = true;
 
-    const overdrive = resolveHeroSkill(state, SKILL_ASTRAL_OVERDRIVE);
-    expect(overdrive.events[0].isCrit).toBe(true);
-    expect(overdrive.nextState.active_enemy.shield).toBe(100); // bypassed
+    // Activate Blood Pact (15x), No Mercy (15x), and Tactical Surge (5x) all in parallel!
+    state = resolveHeroSkill(state, SKILL_BLOOD_PACT).nextState;
+    expect(state.attack_combo).toBe(25);
+    expect(isBloodPactActive(state)).toBe(true);
+    expect(canActivateSkill(state, SKILL_NO_MERCY)).toBe(true);
+    expect(canActivateSkill(state, SKILL_TACTICAL_SURGE)).toBe(true);
 
-    const shatter = resolveHeroSkill(state, SKILL_SHATTER_STUN);
-    expect(shatter.events[0]).toMatchObject({
-      skillId: SKILL_SHATTER_STUN,
-      shieldBroken: true,
-      shieldBreakComboBonus: 5,
-      appliedStun: true,
-      castInterrupted: true,
-      combo: 7, // 12 - 10 + 5
-    });
-    expect(shatter.nextState.active_enemy.shield).toBe(0);
-    expect(shatter.nextState.active_enemy.stance_state).toBe('idle');
-    expect(shatter.nextState.disruption).toBeNull();
+    state = resolveHeroSkill(state, SKILL_NO_MERCY).nextState;
+    expect(state.attack_combo).toBe(10);
+    expect(isBloodPactActive(state)).toBe(true);
+    expect(isNoMercyActive(state)).toBe(true);
+    expect(canActivateSkill(state, SKILL_TACTICAL_SURGE)).toBe(true);
 
-    // Lethal skill triggers enemyDefeated
-    const low = { ...state, active_enemy: { ...state.active_enemy, health: 1 } };
-    const win = resolveHeroSkill(low, SKILL_ASTRAL_OVERDRIVE);
-    expect(win.events.map((e) => e.type)).toEqual(['heroSkill', 'enemyDefeated']);
+    const surgeRes = resolveHeroSkill(state, SKILL_TACTICAL_SURGE);
+    state = surgeRes.nextState;
+    expect(state.attack_combo).toBe(5);
+    expect(surgeRes.events[0].castInterrupted).toBe(true);
+    expect(state.skills.active[SKILL_BLOOD_PACT]).toBe(20000);
+    expect(state.skills.active[SKILL_NO_MERCY]).toBe(20000);
+    expect(state.skills.cooldowns[SKILL_TACTICAL_SURGE]).toBe(5000);
+
+    // Advance 4s -> strictly block re-casting/refreshing active Blood Pact, active No Mercy, AND cooling Tactical Surge even with 50x Combo
+    state = { ...advanceHeroSkillTimers(state, 4000).nextState, attack_combo: 50 };
+    expect(state.skills.active[SKILL_BLOOD_PACT]).toBe(16000);
+    expect(state.skills.active[SKILL_NO_MERCY]).toBe(16000);
+    expect(state.skills.cooldowns[SKILL_TACTICAL_SURGE]).toBe(1000);
+
+    expect(canActivateSkill(state, SKILL_BLOOD_PACT)).toBe(false);
+    expect(canActivateSkill(state, SKILL_NO_MERCY)).toBe(false);
+    expect(canActivateSkill(state, SKILL_TACTICAL_SURGE)).toBe(false);
+    expect(resolveHeroSkill(state, SKILL_BLOOD_PACT)).toEqual({ nextState: state, events: [] });
+    expect(resolveHeroSkill(state, SKILL_NO_MERCY)).toEqual({ nextState: state, events: [] });
+    expect(resolveHeroSkill(state, SKILL_TACTICAL_SURGE)).toEqual({ nextState: state, events: [] });
+
+    // Striking while BOTH Blood Pact & No Mercy run in parallel applies +10% DMG AND +1% lifesteal on the amplified hit
+    const comboHit = resolveHeroStrike(
+      { ...state, attack_combo: 0, hero: { ...state.hero, health: 200, shield: 0 } },
+      { timingTier: 'good' },
+    );
+    expect(comboHit.events[0].damage).toBe(1100);
+    expect(comboHit.events[0].bloodPactHpHealed).toBe(11);
+
+    // Timers reset cleanly on returnToCity(), enterAct(), and retreatWithRunSummary()
+    const inCity = returnToCity(state);
+    expect(inCity.skills.active[SKILL_BLOOD_PACT]).toBe(0);
+    expect(inCity.skills.active[SKILL_NO_MERCY]).toBe(0);
+    expect(inCity.skills.cooldowns[SKILL_TACTICAL_SURGE]).toBe(0);
+
+    const reEntered = enterAct(state, 'act1');
+    expect(reEntered.skills.active[SKILL_BLOOD_PACT]).toBe(0);
+    expect(reEntered.skills.active[SKILL_NO_MERCY]).toBe(0);
+    expect(reEntered.skills.cooldowns[SKILL_TACTICAL_SURGE]).toBe(0);
+
+    const retreated = retreatWithRunSummary(state);
+    expect(retreated.skills.active[SKILL_BLOOD_PACT]).toBe(0);
+    expect(retreated.skills.active[SKILL_NO_MERCY]).toBe(0);
+    expect(retreated.skills.cooldowns[SKILL_TACTICAL_SURGE]).toBe(0);
   });
 });
 
@@ -1456,35 +1700,38 @@ describe('edge-case interrupts and optional state fallbacks', () => {
     expect(res.nextState.disruption).toEqual({ type: 'shrink' });
   });
 
-  it('SKILL_ELEMENTAL_BURST with Lightning interrupts both Caster Hex and Heavy Slam channels', () => {
+  it('SKILL_TACTICAL_SURGE interrupts Caster Hex, Heavy Slam, and Counter-Stance regardless of equipped enchantment', () => {
     Math.random.mockReturnValue(0.99);
     const caster = makeCombatState(GENDER_MALE, 'DARK_ACOLYTE', {
       attack_combo: 6,
-      disruption: null,
+      disruption: { type: 'shrink' },
     });
-    caster.hero.current_enchantment = ID_LIGHTNING;
+    caster.hero.current_enchantment = ID_FIRE;
     caster.active_enemy.casting = true;
 
-    const res = resolveHeroSkill(caster, SKILL_ELEMENTAL_BURST);
+    const res = resolveHeroSkill(caster, SKILL_TACTICAL_SURGE);
+    expect(res.events[0].didInterrupt).toBe(true);
     expect(res.events[0].castInterrupted).toBe(true);
-    expect(res.events[0].appliedStun).toBe(true);
+    expect(res.events[0].hexCleansed).toBe(true);
     expect(res.nextState.active_enemy.casting).toBe(false);
+    expect(res.nextState.disruption).toBeNull();
 
     const enrager = makeCombatState(GENDER_MALE, 'WILD_WOLF', { attack_combo: 6 });
-    enrager.hero.current_enchantment = ID_LIGHTNING;
+    enrager.hero.current_enchantment = ID_ICE;
     enrager.active_enemy.health = 5000;
     enrager.active_enemy.heavy_attack_next = true;
-    const heavyRes = resolveHeroSkill(enrager, SKILL_ELEMENTAL_BURST);
+    const heavyRes = resolveHeroSkill(enrager, SKILL_TACTICAL_SURGE);
+    expect(heavyRes.events[0].didInterrupt).toBe(true);
     expect(heavyRes.events[0].heavyInterrupted).toBe(true);
-    expect(heavyRes.events[0].appliedStun).toBe(true);
     expect(heavyRes.nextState.active_enemy.heavy_attack_next).toBe(false);
   });
 
   it('handles minimal legacy enemy and hero shapes safely across strike, skill, and enemy strike', () => {
     Math.random.mockReturnValue(0.0); // trigger crit on enemy strike
-    const state = makeCombatState(GENDER_MALE, 'WILD_BOAR', { attack_combo: 6 });
+    const state = makeCombatState(GENDER_MALE, 'WILD_BOAR', { attack_combo: 15 });
     state.hero.current_enchantment = ID_ICE;
     state.hero.shield = undefined;
+    state.skills = undefined;
     state.active_enemy = {
       ...state.active_enemy,
       status: undefined,
@@ -1518,9 +1765,19 @@ describe('edge-case interrupts and optional state fallbacks', () => {
     );
     expect(partialPerf.nextState.active_enemy.shield).toBeLessThan(100);
 
-    // GUARD_RECOVER with undefined hero shield
-    const recover = resolveHeroSkill(state, SKILL_GUARD_RECOVER);
-    expect(recover.events[0].shieldGained).toBeGreaterThan(0);
+    // BLOOD_PACT activation with undefined state.skills & overheal conversion with undefined hero.shield
+    const pact = resolveHeroSkill(state, SKILL_BLOOD_PACT);
+    expect(isBloodPactActive(pact.nextState)).toBe(true);
+    const fullHpStrike = resolveHeroStrike(
+      {
+        ...pact.nextState,
+        hero: { ...pact.nextState.hero, health: computeHeroStats(pact.nextState.hero).health_full, shield: undefined },
+        active_enemy: { ...pact.nextState.active_enemy, health: 5000, shield: 0 },
+      },
+      { timingTier: 'good' },
+    );
+    expect(fullHpStrike.events[0].bloodPactShieldGained).toBeGreaterThanOrEqual(1);
+    expect(fullHpStrike.nextState.hero.shield).toBeGreaterThanOrEqual(1);
 
     // Flurry enemy strike without flurry_max_beats, crit_chance, or crit_damage
     const flurryRes = resolveEnemyStrike({
@@ -1562,25 +1819,24 @@ describe('audit fixes & balance mechanics regressions', () => {
     vi.restoreAllMocks();
   });
 
-  it('routes Skill shield-break combo through applyComboHit to advance combo and milestones cleanly', () => {
+  it('caps AFFIX_SKILL_REFUND at floor(cost * 0.5) across 5x and 15x skills with zero Combo Aegis state', () => {
     Math.random.mockReturnValue(0.99);
     let state = makeCombatState(GENDER_MALE, 'WILD_BOAR', {
-      attack_combo: 10,
+      attack_combo: 20,
     });
     state = withAffixes(state, [
-      { id: AFFIX_SHIELD_BREAK_COMBO, value: 5 },
-      { id: AFFIX_SKILL_REFUND, value: 99 }, // capped at floor(10 * 0.5) = 5
+      { id: AFFIX_SKILL_REFUND, value: 99 }, // capped at 2x for 5x Surge, 7x for 15x Blood Pact / No Mercy
     ]);
-    state.active_enemy.health = 500;
-    state.active_enemy.shield = 60;
-    state.active_enemy.shield_full = 60;
 
-    const res = resolveHeroSkill(state, SKILL_SHATTER_STUN);
-    expect(res.events[0].refunded).toBe(5); // 10 - 10 + 5 = 5, then +5 shieldBreakCombo = 10
-    expect(res.events[0].shieldBreakComboBonus).toBe(5);
-    expect(res.events[0].combo).toBe(10);
-    expect('combo_shield' in res.nextState).toBe(false);
-    expect('shield_charge' in res.nextState).toBe(false);
+    const surgeRes = resolveHeroSkill(state, SKILL_TACTICAL_SURGE);
+    expect(surgeRes.events[0].refunded).toBe(2);
+    expect(surgeRes.events[0].combo).toBe(17); // 20 - 5 + 2
+
+    const pactRes = resolveHeroSkill(surgeRes.nextState, SKILL_BLOOD_PACT);
+    expect(pactRes.events[0].refunded).toBe(7);
+    expect(pactRes.events[0].combo).toBe(9); // 17 - 15 + 7
+    expect('combo_shield' in pactRes.nextState).toBe(false);
+    expect('shield_charge' in pactRes.nextState).toBe(false);
   });
 
   it('applies ARMOR_DAMAGE_MULT and non-stacking Frostbit/Scorched +45% to COMBO_LIGHTNING on Armored enemies', () => {
@@ -1637,7 +1893,7 @@ describe('audit fixes & balance mechanics regressions', () => {
     expect(dualPayoffBroken.events[0].lightningBoltDmg).toBe(58);
   });
 
-  it('enforces anti-stunlock rules (1-cycle immunity, 0.5x DR delay, 3-stun cap) on Lightning Telegraph Interrupts and Shatter Stun', () => {
+  it('enforces anti-stunlock rules (1-cycle immunity, 0.5x DR delay, 3-stun cap) on Lightning Telegraph Interrupts', () => {
     Math.random.mockReturnValue(0.99);
     const state = makeCombatState(GENDER_MALE, 'WILD_WOLF', { attack_combo: 15 });
     state.hero.current_enchantment = ID_LIGHTNING;
@@ -1656,7 +1912,7 @@ describe('audit fixes & balance mechanics regressions', () => {
     expect(stun1.nextState.active_enemy.stun_immune_cycles).toBe(STUN_RULES.IMMUNITY_TURNS_AFTER_STUN);
     expect(stun1.nextState.active_enemy.attack_cooldown).toBe(1000 + STUN_RULES.INTERRUPT_STUN_BONUS_MS);
 
-    // Immediate follow-up interrupt AND SHATTER_STUN while stun_immune_cycles > 0 are resisted
+    // Immediate follow-up interrupt while stun_immune_cycles > 0 is resisted
     const blockedLightning = resolveHeroStrike(
       { ...stun1.nextState, active_enemy: { ...stun1.nextState.active_enemy, heavy_attack_next: true } },
       { timingTier: 'good' },
@@ -1664,13 +1920,6 @@ describe('audit fixes & balance mechanics regressions', () => {
     expect(blockedLightning.events[0].appliedStun).toBe(false);
     expect(blockedLightning.events[0].stunResisted).toBe(true);
     expect(blockedLightning.nextState.active_enemy.stun_count).toBe(1);
-
-    const blockedSkill = resolveHeroSkill(
-      { ...stun1.nextState, attack_combo: 12 },
-      SKILL_SHATTER_STUN,
-    );
-    expect(blockedSkill.events[0].appliedStun).toBe(false);
-    expect(blockedSkill.events[0].stunResisted).toBe(true);
 
     // Enemy completes a full swing (parried) -> immunity cycle clears back to 0 and next Heavy primes
     const afterSwing = resolveHeroParry(stun1.nextState, { inWindow: true });
@@ -1686,21 +1935,21 @@ describe('audit fixes & balance mechanics regressions', () => {
       1000 + Math.round(STUN_RULES.INTERRUPT_STUN_BONUS_MS * 0.5),
     );
 
-    // Clear immunity via enemy strike, then land 3rd stun via SHATTER_STUN (reaches MAX_STUNS_PER_ENCOUNTER = 3)
+    // Clear immunity via enemy strike, then land 3rd stun via Lightning Heavy Interrupt (reaches MAX_STUNS_PER_ENCOUNTER = 3)
     const afterSwing2 = resolveEnemyStrike(stun2.nextState);
     expect(afterSwing2.nextState.active_enemy.stun_immune_cycles).toBe(0);
 
-    const stun3 = resolveHeroSkill(
-      { ...afterSwing2.nextState, attack_combo: 12 },
-      SKILL_SHATTER_STUN,
+    const stun3 = resolveHeroStrike(
+      { ...afterSwing2.nextState, active_enemy: { ...afterSwing2.nextState.active_enemy, heavy_attack_next: true } },
+      { timingTier: 'good' },
     );
     expect(stun3.events[0].appliedStun).toBe(true);
     expect(stun3.nextState.active_enemy.stun_count).toBe(STUN_RULES.MAX_STUNS_PER_ENCOUNTER);
     expect(stun3.nextState.active_enemy.attack_cooldown).toBe(
-      1000 + Math.round(STUN_RULES.SKILL_STUN_BONUS_MS * 0.25),
+      1000 + Math.round(STUN_RULES.INTERRUPT_STUN_BONUS_MS * 0.25),
     );
 
-    // Clear immunity again — 4th stun must still be blocked by hard encounter cap (both Lightning & Shatter)
+    // Clear immunity again — 4th stun must still be blocked by hard encounter cap
     const afterSwing3 = resolveEnemyStrike(stun3.nextState);
     expect(afterSwing3.nextState.active_enemy.stun_immune_cycles).toBe(0);
 
@@ -1710,13 +1959,6 @@ describe('audit fixes & balance mechanics regressions', () => {
     );
     expect(cappedInterrupt.events[0].appliedStun).toBe(false);
     expect(cappedInterrupt.events[0].stunResisted).toBe(true);
-
-    const cappedSkill = resolveHeroSkill(
-      { ...afterSwing3.nextState, attack_combo: 12 },
-      SKILL_SHATTER_STUN,
-    );
-    expect(cappedSkill.events[0].appliedStun).toBe(false);
-    expect(cappedSkill.events[0].stunResisted).toBe(true);
   });
 
   it('implements two-state Normal/Tight Parry transitions, combo-safe Tight misses, and resets without Combo Aegis', () => {
@@ -1876,7 +2118,7 @@ describe('Run Summary combat tracking & causeOfDeath specificity', () => {
     expect(state.activeRun.peakCombo).toBe(5);
 
     // Spend combo on skill -> attack_combo drops, peakCombo stays 5
-    state = resolveHeroSkill(state, SKILL_GUARD_RECOVER).nextState;
+    state = resolveHeroSkill(state, SKILL_TACTICAL_SURGE).nextState;
     expect(state.attack_combo).toBe(0);
     expect(state.activeRun.peakCombo).toBe(5);
 
@@ -2032,13 +2274,14 @@ describe('5-hit Elemental Rotation & Payoffs (Frostbit, Shocked, Scorched)', () 
     // Alternate Perfect and Good hits -> strictly +1 stack per hit (never +2 on Perfect)
     const tiers = ['perfect', 'good', 'perfect', 'good', 'perfect'];
 
-    // Ice: Chill 1 -> 2 -> 3 -> 4 -> Frostbit (5)
+    // Ice: Chill 1 (-10%) -> 2 (-15%) -> 3 (-20%) -> 4 (-25%) -> Frostbit 5 (-30%)
     let iceState = setupEnemy(ID_ICE);
+    const expectedIceSlows = [10, 15, 20, 25, 30];
     tiers.forEach((tier, idx) => {
       const res = resolveHeroStrike(iceState, { timingTier: tier });
       iceState = res.nextState;
       expect(iceState.active_enemy.status.chillStacks).toBe(idx + 1);
-      expect(getEnemyChillSlowPct(iceState.active_enemy)).toBe((idx + 1) * 5);
+      expect(getEnemyChillSlowPct(iceState.active_enemy)).toBe(expectedIceSlows[idx]);
       expect(isEnemyFrostbit(iceState.active_enemy)).toBe(idx === 4);
     });
 
@@ -2082,20 +2325,17 @@ describe('5-hit Elemental Rotation & Payoffs (Frostbit, Shocked, Scorched)', () 
     iceState = advanceEnemyElementalTimers(iceState, 2500).nextState;
     expect(iceState.active_enemy.status.frostbitRemainingMs).toBe(3500);
 
-    // Extra Ice Good, Perfect, and Elemental Surge hits do NOT refresh the 6s Frostbit window
+    // Extra Ice Good, Perfect, and Parry hits do NOT refresh the 6s Frostbit window
     const extraIceGood = resolveHeroStrike(iceState, { timingTier: 'good' });
     expect(extraIceGood.events[0].appliedFrostbit).toBe(false);
     expect(extraIceGood.nextState.active_enemy.status.frostbitRemainingMs).toBe(3500);
     const extraIcePerfect = resolveHeroStrike(extraIceGood.nextState, { timingTier: 'perfect' });
     expect(extraIcePerfect.nextState.active_enemy.status.frostbitRemainingMs).toBe(3500);
-    const extraIceSkill = resolveHeroSkill(
-      { ...extraIcePerfect.nextState, attack_combo: 6 },
-      SKILL_ELEMENTAL_BURST,
-    );
-    expect(extraIceSkill.nextState.active_enemy.status.frostbitRemainingMs).toBe(3500);
+    const extraIceParry = resolveHeroParry(extraIcePerfect.nextState, { inWindow: true });
+    expect(extraIceParry.nextState.active_enemy.status.frostbitRemainingMs).toBe(3500);
 
     // Advance remaining 3500ms -> Frostbit expires cleanly, stacks reset to 0, slow clears
-    const iceExpired = advanceEnemyElementalTimers(extraIceSkill.nextState, 3500);
+    const iceExpired = advanceEnemyElementalTimers(extraIceParry.nextState, 3500);
     expect(iceExpired.events).toEqual([{ type: 'frostbitExpired' }]);
     expect(iceExpired.nextState.active_enemy.status.frostbitRemainingMs).toBe(0);
     expect(iceExpired.nextState.active_enemy.status.chillStacks).toBe(0);
@@ -2319,13 +2559,19 @@ describe('Counter-Stance expiry strike timer reset', () => {
     notActive.active_enemy.stance_state = 'warn';
     expect(resolveCounterStanceEnd(notActive)).toEqual({ nextState: notActive, events: [] });
 
-    // Breaking Counter-Stance via SHATTER_STUN resets hero strike timer to full effectiveSpeed
-    const skillState = makeCombatState(GENDER_MALE, 'BANDIT_CAPTAIN', { attack_combo: 10 });
+    // Breaking Counter-Stance via TACTICAL_SURGE preserves resolveCounterStanceEnd() far-left reset invariant
+    const skillState = makeCombatState(GENDER_MALE, 'BANDIT_CAPTAIN', {
+      attack_combo: 10,
+      followup_active: true,
+    });
     skillState.active_enemy.stance_state = 'active';
     skillState.active_enemy.health = 500;
     skillState.hero.attack_cooldown = 10;
-    const skillRes = resolveHeroSkill(skillState, SKILL_SHATTER_STUN);
+    const skillRes = resolveHeroSkill(skillState, SKILL_TACTICAL_SURGE);
     expect(skillRes.nextState.active_enemy.stance_state).toBe('idle');
+    expect(skillRes.nextState.followup_active).toBe(false);
+    expect(skillRes.nextState.attack_combo).toBe(5);
+    expect(skillRes.events[0].stanceBroken).toBe(true);
     const skillStats = computeHeroStats(skillRes.nextState.hero);
     expect(skillRes.nextState.hero.attack_cooldown).toBe(
       getEffectiveAttackSpeed(skillStats.attack_speed, skillRes.nextState.attack_combo, false),

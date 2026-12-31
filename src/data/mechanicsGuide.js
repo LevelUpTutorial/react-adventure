@@ -45,8 +45,16 @@ import {
   ID_FIRE,
   ID_ICE,
   ID_LIGHTNING,
+  getIceChillSlowPctForStacks,
 } from '@/data/enchantments.js';
-import { SKILL_LIST } from '@/data/skills.js';
+import {
+  SKILLS,
+  SKILL_BLOOD_PACT,
+  SKILL_LIST,
+  SKILL_NO_MERCY,
+  SKILL_RULES,
+  SKILL_TACTICAL_SURGE,
+} from '@/data/skills.js';
 import { RARITY_AFFIX_COUNT } from '@/data/affixes.js';
 import {
   ACT_GAUNTLET_META,
@@ -168,6 +176,8 @@ export function buildMechanicsGuide(sources = {}) {
   const defaultEnchId = sources.enchantments?.DEFAULT_ENCHANTMENT ?? DEFAULT_ENCHANTMENT;
 
   const skillList = sources.skills?.SKILL_LIST ?? SKILL_LIST;
+  const skillsMap = sources.skills?.SKILLS ?? SKILLS;
+  const skillRules = sources.skills?.SKILL_RULES ?? SKILL_RULES;
   const rarityAffixCount = sources.affixes?.RARITY_AFFIX_COUNT ?? RARITY_AFFIX_COUNT;
   const actGauntletMeta = sources.encounters?.ACT_GAUNTLET_META ?? ACT_GAUNTLET_META;
   const fallbackTotal = sources.encounters?.GAUNTLET_TOTAL_ENCOUNTERS ?? GAUNTLET_TOTAL_ENCOUNTERS;
@@ -229,11 +239,16 @@ export function buildMechanicsGuide(sources = {}) {
   const fireBurnSec = numOr(enchRules?.FIRE_BURN_DURATION_SEC, 4);
   const scorchedLightningPct = Math.round((numOr(enchRules?.FIRE_SCORCHED_LIGHTNING_MULT, 1.45) - 1) * 100);
 
+  const iceBaseSlowPct = numOr(enchRules?.ICE_CHILL_BASE_SLOW_PCT, 10);
   const iceSlowPerStack = numOr(enchRules?.ICE_CHILL_SLOW_PCT_PER_STACK, 5);
   const iceMaxStacks = numOr(enchRules?.ICE_CHILL_MAX_STACKS, 4);
-  const iceBuildupMaxSlowPct = iceSlowPerStack * iceMaxStacks;
+  const iceBuildupMaxSlowPct = getIceChillSlowPctForStacks(iceMaxStacks, {
+    ICE_CHILL_BASE_SLOW_PCT: iceBaseSlowPct,
+    ICE_CHILL_SLOW_PCT_PER_STACK: iceSlowPerStack,
+    ICE_CHILL_MAX_STACKS: iceMaxStacks,
+  });
   const iceChillSec = formatMsToSec(numOr(enchRules?.ICE_CHILL_DURATION_MS, 4000));
-  const iceFrostbitSlowPct = numOr(enchRules?.ICE_FROSTBIT_SLOW_PCT, 25);
+  const iceFrostbitSlowPct = numOr(enchRules?.ICE_FROSTBIT_SLOW_PCT, 30);
   const frostbitLightningPct = Math.round((numOr(enchRules?.ICE_FROSTBIT_LIGHTNING_MULT, 1.45) - 1) * 100);
 
   const staticMax = numOr(enchRules?.LIGHTNING_STATIC_MAX_STACKS, 4);
@@ -242,9 +257,49 @@ export function buildMechanicsGuide(sources = {}) {
   const lightningPerfectCombo = numOr(enchRules?.LIGHTNING_PERFECT_COMBO_BONUS, 1);
   const interruptStunMs = numOr(stunRules?.INTERRUPT_STUN_BONUS_MS, 750);
 
-  const skillsSummary = (Array.isArray(skillList) && skillList.length > 0 ? skillList : [])
-    .map((skill) => `${skill.name} (${skill.comboCost}x)`)
-    .join(', ') || 'Combo Skills';
+  const surgeSkill = skillsMap?.[SKILL_TACTICAL_SURGE]
+    || (Array.isArray(skillList) ? skillList.find((s) => s.id === SKILL_TACTICAL_SURGE) : null)
+    || {};
+  const bloodSkill = skillsMap?.[SKILL_BLOOD_PACT]
+    || (Array.isArray(skillList) ? skillList.find((s) => s.id === SKILL_BLOOD_PACT) : null)
+    || {};
+  const mercySkill = skillsMap?.[SKILL_NO_MERCY]
+    || (Array.isArray(skillList) ? skillList.find((s) => s.id === SKILL_NO_MERCY) : null)
+    || {};
+
+  const surgeName = surgeSkill.name || 'Tactical Surge';
+  const surgeCost = numOr(surgeSkill.comboCost, numOr(skillRules?.TACTICAL_SURGE_COST, 5));
+  const surgeCdSec = formatMsToSec(
+    numOr(surgeSkill.cooldownMs, numOr(skillRules?.TACTICAL_SURGE_COOLDOWN_MS, 5000)),
+  );
+
+  const bloodName = bloodSkill.name || 'Blood Pact';
+  const bloodCost = numOr(bloodSkill.comboCost, numOr(skillRules?.BLOOD_PACT_COST, 15));
+  const bloodDurSec = formatMsToSec(
+    numOr(bloodSkill.durationMs, numOr(skillRules?.BLOOD_PACT_DURATION_MS, 20000)),
+  );
+  const bloodLifestealPct = numOr(
+    bloodSkill.lifestealPct,
+    numOr(skillRules?.BLOOD_PACT_LIFESTEAL_PCT, 1),
+  );
+  const bloodSpeedPct = numOr(
+    bloodSkill.attackSpeedBonusPct,
+    numOr(skillRules?.BLOOD_PACT_ATTACK_SPEED_PCT, 5),
+  );
+
+  const mercyName = mercySkill.name || 'No Mercy';
+  const mercyCost = numOr(mercySkill.comboCost, numOr(skillRules?.NO_MERCY_COST, 15));
+  const mercyDurSec = formatMsToSec(
+    numOr(mercySkill.durationMs, numOr(skillRules?.NO_MERCY_DURATION_MS, 20000)),
+  );
+  const mercyDealtPct = numOr(
+    mercySkill.damageDealtBonusPct,
+    numOr(skillRules?.NO_MERCY_DAMAGE_DEALT_PCT, 10),
+  );
+  const mercyTakenPct = numOr(
+    mercySkill.damageTakenPenaltyPct,
+    numOr(skillRules?.NO_MERCY_DAMAGE_TAKEN_PCT, 10),
+  );
 
   const maxStuns = numOr(stunRules?.MAX_STUNS_PER_ENCOUNTER, 3);
   const stunImmunityTurns = numOr(stunRules?.IMMUNITY_TURNS_AFTER_STUN, 1);
@@ -435,7 +490,7 @@ export function buildMechanicsGuide(sources = {}) {
           badge: `${iceMeta.icon} ${iceMeta.label.toUpperCase()}`,
           title: 'Ice (Chill → Frostbit)',
           accent: iceMeta.accent || '#38bdf8',
-          summary: `Stacks Chill (-${iceSlowPerStack}% speed/hit, max -${iceBuildupMaxSlowPct}% for ${iceChillSec}) until hit ${payoffTrigger} triggers ${payoffSec} Frostbit (-${iceFrostbitSlowPct}% max slow, no freeze, and +${frostbitLightningPct}% Lightning damage).`,
+          summary: `Stacks Chill (-${iceBaseSlowPct}% to -${iceBuildupMaxSlowPct}%, +${iceSlowPerStack}%/hit for ${iceChillSec}) until hit ${payoffTrigger} triggers ${payoffSec} Frostbit (-${iceFrostbitSlowPct}% max slow, no freeze, and +${frostbitLightningPct}% Lightning damage).`,
         },
         {
           id: 'enchant-lightning',
@@ -449,7 +504,7 @@ export function buildMechanicsGuide(sources = {}) {
           badge: 'SKILLS',
           title: 'Combo Skills',
           accent: '#22c55e',
-          summary: `Spend Combo on ${skillsSummary} for elemental bursts, sustain, armor-piercing crits, or guaranteed shield-shatter stuns.`,
+          summary: `Spend Combo in parallel (no self-stacking): ${surgeName} (${surgeCost}x) interrupts Hex/Heavy/Stance (${surgeCdSec} CD), ${bloodName} (${bloodCost}x) grants +${bloodLifestealPct}% Lifesteal (overheal→Shield) & +${bloodSpeedPct}% Speed (${bloodDurSec}), and ${mercyName} (${mercyCost}x) adds +${mercyDealtPct}% DMG dealt/+${mercyTakenPct}% taken (${mercyDurSec}).`,
         },
         {
           id: 'anti-stunlock',
@@ -470,7 +525,7 @@ export function buildMechanicsGuide(sources = {}) {
           badge: enemyMeta?.[ARCHETYPE_ARMORED]?.badge || '🛡 ARMORED',
           title: 'Armored',
           accent: enemyMeta?.[ARCHETYPE_ARMORED]?.color || '#fbbf24',
-          summary: `Cuts non-Fire HP damage by ${armorRedPct}% until its Armor Shield breaks via Fire, Heavy/Perfect hits, or Breaker skills.`,
+          summary: `Cuts non-Fire HP damage by ${armorRedPct}% until its Armor Shield breaks via Fire or Heavy/Perfect hits.`,
         },
         {
           id: 'archetype-flurry',
@@ -484,21 +539,21 @@ export function buildMechanicsGuide(sources = {}) {
           badge: enemyMeta?.[ARCHETYPE_DISRUPTOR]?.badge || '🔮 CASTER',
           title: 'Disruptor / Caster',
           accent: enemyMeta?.[ARCHETYPE_DISRUPTOR]?.color || '#c084fc',
-          summary: `Channels a ${disruptorCastSec} Hex that shrinks your Perfect zone for ${disruptorHexSec} unless interrupted by Lightning or Breaker skills.`,
+          summary: `Channels a ${disruptorCastSec} Hex that shrinks your Perfect zone for ${disruptorHexSec} unless interrupted by Lightning or ${surgeName}.`,
         },
         {
           id: 'archetype-counter',
           badge: enemyMeta?.[ARCHETYPE_COUNTER]?.badge || '👁 COUNTER',
           title: 'Counter-Stance',
           accent: enemyMeta?.[ARCHETYPE_COUNTER]?.color || '#fb7185',
-          summary: `Enters a ${counterActiveSec} reflective stance punishing STRIKE taps; hold fire while Burn/Skills pierce, and your Strike timer resets cleanly to the left when stance ends.`,
+          summary: `Enters a ${counterActiveSec} reflective stance punishing STRIKE taps; hold fire while Burn ticks or break it with ${surgeName}, and your Strike timer resets cleanly to the left.`,
         },
         {
           id: 'archetype-enrager',
           badge: enemyMeta?.[ARCHETYPE_ENRAGER]?.badge || '🔥 ENRAGER',
           title: 'Enrager',
           accent: enemyMeta?.[ARCHETYPE_ENRAGER]?.color || '#fb923c',
-          summary: `Accelerates ${enragerFasterPct}% when enraged and channels ${enragerHeavyMinMs}–${enragerHeavyMaxMs}ms Heavy Slams (${enragerHeavyMult} dmg) interruptible with Lightning.`,
+          summary: `Accelerates ${enragerFasterPct}% when enraged and channels ${enragerHeavyMinMs}–${enragerHeavyMaxMs}ms Heavy Slams (${enragerHeavyMult} dmg) interruptible with Lightning or ${surgeName}.`,
         },
         {
           id: 'act-gauntlets',

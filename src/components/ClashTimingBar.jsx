@@ -30,6 +30,8 @@ export default function ClashTimingBar({
   isParryTight = false,
   parryLockoutRef,
   heroShield = 0,
+  heroBloodPactRemainingMs = 0,
+  heroNoMercyRemainingMs = 0,
   heroBurnStacks = 0,
   heroBurnTicks = 0,
   heroSlowPct = 0,
@@ -106,6 +108,8 @@ export default function ClashTimingBar({
   const { heroBadges, enemyBadges } = useMemo(
     () => buildMirroredStatusBadges({
       heroShield,
+      heroBloodPactRemainingMs,
+      heroNoMercyRemainingMs,
       heroBurnStacks,
       heroBurnTicks,
       heroSlowPct,
@@ -127,6 +131,8 @@ export default function ClashTimingBar({
     }),
     [
       heroShield,
+      heroBloodPactRemainingMs,
+      heroNoMercyRemainingMs,
       heroBurnStacks,
       heroBurnTicks,
       heroSlowPct,
@@ -479,6 +485,8 @@ ClashTimingBar.propTypes = {
   isParryTight: PropTypes.bool,
   parryLockoutRef: PropTypes.shape({ current: PropTypes.number }),
   heroShield: PropTypes.number,
+  heroBloodPactRemainingMs: PropTypes.number,
+  heroNoMercyRemainingMs: PropTypes.number,
   heroBurnStacks: PropTypes.number,
   heroBurnTicks: PropTypes.number,
   heroSlowPct: PropTypes.number,

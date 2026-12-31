@@ -607,4 +607,32 @@ describe('storage', () => {
     saveGameState(deadSc);
     expect(loadGameState(GENDER_MALE, GAME_MODES.SOFTCORE)).not.toBeNull();
   });
+
+  it('migrates legacy v3 saves missing skills timers cleanly and clamps out-of-range active/cooldown values as plain JSON', () => {
+    const legacy = createInitialGameState('Alden', GENDER_MALE, 'act2');
+    delete legacy.skills;
+    mockStorage._store.set('react-adventure-male', JSON.stringify(legacy));
+
+    const loaded = loadGameState(GENDER_MALE);
+    expect(loaded.skills).toEqual({
+      active: { TACTICAL_SURGE: 0, BLOOD_PACT: 0, NO_MERCY: 0 },
+      cooldowns: { TACTICAL_SURGE: 0, BLOOD_PACT: 0, NO_MERCY: 0 },
+    });
+    assertNoNonSerializableArtifacts(loaded);
+
+    const outOfRange = {
+      ...createInitialGameState('Lyra', GENDER_FEMALE, 'act3'),
+      skills: {
+        active: { TACTICAL_SURGE: 5000, BLOOD_PACT: 99999, NO_MERCY: -500 },
+        cooldowns: { TACTICAL_SURGE: 12000, BLOOD_PACT: 999, NO_MERCY: 'bad' },
+      },
+    };
+    const migrated = migrateGameState(outOfRange);
+    expect(migrated.skills).toEqual({
+      active: { TACTICAL_SURGE: 0, BLOOD_PACT: 20000, NO_MERCY: 0 },
+      cooldowns: { TACTICAL_SURGE: 5000, BLOOD_PACT: 0, NO_MERCY: 0 },
+    });
+    assertNoNonSerializableArtifacts(migrated);
+    expect(JSON.parse(JSON.stringify(migrated))).toEqual(migrated);
+  });
 });

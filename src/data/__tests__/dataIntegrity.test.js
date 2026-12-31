@@ -36,6 +36,7 @@ import {
   ID_LIGHTNING,
   ID_NONE,
   getEnchantment,
+  getIceChillSlowPctForStacks,
   isCombatEnchantment,
   normalizeCombatEnchantment,
 } from '@/data/enchantments.js';
@@ -60,11 +61,14 @@ import {
 } from '@/data/items.js';
 import { ACTS, CITY_ID, LOCATION_CITY, getLocationById } from '@/data/locations.js';
 import {
-  SKILL_ASTRAL_OVERDRIVE,
-  SKILL_ELEMENTAL_BURST,
-  SKILL_GUARD_RECOVER,
-  SKILL_SHATTER_STUN,
-  getSkillEnchantmentNote,
+  SKILLS,
+  SKILL_BLOOD_PACT,
+  SKILL_IDS,
+  SKILL_LIST,
+  SKILL_NO_MERCY,
+  SKILL_RULES,
+  SKILL_TACTICAL_SURGE,
+  createCleanSkillState,
 } from '@/data/skills.js';
 import { STORIES } from '@/data/stories.js';
 import { createInitialGameState } from '@/engine/gameStateFactory.js';
@@ -128,9 +132,9 @@ describe('src/data helpers', () => {
   });
 
   it('getEffectiveSkillRefund caps refunds at Math.floor(comboCost * 0.5)', () => {
-    expect(getEffectiveSkillRefund(10, 5)).toBe(2); // 5x -> min net 3x
-    expect(getEffectiveSkillRefund(10, 8)).toBe(4); // 8x -> min net 4x
-    expect(getEffectiveSkillRefund(10, 10)).toBe(5); // 10x -> min net 5x
+    expect(getEffectiveSkillRefund(10, 5)).toBe(2); // 5x -> max 2x (min net 3x)
+    expect(getEffectiveSkillRefund(10, 15)).toBe(7); // 15x -> max 7x (min net 8x)
+    expect(AFFIX_CAPS.MAX_SKILL_REFUND_DISPLAY).toBe(7);
     expect(getEffectiveSkillRefund(1, 5)).toBe(1);
     expect(getEffectiveSkillRefund(0, 5)).toBe(0);
     expect(getEffectiveSkillRefund(-3, 5)).toBe(0);
@@ -307,7 +311,7 @@ describe('src/data helpers', () => {
     expect(a.sword).not.toBe(b.sword);
   });
 
-  it('getEnchantment, normalizeCombatEnchantment, and ENCHANTMENT_RULES enforce reworked tactical counters', () => {
+  it('getEnchantment, normalizeCombatEnchantment, and ENCHANTMENT_RULES enforce reworked tactical counters and +5% Ice slow buff', () => {
     expect(getEnchantment(ID_FIRE).id).toBe(ID_FIRE);
     expect(getEnchantment(ID_ICE).id).toBe(ID_ICE);
     expect(getEnchantment(ID_LIGHTNING).id).toBe(ID_LIGHTNING);
@@ -344,10 +348,19 @@ describe('src/data helpers', () => {
 
     expect(ENCHANTMENTS[ID_ICE].evadeChance).toBe(0);
     expect(ENCHANTMENTS[ID_ICE].chillMaxStacks).toBe(4);
+    expect(ENCHANTMENTS[ID_ICE].chillBaseSlowPct).toBe(10);
     expect(ENCHANTMENTS[ID_ICE].chillSlowPctPerStack).toBe(5);
-    expect(ENCHANTMENTS[ID_ICE].frostbitSlowPct).toBe(25);
+    expect(ENCHANTMENTS[ID_ICE].frostbitSlowPct).toBe(30);
     expect(ENCHANTMENTS[ID_ICE].frostbitLightningMult).toBe(1.45);
     expect(ENCHANTMENTS[ID_ICE].brittleDamageMult).toBeUndefined();
+    expect(ENCHANTMENTS[ID_ICE].shortDesc).toContain('-10% to -25%');
+    expect(ENCHANTMENTS[ID_ICE].shortDesc).toContain('-30%');
+    expect(getIceChillSlowPctForStacks(0)).toBe(0);
+    expect(getIceChillSlowPctForStacks(1)).toBe(10);
+    expect(getIceChillSlowPctForStacks(2)).toBe(15);
+    expect(getIceChillSlowPctForStacks(3)).toBe(20);
+    expect(getIceChillSlowPctForStacks(4)).toBe(25);
+    expect(getIceChillSlowPctForStacks(9)).toBe(25);
 
     expect(ENCHANTMENTS[ID_LIGHTNING].attackSpeedBonus).toBe(150);
     expect(ENCHANTMENTS[ID_LIGHTNING].stunChance).toBe(0);
@@ -368,14 +381,45 @@ describe('src/data helpers', () => {
     expect(TIMING.LIGHTNING_GOOD_ZONE_MULT).toBe(1.05);
   });
 
-  it('getSkillEnchantmentNote returns bonus notes for Elemental Surge only', () => {
-    expect(getSkillEnchantmentNote(SKILL_ELEMENTAL_BURST, ID_FIRE)).toContain('Fire Bonus');
-    expect(getSkillEnchantmentNote(SKILL_ELEMENTAL_BURST, ID_ICE)).toContain('Ice Bonus');
-    expect(getSkillEnchantmentNote(SKILL_ELEMENTAL_BURST, ID_LIGHTNING)).toContain('Lightning Bonus');
-    expect(getSkillEnchantmentNote(SKILL_ELEMENTAL_BURST, ID_NONE)).toContain('Kinetic Bonus');
-    expect(getSkillEnchantmentNote(SKILL_GUARD_RECOVER, ID_FIRE)).toBeNull();
-    expect(getSkillEnchantmentNote(SKILL_ASTRAL_OVERDRIVE, ID_ICE)).toBeNull();
-    expect(getSkillEnchantmentNote(SKILL_SHATTER_STUN, ID_LIGHTNING)).toBeNull();
+  it('defines the 3 reworked declarative Combo Skills cleanly with zero legacy skills', () => {
+    expect(SKILL_IDS).toEqual([SKILL_TACTICAL_SURGE, SKILL_BLOOD_PACT, SKILL_NO_MERCY]);
+    expect(SKILL_LIST).toHaveLength(3);
+    expect(SKILL_LIST.map((s) => s.hotkey)).toEqual(['1', '2', '3']);
+
+    expect(SKILLS[SKILL_TACTICAL_SURGE]).toMatchObject({
+      comboCost: 5,
+      cooldownMs: 5000,
+      durationMs: 0,
+    });
+    expect(SKILLS[SKILL_BLOOD_PACT]).toMatchObject({
+      comboCost: 15,
+      cooldownMs: 0,
+      durationMs: 20000,
+      lifestealPct: 1,
+      attackSpeedBonusPct: 5,
+    });
+    expect(SKILLS[SKILL_NO_MERCY]).toMatchObject({
+      comboCost: 15,
+      cooldownMs: 0,
+      durationMs: 20000,
+      damageDealtBonusPct: 10,
+      damageTakenPenaltyPct: 10,
+    });
+    expect(SKILL_RULES.TACTICAL_SURGE_COOLDOWN_MS).toBe(5000);
+    expect(SKILL_RULES.BLOOD_PACT_DURATION_MS).toBe(20000);
+    expect(SKILL_RULES.NO_MERCY_DURATION_MS).toBe(20000);
+    expect(createCleanSkillState()).toEqual({
+      active: {
+        [SKILL_TACTICAL_SURGE]: 0,
+        [SKILL_BLOOD_PACT]: 0,
+        [SKILL_NO_MERCY]: 0,
+      },
+      cooldowns: {
+        [SKILL_TACTICAL_SURGE]: 0,
+        [SKILL_BLOOD_PACT]: 0,
+        [SKILL_NO_MERCY]: 0,
+      },
+    });
   });
 
   it('getLocationById returns city/acts for valid IDs and falls back to LOCATION_CITY', () => {
