@@ -47,6 +47,7 @@ function createMockAudioContext({
   withNoise = true,
   withDelay = true,
   withPanner = true,
+  withMediaElementSource = false,
   omitRamps = false,
 } = {}) {
   const oscillators = [];
@@ -57,6 +58,7 @@ function createMockAudioContext({
   const buffers = [];
   const delays = [];
   const panners = [];
+  const mediaSources = [];
 
   const ctx = {
     state,
@@ -98,6 +100,7 @@ function createMockAudioContext({
     _buffers: buffers,
     _delays: delays,
     _panners: panners,
+    _mediaSources: mediaSources,
   };
 
   if (withFilter) {
@@ -176,6 +179,18 @@ function createMockAudioContext({
       };
       panners.push(panner);
       return panner;
+    });
+  }
+
+  if (withMediaElementSource) {
+    ctx.createMediaElementSource = vi.fn((element) => {
+      const node = {
+        mediaElement: element,
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+      };
+      mediaSources.push(node);
+      return node;
     });
   }
 
@@ -1157,3 +1172,567 @@ describe('procedural Web Audio engine & multi-voice fantasy sequencer (src/engin
     expect(ctx._oscillators.length).toBe(mutedCount);
   });
 });
+
+function createMockAudioElementFactory({
+  defaultDuration = 60,
+  onPlay = null,
+} = {}) {
+  const instances = [];
+
+  const AudioCtor = createConstructible(() => {
+    const listeners = new Map();
+    const el = {
+      src: '',
+      loop: false,
+      preload: '',
+      crossOrigin: '',
+      playsInline: false,
+      muted: false,
+      volume: 1,
+      duration: defaultDuration,
+      currentTime: 0,
+      paused: true,
+      addEventListener: vi.fn((event, handler) => {
+        if (!listeners.has(event)) listeners.set(event, new Set());
+        listeners.get(event).add(handler);
+      }),
+      removeEventListener: vi.fn((event, handler) => {
+        listeners.get(event)?.delete(handler);
+      }),
+      dispatch(event, payload = {}) {
+        const set = listeners.get(event);
+        if (set) {
+          for (const handler of [...set]) {
+            handler(payload);
+          }
+        }
+        const prop = el[`on${event}`];
+        if (typeof prop === 'function') {
+          prop(payload);
+        }
+      },
+      play: vi.fn(() => {
+        el.paused = false;
+        if (typeof onPlay === 'function') {
+          return onPlay(el);
+        }
+        return Promise.resolve();
+      }),
+      pause: vi.fn(() => {
+        el.paused = true;
+      }),
+    };
+    instances.push(el);
+    return el;
+  });
+
+  return { AudioCtor, instances };
+}
+
+function createMockDocument() {
+  const listeners = new Map();
+  return {
+    hidden: false,
+    addEventListener: vi.fn((event, handler) => {
+      if (!listeners.has(event)) listeners.set(event, new Set());
+      listeners.get(event).add(handler);
+    }),
+    removeEventListener: vi.fn((event, handler) => {
+      listeners.get(event)?.delete(handler);
+    }),
+    dispatch(event) {
+      const set = listeners.get(event);
+      if (!set) return;
+      for (const handler of [...set]) {
+        handler();
+      }
+    },
+    _listeners: listeners,
+  };
+}
+
+describe('drop-in dual-deck background music player & procedural fallback (src/engine/audio.js)', () => {
+  let mockStorage;
+
+  beforeEach(() => {
+    vi.resetModules();
+    vi.useFakeTimers();
+    mockStorage = createMemoryStorage();
+    vi.stubGlobal('localStorage', mockStorage);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('computes safe crossfade durations, equal-power gain curves, and non-repeating track rotation for 0 / 1 / 2+ tracks', async () => {
+    const audio = await import('@/engine/audio.js');
+
+    // Safe crossfade clamping for normal, short, ultra-short, and non-finite durations
+    expect(audio.computeSafeCrossfadeMs(150)).toBe(audio.FILE_LOOP_CROSSFADE_MS);
+    expect(audio.computeSafeCrossfadeMs(4)).toBe(1400);
+    expect(audio.computeSafeCrossfadeMs(1)).toBe(350);
+    expect(audio.computeSafeCrossfadeMs(0.1)).toBe(0);
+    expect(audio.computeSafeCrossfadeMs(0)).toBe(0);
+    expect(audio.computeSafeCrossfadeMs(Number.NaN)).toBe(0);
+    expect(audio.computeSafeCrossfadeMs(Number.POSITIVE_INFINITY)).toBe(0);
+
+    // Equal-power curve preserves constant energy: sin^2 + cos^2 === 1
+    expect(audio.computeEqualPowerGains(0)).toEqual({ fadeIn: 0, fadeOut: 1 });
+    const mid = audio.computeEqualPowerGains(0.5);
+    expect(mid.fadeIn).toBeCloseTo(Math.SQRT1_2, 5);
+    expect(mid.fadeOut).toBeCloseTo(Math.SQRT1_2, 5);
+    expect(mid.fadeIn ** 2 + mid.fadeOut ** 2).toBeCloseTo(1, 5);
+    const end = audio.computeEqualPowerGains(1);
+    expect(end.fadeIn).toBeCloseTo(1, 5);
+    expect(end.fadeOut).toBeCloseTo(0, 5);
+
+    // 0 tracks -> null
+    expect(audio.selectNextTrackFromRotation([]).track).toBeNull();
+
+    // 1 track -> always returns that track
+    const single = audio.selectNextTrackFromRotation(['/music/city.mp3']);
+    expect(single.track.url).toBe('/music/city.mp3');
+
+    // 2 tracks -> strict alternation with ZERO consecutive repeats across bag refills, even under extreme RNG
+    const twoTracks = [
+      { url: '/music/act1_a.mp3', filename: 'act1_a.mp3' },
+      { url: '/music/act1_b.mp3', filename: 'act1_b.mp3' },
+    ];
+    for (const fixedRng of [() => 0, () => 0.5, () => 0.9999]) {
+      let rotState = null;
+      let prevUrl = null;
+      for (let i = 0; i < 12; i += 1) {
+        const res = audio.selectNextTrackFromRotation(twoTracks, rotState, fixedRng);
+        expect(res.track.url).not.toBe(prevUrl);
+        prevUrl = res.track.url;
+        rotState = res.nextState;
+      }
+    }
+
+    // 4 tracks -> visits all 4 unique tracks per shuffle bag and never repeats across bag boundaries
+    const fourTracks = [
+      '/music/act2_1.mp3',
+      '/music/act2_2.mp3',
+      '/music/act2_3.mp3',
+      '/music/act2_4.mp3',
+    ];
+    let bagState = null;
+    let lastUrl = null;
+    for (let cycle = 0; cycle < 4; cycle += 1) {
+      const seenInBag = new Set();
+      for (let i = 0; i < 4; i += 1) {
+        const res = audio.selectNextTrackFromRotation(fourTracks, bagState, () => 0.37);
+        expect(res.track.url).not.toBe(lastUrl);
+        expect(seenInBag.has(res.track.url)).toBe(false);
+        seenInBag.add(res.track.url);
+        lastUrl = res.track.url;
+        bagState = res.nextState;
+      }
+      expect(seenInBag.size).toBe(4);
+    }
+  });
+
+  it('loops a single track seamlessly with dual-deck equal-power crossfade overlap and short-clip clamping', async () => {
+    const ctx = createMockAudioContext({ withMediaElementSource: true });
+    const { AudioCtor, instances } = createMockAudioElementFactory({ defaultDuration: 30 });
+    const doc = createMockDocument();
+    vi.stubGlobal('window', {
+      AudioContext: createConstructible(() => ctx),
+      Audio: AudioCtor,
+    });
+    vi.stubGlobal('document', doc);
+
+    const audio = await import('@/engine/audio.js');
+    audio.setMusicTrackCatalog({
+      city: [{ locationId: 'city', filename: 'city.mp3', url: '/assets/city.mp3' }],
+    });
+
+    const started = audio.updateMusicContext({ locationId: CITY_ID });
+    expect(started.isPlaying).toBe(true);
+    expect(started.playbackMode).toBe('file');
+    expect(started.activeFileUrl).toBe('/assets/city.mp3');
+    expect(started.routedToWebAudio).toBe(true);
+    expect(instances).toHaveLength(1);
+    expect(instances[0].loop).toBe(false);
+    expect(instances[0].paused).toBe(false);
+
+    // Connected to musicGain via fileMusicFilter (not bypassing soft limiter!)
+    expect(ctx.createMediaElementSource).toHaveBeenCalledTimes(1);
+    expect(ctx._filters).toHaveLength(2); // [0] procedural musicFilter, [1] fileMusicFilter
+    expect(ctx._filters[1].connect).toHaveBeenCalledWith(ctx._gains[2]); // musicGain
+
+    // Advance near end of track (1.8s left <= 2.2s crossfade overlap) -> Deck 1 kicks in and crossfades!
+    instances[0].currentTime = 28.2;
+    advanceAudioClockAndTimers(ctx, audio.FILE_MONITOR_TICK_MS);
+
+    expect(instances).toHaveLength(2);
+    expect(instances[1].src).toBe('/assets/city.mp3');
+    expect(instances[1].paused).toBe(false);
+    expect(audio.getMusicState().isCrossfading).toBe(true);
+
+    // Mid-crossfade (~50%): both decks hold equal-power gains (~0.707)
+    advanceAudioClockAndTimers(ctx, audio.FILE_LOOP_CROSSFADE_MS / 2);
+    const deck0GainNode = ctx._gains[3];
+    const deck1GainNode = ctx._gains[4];
+    expect(deck0GainNode.gain.value).toBeGreaterThan(0.5);
+    expect(deck0GainNode.gain.value).toBeLessThan(0.9);
+    expect(deck1GainNode.gain.value).toBeGreaterThan(0.5);
+    expect(deck1GainNode.gain.value).toBeLessThan(0.9);
+
+    // Complete crossfade: outgoing Deck 0 is paused and reset cleanly; Deck 1 holds full gain
+    advanceAudioClockAndTimers(ctx, audio.FILE_LOOP_CROSSFADE_MS / 2 + 120);
+    expect(audio.getMusicState().isCrossfading).toBe(false);
+    expect(instances[0].paused).toBe(true);
+    expect(instances[0].currentTime).toBe(0);
+    expect(instances[1].paused).toBe(false);
+    expect(deck1GainNode.gain.value).toBeCloseTo(1, 3);
+
+    // Very short clip (0.1s -> 0ms overlap) cleanly restarts via 'ended' event safety net
+    instances[1].duration = 0.1;
+    instances[1].currentTime = 0.1;
+    instances[1].dispatch('ended');
+    expect(instances[0].paused).toBe(false);
+    expect(audio.getMusicState().playbackMode).toBe('file');
+
+    audio.stopMusic();
+    expect(instances[0].paused).toBe(true);
+    expect(instances[1].paused).toBe(true);
+    expect(doc.removeEventListener).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
+  });
+
+  it('plays 2+ tracks in non-repeating shuffled rotation, crossfades at track end, and picks a fresh track when re-entering an Act', async () => {
+    const ctx = createMockAudioContext({ withMediaElementSource: true });
+    const { AudioCtor, instances } = createMockAudioElementFactory({ defaultDuration: 40 });
+    vi.stubGlobal('window', {
+      AudioContext: createConstructible(() => ctx),
+      Audio: AudioCtor,
+    });
+
+    const audio = await import('@/engine/audio.js');
+    audio.setMusicTrackCatalog({
+      city: [{ locationId: 'city', filename: 'city.mp3', url: '/assets/city.mp3' }],
+      act1: [
+        { locationId: 'act1', filename: 'act1_01.mp3', url: '/assets/act1_01.mp3' },
+        { locationId: 'act1', filename: 'act1_02.mp3', url: '/assets/act1_02.mp3' },
+      ],
+    });
+
+    // Enter Act 1 -> picks Track A
+    const firstEntry = audio.updateMusicContext({ locationId: 'act1' });
+    expect(firstEntry.playbackMode).toBe('file');
+    const trackA = firstEntry.activeFileUrl;
+    expect(['/assets/act1_01.mp3', '/assets/act1_02.mp3']).toContain(trackA);
+
+    // Near end of Track A -> crossfades into Track B (guaranteed !== Track A)
+    instances[0].currentTime = 38.2;
+    advanceAudioClockAndTimers(ctx, audio.FILE_MONITOR_TICK_MS);
+    const secondTrack = audio.getMusicState().activeFileUrl;
+    expect(secondTrack).not.toBe(trackA);
+    expect(audio.getMusicState().isCrossfading).toBe(true);
+
+    // Finish track-to-track crossfade
+    advanceAudioClockAndTimers(ctx, audio.FILE_LOOP_CROSSFADE_MS + 100);
+    expect(audio.getMusicState().isCrossfading).toBe(false);
+    expect(instances[0].paused).toBe(true);
+
+    // Return to City -> crossfades cleanly over ~750ms to City track
+    audio.updateMusicContext({ locationId: CITY_ID });
+    expect(audio.getMusicState().activeFileUrl).toBe('/assets/city.mp3');
+    expect(audio.getMusicState().isCrossfading).toBe(true);
+    advanceAudioClockAndTimers(ctx, audio.FILE_LOCATION_CROSSFADE_MS + 80);
+    expect(audio.getMusicState().isCrossfading).toBe(false);
+    expect(instances[1].paused).toBe(true);
+
+    // Re-enter Act 1 -> picks a fresh track (guaranteed !== secondTrack)
+    audio.updateMusicContext({ locationId: 'act1' });
+    const reentryTrack = audio.getMusicState().activeFileUrl;
+    expect(reentryTrack).not.toBe(secondTrack);
+    expect(reentryTrack).toBe(trackA);
+
+    audio.stopMusic();
+  });
+
+  it('falls back seamlessly to procedural sequencer when a location has 0 tracks and crossfades between file and procedural locations', async () => {
+    const ctx = createMockAudioContext({ withMediaElementSource: true });
+    const { AudioCtor, instances } = createMockAudioElementFactory({ defaultDuration: 60 });
+    vi.stubGlobal('window', {
+      AudioContext: createConstructible(() => ctx),
+      Audio: AudioCtor,
+    });
+
+    const audio = await import('@/engine/audio.js');
+    audio.setMusicTrackCatalog({
+      city: [{ locationId: 'city', filename: 'city.mp3', url: '/assets/city.mp3' }],
+      act1: [], // 0 tracks -> procedural fallback
+    });
+
+    // City plays file track (zero procedural oscillators spawned)
+    audio.updateMusicContext({ locationId: CITY_ID });
+    expect(audio.getMusicState().playbackMode).toBe('file');
+    expect(ctx._oscillators).toHaveLength(0);
+
+    // Travel to Act 1 (0 tracks) -> fades out City file deck and starts procedural sequencer
+    audio.updateMusicContext({ locationId: 'act1' });
+    expect(audio.getMusicState().playbackMode).toBe('procedural');
+    expect(audio.getMusicState().isPlaying).toBe(true);
+    expect(ctx._oscillators.length).toBeGreaterThan(1);
+
+    // After location crossfade finishes, outgoing City deck is cleanly paused and reset
+    advanceAudioClockAndTimers(ctx, audio.FILE_LOCATION_CROSSFADE_MS + 100);
+    expect(instances[0].paused).toBe(true);
+    expect(instances[0].currentTime).toBe(0);
+
+    // Return to City (file) -> stops procedural scheduler and crossfades City file back in
+    const oscBeforeReturn = ctx._oscillators.length;
+    audio.updateMusicContext({ locationId: CITY_ID });
+    expect(audio.getMusicState().playbackMode).toBe('file');
+    expect(audio.getMusicState().isCrossfading).toBe(true);
+    advanceAudioClockAndTimers(ctx, audio.FILE_LOCATION_CROSSFADE_MS + 100);
+    expect(ctx._oscillators.length).toBe(oscBeforeReturn); // procedural stayed stopped
+    expect(instances[0].paused).toBe(false);
+
+    audio.stopMusic();
+  });
+
+  it('falls back cleanly to procedural sequencer on 404/decode errors and autoplay blocks without throwing, and recovers after unlockAudio()', async () => {
+    const ctx = createMockAudioContext({ withMediaElementSource: true });
+    let blockAutoplay = true;
+    const { AudioCtor, instances } = createMockAudioElementFactory({
+      onPlay: () => {
+        if (blockAutoplay) {
+          const err = new Error('Autoplay blocked');
+          err.name = 'NotAllowedError';
+          return Promise.reject(err);
+        }
+        return Promise.resolve();
+      },
+    });
+    vi.stubGlobal('window', {
+      AudioContext: createConstructible(() => ctx),
+      Audio: AudioCtor,
+    });
+
+    const audio = await import('@/engine/audio.js');
+    audio.setMusicTrackCatalog({
+      act1: [{ locationId: 'act1', filename: 'act1.mp3', url: '/assets/act1.mp3' }],
+      act2: [
+        { locationId: 'act2', filename: 'act2_bad.mp3', url: '/assets/act2_bad.mp3' },
+        { locationId: 'act2', filename: 'act2_good.mp3', url: '/assets/act2_good.mp3' },
+      ],
+    });
+
+    // 1. Autoplay rejection falls back to procedural without throwing or blacklisting the track
+    audio.updateMusicContext({ locationId: 'act1' });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(audio.getMusicState().playbackMode).toBe('procedural');
+    expect(audio.getMusicState().isPlaying).toBe(true);
+
+    // 2. First user gesture unlocks autoplay -> recovers file playback cleanly!
+    blockAutoplay = false;
+    expect(audio.unlockAudio()).toBe(true);
+    expect(audio.getMusicState().playbackMode).toBe('file');
+    expect(audio.getMusicState().activeFileUrl).toBe('/assets/act1.mp3');
+
+    // 3. Single-track media load/decode error blacklists dead URL and falls back to procedural
+    instances[0].dispatch('error');
+    expect(audio.getMusicState().playbackMode).toBe('procedural');
+    expect(audio.getMusicState().isPlaying).toBe(true);
+
+    // 4. Multi-track location: if first track errors, switches cleanly to sibling track; if all error, falls back to procedural
+    audio.updateMusicContext({ locationId: 'act2' });
+    expect(audio.getMusicState().playbackMode).toBe('file');
+    const firstAct2Url = audio.getMusicState().activeFileUrl;
+    const activeEl = instances.find((el) => el.src === firstAct2Url && !el.paused);
+    activeEl.dispatch('error');
+
+    expect(audio.getMusicState().playbackMode).toBe('file');
+    const secondAct2Url = audio.getMusicState().activeFileUrl;
+    expect(secondAct2Url).not.toBe(firstAct2Url);
+
+    const secondEl = instances.find((el) => el.src === secondAct2Url && !el.paused);
+    secondEl.dispatch('error');
+    expect(audio.getMusicState().playbackMode).toBe('procedural');
+    expect(audio.getMusicState().isPlaying).toBe(true);
+
+    audio.stopMusic();
+  });
+
+  it('modulates fileMusicFilter & musicGain for Boss lift, Low-HP tension, Pause, Victory, Defeat, Retreat, and falls back to HTMLAudioElement.volume when MediaElementSource is unavailable', async () => {
+    // Part A: Web Audio routed file playback (with fileMusicFilter -> musicGain)
+    const ctx = createMockAudioContext({ withMediaElementSource: true });
+    const { AudioCtor } = createMockAudioElementFactory({ defaultDuration: 60 });
+    vi.stubGlobal('window', {
+      AudioContext: createConstructible(() => ctx),
+      Audio: AudioCtor,
+    });
+
+    const audio = await import('@/engine/audio.js');
+    audio.setMusicTrackCatalog({
+      act3: [{ locationId: 'act3', filename: 'act3.mp3', url: '/assets/act3.mp3' }],
+    });
+
+    audio.updateMusicContext({ locationId: 'act3' });
+    const [, , musicGain] = ctx._gains;
+    const fileFilter = ctx._filters[1];
+    const normalGain = musicGain.gain.value;
+    const openCutoff = fileFilter.frequency.value;
+    expect(openCutoff).toBeGreaterThanOrEqual(15000);
+
+    // Mini-Boss & Act Boss lift gain without restarting file track
+    audio.updateMusicContext({ locationId: 'act3', isMiniBoss: true });
+    const miniBossGain = musicGain.gain.value;
+    expect(miniBossGain).toBeGreaterThan(normalGain);
+
+    audio.updateMusicContext({ locationId: 'act3', isActBoss: true });
+    const actBossGain = musicGain.gain.value;
+    expect(actBossGain).toBeGreaterThan(miniBossGain);
+
+    // Low HP (< 35%) applies subtle tension filter cutoff + higher Q
+    audio.updateMusicContext({ locationId: 'act3', isLowHp: true });
+    expect(fileFilter.frequency.value).toBeLessThan(openCutoff);
+    expect(fileFilter.Q.value).toBeGreaterThan(1.2);
+
+    // Paused combat ducks gain and muffles filter
+    audio.updateMusicContext({ locationId: 'act3', isPaused: true });
+    expect(musicGain.gain.value).toBeLessThan(normalGain);
+    expect(fileFilter.frequency.value).toBeLessThan(2000);
+
+    // Victory gently ducks gain & warms filter without spawning clashing procedural victory chord
+    const oscBeforeVictory = ctx._oscillators.length;
+    audio.updateMusicContext({ locationId: 'act3', isPaused: true, runOutcome: RUN_OUTCOMES.VICTORY });
+    expect(musicGain.gain.value).toBeLessThan(normalGain);
+    expect(ctx._oscillators.length).toBe(oscBeforeVictory);
+
+    // Defeat & Retreat calmly fade gain & filter down
+    audio.updateMusicContext({ locationId: 'act3', isPaused: true, runOutcome: RUN_OUTCOMES.RETREAT });
+    const retreatFilter = fileFilter.frequency.value;
+    expect(retreatFilter).toBeLessThan(1200);
+    expect(musicGain.gain.value).toBeLessThan(normalGain);
+
+    audio.updateMusicContext({ locationId: 'act3', isPaused: true, runOutcome: RUN_OUTCOMES.DEFEAT });
+    expect(fileFilter.frequency.value).toBeLessThan(retreatFilter);
+    expect(musicGain.gain.value).toBeLessThan(normalGain);
+    audio.stopMusic();
+
+    // Part B: Fallback HTMLAudioElement.volume mode when MediaElementAudioSourceNode cannot attach
+    vi.resetModules();
+    const throwingSourceCtx = createMockAudioContext({ withMediaElementSource: true });
+    throwingSourceCtx.createMediaElementSource.mockImplementation(() => {
+      throw new Error('CORS MediaElementSource blocked');
+    });
+    const fallbackAudio = createMockAudioElementFactory({ defaultDuration: 60 });
+    vi.stubGlobal('window', {
+      AudioContext: createConstructible(() => throwingSourceCtx),
+      Audio: fallbackAudio.AudioCtor,
+    });
+
+    const audioFallback = await import('@/engine/audio.js');
+    audioFallback.setMusicTrackCatalog({
+      act4: [{ locationId: 'act4', filename: 'act4.mp3', url: '/assets/act4.mp3' }],
+    });
+
+    const fallbackState = audioFallback.updateMusicContext({ locationId: 'act4' });
+    expect(fallbackState.playbackMode).toBe('file');
+    expect(fallbackState.routedToWebAudio).toBe(false);
+    const el = fallbackAudio.instances[0];
+    const normalFallbackVol = el.volume;
+    expect(normalFallbackVol).toBeGreaterThan(0);
+
+    audioFallback.updateMusicContext({ locationId: 'act4', isActBoss: true });
+    expect(el.volume).toBeGreaterThan(normalFallbackVol);
+
+    audioFallback.updateMusicContext({ locationId: 'act4', isPaused: true });
+    expect(el.volume).toBeLessThan(normalFallbackVol);
+
+    audioFallback.setMusicMuted(true);
+    expect(el.muted).toBe(true);
+    expect(el.volume).toBe(0);
+    expect(el.paused).toBe(true);
+
+    audioFallback.stopMusic();
+  });
+
+  it('persists musicMuted, pauses/resumes file decks on mute & tab visibility changes, and cleans up on rapid location switches', async () => {
+    const ctx = createMockAudioContext({ withMediaElementSource: true });
+    const { AudioCtor, instances } = createMockAudioElementFactory({ defaultDuration: 60 });
+    const doc = createMockDocument();
+    vi.stubGlobal('window', {
+      AudioContext: createConstructible(() => ctx),
+      Audio: AudioCtor,
+    });
+    vi.stubGlobal('document', doc);
+
+    const audio = await import('@/engine/audio.js');
+    expect(SAVE_COMPATIBILITY).toBe(3);
+
+    audio.setMusicTrackCatalog({
+      city: [{ locationId: 'city', filename: 'city.mp3', url: '/assets/city.mp3' }],
+      act1: [{ locationId: 'act1', filename: 'act1.mp3', url: '/assets/act1.mp3' }],
+      act2: [{ locationId: 'act2', filename: 'act2.mp3', url: '/assets/act2.mp3' }],
+    });
+
+    audio.updateMusicContext({ locationId: CITY_ID });
+    instances[0].currentTime = 12.5;
+    expect(instances[0].paused).toBe(false);
+
+    // Tab hidden via visibilitychange pauses deck; returning visible resumes at same position
+    doc.hidden = true;
+    doc.dispatch('visibilitychange');
+    expect(instances[0].paused).toBe(true);
+
+    doc.hidden = false;
+    doc.dispatch('visibilitychange');
+    expect(instances[0].paused).toBe(false);
+    expect(instances[0].currentTime).toBe(12.5);
+
+    // Muting music immediately mutes/pauses deck and persists preference without muting SFX
+    audio.setMusicMuted(true);
+    expect(instances[0].muted).toBe(true);
+    expect(instances[0].paused).toBe(true);
+    expect(audio.getMusicState().isPlaying).toBe(false);
+    expect(JSON.parse(mockStorage._store.get(AUDIO_PREFS_STORAGE_KEY))).toEqual({
+      sfxMuted: false,
+      musicMuted: true,
+    });
+
+    // Unmuting on same location resumes cleanly at preserved currentTime
+    audio.setMusicMuted(false);
+    expect(instances[0].muted).toBe(false);
+    expect(instances[0].paused).toBe(false);
+    expect(instances[0].currentTime).toBe(12.5);
+
+    // Switching location while muted cleans up old deck and starts new location on unmute
+    audio.setMusicMuted(true);
+    audio.updateMusicContext({ locationId: 'act1' });
+    expect(instances[0].paused).toBe(true);
+    expect(audio.getMusicState().isPlaying).toBe(false);
+
+    audio.setMusicMuted(false);
+    expect(audio.getMusicState().isPlaying).toBe(true);
+    expect(audio.getMusicState().activeFileUrl).toBe('/assets/act1.mp3');
+
+    // Rapid location switch mid-crossfade (act1 -> act2 -> city) cleans up stale decks cleanly
+    audio.updateMusicContext({ locationId: 'act2' });
+    advanceAudioClockAndTimers(ctx, 160);
+    audio.updateMusicContext({ locationId: CITY_ID });
+    advanceAudioClockAndTimers(ctx, audio.FILE_LOCATION_CROSSFADE_MS + 120);
+
+    expect(audio.getMusicState().trackId).toBe(CITY_ID);
+    expect(audio.getMusicState().activeFileUrl).toBe('/assets/city.mp3');
+    expect(audio.getMusicState().isCrossfading).toBe(false);
+    const playingDecks = instances.filter((el) => !el.paused);
+    expect(playingDecks).toHaveLength(1);
+    expect(playingDecks[0].src).toBe('/assets/city.mp3');
+
+    // Full cleanup on stopMusic()
+    audio.stopMusic();
+    expect(audio.getMusicState().isPlaying).toBe(false);
+    expect(audio.getMusicState().playbackMode).toBe('none');
+    expect(instances.every((el) => el.paused)).toBe(true);
+  });
+});
+

@@ -80,3 +80,13 @@ export function getItemImage(item) {
 export function getChestImage(rarity = 'common') {
   return img(`items/chest_${rarity}.webp`);
 }
+
+export {
+  MUSIC_FILENAME_REGEX,
+  MUSIC_LOCATION_IDS,
+  MUSIC_TRACKS_BY_LOCATION,
+  compareMusicFilenames,
+  getMusicTracksForLocation,
+  groupMusicTracksByLocation,
+  parseMusicFilename,
+} from './music.js';

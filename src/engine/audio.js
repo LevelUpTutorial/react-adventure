@@ -1,7 +1,12 @@
-/* 100% procedural Web Audio API SFX, multi-voice lookahead fantasy music sequencer,
- * biome-matched City + Acts 1-8 soundtracks, split SFX/Music bus routing with soft limiter,
- * and mobile haptic feedback. Zero external audio downloads.
+/* Procedural Web Audio API SFX & multi-voice lookahead fantasy music sequencer,
+ * drop-in background music streaming (dual-deck HTMLAudioElement with equal-power
+ * crossfades & non-repeating shuffle rotation), split SFX/Music bus routing with
+ * soft limiter, and mobile haptic feedback.
  * Safe in headless browsers, gracefully handles suspended AudioContext / missing globals. */
+import {
+  MUSIC_TRACKS_BY_LOCATION,
+  getMusicTracksForLocation,
+} from '../assets/music.js';
 import { LOW_HP_THRESHOLD_RATIO, RUN_OUTCOMES } from '../data/constants.js';
 import { ID_FIRE, ID_ICE, ID_LIGHTNING } from '../data/enchantments.js';
 import { CITY_ID } from '../data/locations.js';
@@ -21,11 +26,18 @@ export const SEQUENCER_LOOKAHEAD_SEC = 0.155;
 export const MAX_ACTIVE_MUSIC_VOICES = 28;
 const MAX_STEPS_PER_TICK = 6;
 
+/* Dual-deck streaming file music crossfade & monitoring constants */
+export const FILE_LOOP_CROSSFADE_MS = 2200;
+export const FILE_LOCATION_CROSSFADE_MS = 750;
+export const FILE_MONITOR_TICK_MS = 100;
+export const FILE_CROSSFADE_STEP_MS = 40;
+
 const MASTER_GAIN = 0.86;
 const SFX_BUS_GAIN = 0.92;
 const MUSIC_GAIN_CITY = 0.25;
 const MUSIC_GAIN_NORMAL = 0.28;
 const MUSIC_GAIN_TENSION = 0.32;
+const MUSIC_GAIN_ACT_BOSS = 0.35;
 const MUSIC_GAIN_PAUSED = 0.15;
 const MUSIC_GAIN_VICTORY = 0.11;
 const MUSIC_GAIN_DEFEAT = 0.12;
@@ -33,6 +45,12 @@ const MUSIC_FILTER_PAUSED_HZ = 760;
 const MUSIC_FILTER_VICTORY_HZ = 1420;
 const MUSIC_FILTER_DEFEAT_HZ = 430;
 const MUSIC_FILTER_RETREAT_HZ = 560;
+const FILE_FILTER_OPEN_HZ = 18000;
+const FILE_FILTER_LOW_HP_HZ = 2400;
+const FILE_FILTER_PAUSED_HZ = 1400;
+const FILE_FILTER_VICTORY_HZ = 3200;
+const FILE_FILTER_RETREAT_HZ = 950;
+const FILE_FILTER_DEFEAT_HZ = 650;
 const MIN_RAMP_VALUE = 0.0001;
 
 function midiToFreq(midi) {
@@ -558,6 +576,20 @@ let musicTimerId = null;
 let musicStepIndex = 0;
 let musicBarIndex = 0;
 
+/* Dual-deck drop-in file music player state (kept strictly out of gameState) */
+let musicTrackCatalog = MUSIC_TRACKS_BY_LOCATION;
+let musicPlaybackMode = 'none'; // 'none' | 'procedural' | 'file'
+let fileDecks = null;
+let activeDeckIndex = -1;
+let activeCrossfade = null;
+let fileCrossfadeTimerId = null;
+let fileMonitorTimerId = null;
+let filePlaybackAutoplayBlocked = false;
+let filePausedByHidden = false;
+let visibilityListenerAttached = false;
+let locationPlaylists = new Map();
+let failedTrackUrls = new Set();
+
 /* Lookahead clock & active voice polyphony tracker */
 let nextStepTimeSec = 0;
 let virtualAudioTimeSec = 0;
@@ -602,7 +634,7 @@ function getEffectiveBpm(profile, runOutcome) {
   return profile.bpm;
 }
 
-function getMusicTargetGain(trackId, tensionLevel, isPaused, runOutcome) {
+function getMusicTargetGain(trackId, tensionLevel, isPaused, runOutcome, isActBoss = false) {
   if (musicMuted) return 0;
   if (trackId !== CITY_ID && runOutcome === RUN_OUTCOMES.VICTORY) {
     return MUSIC_GAIN_VICTORY;
@@ -612,6 +644,7 @@ function getMusicTargetGain(trackId, tensionLevel, isPaused, runOutcome) {
   }
   if (isPaused) return MUSIC_GAIN_PAUSED;
   if (trackId === CITY_ID) return MUSIC_GAIN_CITY;
+  if (isActBoss) return MUSIC_GAIN_ACT_BOSS;
   return tensionLevel > 0 ? MUSIC_GAIN_TENSION : MUSIC_GAIN_NORMAL;
 }
 
@@ -635,17 +668,76 @@ function getMusicTargetFilterQ(profile, tensionLevel, isLowHp, isPaused, runOutc
   return q;
 }
 
+function getFileMusicTargetFilterHz(trackId, isLowHp, isPaused, runOutcome) {
+  const isCity = trackId === CITY_ID;
+  if (!isCity) {
+    if (runOutcome === RUN_OUTCOMES.DEFEAT) return FILE_FILTER_DEFEAT_HZ;
+    if (runOutcome === RUN_OUTCOMES.RETREAT) return FILE_FILTER_RETREAT_HZ;
+    if (runOutcome === RUN_OUTCOMES.VICTORY) return FILE_FILTER_VICTORY_HZ;
+  }
+  if (isPaused) return FILE_FILTER_PAUSED_HZ;
+  if (!isCity && isLowHp) return FILE_FILTER_LOW_HP_HZ;
+  return FILE_FILTER_OPEN_HZ;
+}
+
+function getFileMusicTargetFilterQ(trackId, isLowHp, isPaused, runOutcome) {
+  const isCity = trackId === CITY_ID;
+  if (isPaused || (!isCity && runOutcome)) return 0.85;
+  if (!isCity && isLowHp) return 1.6;
+  return 0.7;
+}
+
+function syncFileDeckOutputs({ rampSec = 0 } = {}) {
+  if (!fileDecks) return;
+  for (const deck of fileDecks) {
+    if (deck.audio) {
+      applyDeckOutputGain(deck, { rampSec });
+    }
+  }
+}
+
 function applyBusGainsAndFilter({ smooth = false } = {}) {
-  if (!audioGraph) return;
-  const { ctx, sfxGain, musicGain, musicFilter, padFilter, padLfo, padLfoGain } = audioGraph;
-  const now = ctx.currentTime || 0;
   const profile = MUSIC_PROFILES[activeTrackId] || MUSIC_PROFILES[CITY_ID];
   const outcome = profile.isAmbient ? null : musicContext.runOutcome;
-  const targetMusicGain = getMusicTargetGain(profile.id, musicTensionLevel, musicContext.isPaused, outcome);
+  const targetMusicGain = getMusicTargetGain(
+    profile.id,
+    musicTensionLevel,
+    musicContext.isPaused,
+    outcome,
+    musicContext.isActBoss,
+  );
+
+  // Sync unrouted/fallback HTMLAudioElement volume & mute state even when AudioContext is unavailable
+  syncFileDeckOutputs({ rampSec: smooth ? 0.16 : 0 });
+
+  if (!audioGraph) return;
+  const {
+    ctx,
+    sfxGain,
+    musicGain,
+    musicFilter,
+    fileMusicFilter,
+    padFilter,
+    padLfo,
+    padLfoGain,
+  } = audioGraph;
+  const now = ctx.currentTime || 0;
   const targetFilterHz = getMusicTargetFilterHz(profile, musicTensionLevel, musicContext.isPaused, outcome);
   const targetQ = getMusicTargetFilterQ(
     profile,
     musicTensionLevel,
+    musicContext.isLowHp,
+    musicContext.isPaused,
+    outcome,
+  );
+  const targetFileFilterHz = getFileMusicTargetFilterHz(
+    profile.id,
+    musicContext.isLowHp,
+    musicContext.isPaused,
+    outcome,
+  );
+  const targetFileFilterQ = getFileMusicTargetFilterQ(
+    profile.id,
     musicContext.isLowHp,
     musicContext.isPaused,
     outcome,
@@ -666,6 +758,15 @@ function applyBusGainsAndFilter({ smooth = false } = {}) {
         safeSetParam(musicFilter.frequency, targetFilterHz, now);
       }
       safeSetParam(musicFilter.Q, targetQ, now);
+    }
+
+    if (fileMusicFilter) {
+      if (smooth) {
+        safeRampParam(fileMusicFilter.frequency, targetFileFilterHz, now + 0.24, 'exponential');
+      } else {
+        safeSetParam(fileMusicFilter.frequency, targetFileFilterHz, now);
+      }
+      safeSetParam(fileMusicFilter.Q, targetFileFilterQ, now);
     }
 
     if (padFilter) {
@@ -735,6 +836,8 @@ function ensureAudioGraph({ resume = true } = {}) {
         musicGain,
         musicFilter,
         musicInput,
+        fileMusicFilter: null,
+        fileMusicInput: null,
         limiter,
         musicSubgraphReady: false,
         trackBus: null,
@@ -848,26 +951,67 @@ function ensureMusicSubgraph(graph) {
   }
 }
 
-function rotateTrackBus(graph) {
+/* Lazily builds a wide-bandpass/lowpass BiquadFilterNode feeding musicGain for
+ * streamed drop-in music tracks so normal playback stays full-range while Low-HP,
+ * pause, victory, retreat, and defeat dynamically shape tone without affecting SFX. */
+function ensureFileMusicBus(graph) {
+  if (!graph) return null;
+  if (graph.fileMusicInput) return graph.fileMusicInput;
+  const { ctx, musicGain } = graph;
+  const now = ctx.currentTime || 0;
+  if (typeof ctx.createBiquadFilter === 'function') {
+    try {
+      const fileFilter = ctx.createBiquadFilter();
+      fileFilter.type = 'lowpass';
+      safeSetParam(fileFilter.frequency, FILE_FILTER_OPEN_HZ, now);
+      safeSetParam(fileFilter.Q, 0.7, now);
+      fileFilter.connect(musicGain);
+      graph.fileMusicFilter = fileFilter;
+      graph.fileMusicInput = fileFilter;
+      return fileFilter;
+    } catch {
+      // Fall back directly to musicGain if filter creation fails
+    }
+  }
+  graph.fileMusicInput = musicGain;
+  return musicGain;
+}
+
+function fadeOutProceduralTrackBus(graph, fadeOutSec = 0.05) {
+  if (!graph || !graph.trackBus) return;
+  const now = graph.ctx.currentTime || 0;
+  const dur = Math.max(0.02, fadeOutSec);
+  try {
+    safeRampParam(graph.trackBus.dry.gain, 0, now + dur, 'linear');
+    safeRampParam(graph.trackBus.pad.gain, 0, now + dur + 0.01, 'linear');
+  } catch {
+    // Ignore fadeout errors
+  }
+  graph.trackBus = null;
+}
+
+function rotateTrackBus(graph, { fadeOutSec = 0.04, fadeInSec = 0 } = {}) {
   if (!graph) return null;
   ensureMusicSubgraph(graph);
   const { ctx, musicInput, padInput } = graph;
   const now = ctx.currentTime || 0;
 
   if (graph.trackBus) {
-    try {
-      safeRampParam(graph.trackBus.dry.gain, 0, now + 0.04, 'linear');
-      safeRampParam(graph.trackBus.pad.gain, 0, now + 0.05, 'linear');
-    } catch {
-      // Ignore fadeout errors
-    }
+    fadeOutProceduralTrackBus(graph, fadeOutSec);
   }
 
   try {
     const dry = ctx.createGain();
     const pad = ctx.createGain();
-    safeSetParam(dry.gain, 1, now);
-    safeSetParam(pad.gain, 1, now);
+    if (fadeInSec > 0) {
+      safeSetParam(dry.gain, 0, now);
+      safeSetParam(pad.gain, 0, now);
+      safeRampParam(dry.gain, 1, now + fadeInSec, 'linear');
+      safeRampParam(pad.gain, 1, now + fadeInSec, 'linear');
+    } else {
+      safeSetParam(dry.gain, 1, now);
+      safeSetParam(pad.gain, 1, now);
+    }
     dry.connect(musicInput);
     pad.connect(padInput || musicInput);
     graph.trackBus = { dry, pad };
@@ -1139,13 +1283,17 @@ export function setMusicMuted(nextMuted) {
   const prev = musicMuted;
   musicMuted = Boolean(nextMuted);
   saveAudioPreferences({ sfxMuted, musicMuted });
-  applyBusGainsAndFilter();
 
   if (musicMuted) {
     stopMusicScheduler();
-  } else if (prev && musicContext.locationId) {
-    ensureAudioGraph({ resume: true });
-    startMusicSchedulerFor(activeTrackId || resolveTrackId(musicContext.locationId));
+    pauseFilePlaybackForMute();
+    applyBusGainsAndFilter();
+  } else {
+    applyBusGainsAndFilter();
+    if (prev && musicContext.locationId) {
+      ensureAudioGraph({ resume: true });
+      resumeOrStartMusicFor(activeTrackId || resolveTrackId(musicContext.locationId));
+    }
   }
 }
 
@@ -1155,12 +1303,17 @@ export function setAudioMuted(nextMuted) {
   sfxMuted = flag;
   musicMuted = flag;
   saveAudioPreferences({ sfxMuted, musicMuted });
-  applyBusGainsAndFilter();
+
   if (flag) {
     stopMusicScheduler();
-  } else if (musicContext.locationId) {
-    ensureAudioGraph({ resume: true });
-    startMusicSchedulerFor(activeTrackId || resolveTrackId(musicContext.locationId));
+    pauseFilePlaybackForMute();
+    applyBusGainsAndFilter();
+  } else {
+    applyBusGainsAndFilter();
+    if (musicContext.locationId) {
+      ensureAudioGraph({ resume: true });
+      resumeOrStartMusicFor(activeTrackId || resolveTrackId(musicContext.locationId));
+    }
   }
 }
 
@@ -1170,10 +1323,33 @@ export function isAudioMuted() {
 
 export function unlockAudio() {
   const graph = ensureAudioGraph({ resume: true });
-  if (!graph) return false;
+  if (!graph) {
+    if (!musicMuted && musicContext.locationId && filePlaybackAutoplayBlocked) {
+      filePlaybackAutoplayBlocked = false;
+      startMusicForLocation(activeTrackId || resolveTrackId(musicContext.locationId), {
+        isLocationTransition: false,
+      });
+    }
+    return false;
+  }
+
+  if (fileDecks) {
+    for (const deck of fileDecks) {
+      if (deck.audio && !deck.routedToGraph) {
+        attachDeckToAudioGraph(deck, graph);
+      }
+    }
+  }
+
   applyBusGainsAndFilter();
-  if (!musicMuted && musicContext.locationId && musicTimerId === null) {
-    startMusicSchedulerFor(activeTrackId || resolveTrackId(musicContext.locationId));
+  if (!musicMuted && musicContext.locationId) {
+    const trackId = activeTrackId || resolveTrackId(musicContext.locationId);
+    if (filePlaybackAutoplayBlocked) {
+      filePlaybackAutoplayBlocked = false;
+      startMusicForLocation(trackId, { isLocationTransition: false });
+    } else if (!isAnyMusicPlaying()) {
+      startMusicForLocation(trackId, { isLocationTransition: false });
+    }
   }
   return true;
 }
@@ -1804,6 +1980,7 @@ function scheduleTensionModulationVoices(
 
 function scheduleVictoryResolutionChord(graph, profile) {
   if (!graph || musicMuted || !profile || profile.isAmbient) return;
+  if (musicPlaybackMode === 'file') return;
   const dest = graph.trackBus?.pad || graph.padInput || graph.musicInput;
   const now = graph.ctx.currentTime || 0;
   const root = scaleFreq(profile, 0, 1);
@@ -1880,16 +2057,20 @@ function runSequencerLookahead() {
   }
 }
 
-function startMusicSchedulerFor(trackId) {
+function startMusicSchedulerFor(trackId, { fadeInSec = 0 } = {}) {
   stopMusicScheduler();
   activeTrackId = resolveTrackId(trackId);
-  if (musicMuted) return;
+  if (musicMuted) return false;
 
   const graph = ensureAudioGraph({ resume: false });
-  if (!graph) return;
+  if (!graph) {
+    musicPlaybackMode = 'none';
+    return false;
+  }
 
-  rotateTrackBus(graph);
-  applyBusGainsAndFilter({ smooth: false });
+  musicPlaybackMode = 'procedural';
+  rotateTrackBus(graph, { fadeInSec });
+  applyBusGainsAndFilter({ smooth: fadeInSec > 0 });
 
   lastObservedCtxTimeSec = graph.ctx.currentTime || 0;
   virtualAudioTimeSec = lastObservedCtxTimeSec;
@@ -1898,6 +2079,837 @@ function startMusicSchedulerFor(trackId) {
 
   runSequencerLookahead();
   musicTimerId = setInterval(runSequencerLookahead, SEQUENCER_TICK_MS);
+  return true;
+}
+
+/* --- Dual-Deck Streaming File Music Player & Equal-Power Crossfade ------- */
+export function computeSafeCrossfadeMs(durationSec, desiredMs = FILE_LOOP_CROSSFADE_MS) {
+  if (!Number.isFinite(durationSec) || durationSec <= 0) return 0;
+  const durationMs = durationSec * 1000;
+  if (durationMs < 150) return 0;
+  return Math.max(80, Math.min(desiredMs, Math.floor(durationMs * 0.35)));
+}
+
+export function computeEqualPowerGains(progress) {
+  const t = Math.max(0, Math.min(1, Number(progress) || 0));
+  const angle = t * Math.PI * 0.5;
+  return {
+    fadeIn: Math.sin(angle),
+    fadeOut: Math.cos(angle),
+  };
+}
+
+function normalizeTrackEntry(entry, locationId = null) {
+  if (typeof entry === 'string' && entry.length > 0) {
+    const parts = entry.split(/[\\/]/);
+    const filename = parts[parts.length - 1] || entry;
+    return { id: filename, locationId, filename, url: entry };
+  }
+  if (entry && typeof entry === 'object' && typeof entry.url === 'string' && entry.url.length > 0) {
+    const parts = entry.url.split(/[\\/]/);
+    const filename = entry.filename || parts[parts.length - 1] || entry.url;
+    return {
+      id: entry.id || filename,
+      locationId: entry.locationId || locationId,
+      filename,
+      url: entry.url,
+    };
+  }
+  return null;
+}
+
+export function selectNextTrackFromRotation(tracks, playlistState = null, rng = Math.random) {
+  const normalized = Array.isArray(tracks)
+    ? tracks.map((entry) => normalizeTrackEntry(entry)).filter(Boolean)
+    : [];
+  const lastTrackUrl = playlistState?.lastTrackUrl || null;
+  if (normalized.length === 0) {
+    return { track: null, nextState: { queue: [], lastTrackUrl } };
+  }
+  if (normalized.length === 1) {
+    return {
+      track: normalized[0],
+      nextState: { queue: [], lastTrackUrl: normalized[0].url },
+    };
+  }
+
+  const byUrl = new Map(normalized.map((item) => [item.url, item]));
+  let queue = Array.isArray(playlistState?.queue)
+    ? playlistState.queue.filter((url) => byUrl.has(url))
+    : [];
+
+  if (queue.length === 0) {
+    queue = normalized.map((item) => item.url);
+    for (let i = queue.length - 1; i > 0; i -= 1) {
+      const rand = Number(rng());
+      const j = Math.max(0, Math.min(i, Math.floor((Number.isFinite(rand) ? rand : 0) * (i + 1))));
+      const tmp = queue[i];
+      queue[i] = queue[j];
+      queue[j] = tmp;
+    }
+    // Guarantee zero consecutive repeats across refill boundaries and location re-entries
+    if (lastTrackUrl && queue[0] === lastTrackUrl && queue.length >= 2) {
+      const rand = Number(rng());
+      const swapOffset = Math.max(0, Math.min(queue.length - 2, Math.floor((Number.isFinite(rand) ? rand : 0) * (queue.length - 1))));
+      const swapIdx = 1 + swapOffset;
+      const tmp = queue[0];
+      queue[0] = queue[swapIdx];
+      queue[swapIdx] = tmp;
+    }
+  } else if (lastTrackUrl && queue[0] === lastTrackUrl && queue.length >= 2) {
+    const swapIdx = queue.findIndex((url) => url !== lastTrackUrl);
+    if (swapIdx > 0) {
+      const tmp = queue[0];
+      queue[0] = queue[swapIdx];
+      queue[swapIdx] = tmp;
+    }
+  }
+
+  const nextUrl = queue.shift();
+  return {
+    track: byUrl.get(nextUrl) || normalized[0],
+    nextState: {
+      queue,
+      lastTrackUrl: nextUrl,
+    },
+  };
+}
+
+export function setMusicTrackCatalog(catalog) {
+  musicTrackCatalog = catalog && typeof catalog === 'object' ? catalog : MUSIC_TRACKS_BY_LOCATION;
+  locationPlaylists = new Map();
+  failedTrackUrls = new Set();
+  filePlaybackAutoplayBlocked = false;
+}
+
+export function getMusicTrackCatalog() {
+  return musicTrackCatalog;
+}
+
+function getPlayableTracksForLocation(trackId) {
+  const rawTracks = getMusicTracksForLocation(trackId, musicTrackCatalog);
+  if (!rawTracks || rawTracks.length === 0) return [];
+  const playable = [];
+  for (const entry of rawTracks) {
+    const normalized = normalizeTrackEntry(entry, trackId);
+    if (normalized && !failedTrackUrls.has(normalized.url)) {
+      playable.push(normalized);
+    }
+  }
+  return playable;
+}
+
+function pickNextLocationTrack(trackId, playableTracks) {
+  const prevState = locationPlaylists.get(trackId) || null;
+  const { track, nextState } = selectNextTrackFromRotation(playableTracks, prevState);
+  locationPlaylists.set(trackId, nextState);
+  return track;
+}
+
+function isDocumentHidden() {
+  return typeof document !== 'undefined' && Boolean(document.hidden);
+}
+
+function createAudioElement() {
+  try {
+    if (typeof window !== 'undefined' && typeof window.Audio === 'function') {
+      return new window.Audio();
+    }
+    if (typeof Audio === 'function') {
+      return new Audio();
+    }
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+      return document.createElement('audio');
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function createFileDeck(index) {
+  return {
+    index,
+    audio: null,
+    sourceNode: null,
+    gainNode: null,
+    routedToGraph: false,
+    attachedCtx: null,
+    track: null,
+    loadedUrl: null,
+    locationId: null,
+    deckGain: 0,
+    crossfadeScheduled: false,
+    isLoadingOrPlaying: false,
+    playbackToken: 0,
+  };
+}
+
+function ensureFileDecks() {
+  if (!fileDecks) {
+    fileDecks = [createFileDeck(0), createFileDeck(1)];
+  }
+  return fileDecks;
+}
+
+function getEffectiveFileFallbackVolume() {
+  const trackId = activeTrackId || CITY_ID;
+  const outcome = trackId === CITY_ID ? null : musicContext.runOutcome;
+  return getMusicTargetGain(
+    trackId,
+    musicTensionLevel,
+    musicContext.isPaused,
+    outcome,
+    musicContext.isActBoss,
+  );
+}
+
+function applyDeckOutputGain(deck, { rampSec = 0 } = {}) {
+  if (!deck || !deck.audio) return;
+  const clampedGain = Math.max(0, Math.min(1, Number(deck.deckGain) || 0));
+  deck.deckGain = clampedGain;
+  try {
+    deck.audio.muted = Boolean(musicMuted);
+  } catch {
+    // Ignore readonly mock errors
+  }
+
+  if (deck.routedToGraph && deck.gainNode && audioGraph) {
+    const now = audioGraph.ctx.currentTime || 0;
+    try {
+      deck.audio.volume = 1;
+    } catch {
+      // Ignore volume errors
+    }
+    if (rampSec > 0 && !musicMuted) {
+      safeRampParam(deck.gainNode.gain, clampedGain, now + rampSec, 'linear');
+    } else {
+      safeSetParam(deck.gainNode.gain, musicMuted ? 0 : clampedGain, now);
+    }
+  } else {
+    const vol = musicMuted ? 0 : Math.max(0, Math.min(1, clampedGain * getEffectiveFileFallbackVolume()));
+    try {
+      deck.audio.volume = vol;
+    } catch {
+      // Ignore volume errors
+    }
+  }
+}
+
+function attachDeckToAudioGraph(deck, graph) {
+  if (!deck || !deck.audio || !graph || !graph.ctx) return false;
+  if (deck.routedToGraph && deck.attachedCtx === graph.ctx) return true;
+  if (deck.sourceNode && deck.attachedCtx !== graph.ctx) return false;
+  if (typeof graph.ctx.createMediaElementSource !== 'function') {
+    deck.routedToGraph = false;
+    return false;
+  }
+
+  try {
+    const busInput = ensureFileMusicBus(graph);
+    if (!busInput) return false;
+    const sourceNode = graph.ctx.createMediaElementSource(deck.audio);
+    const gainNode = graph.ctx.createGain();
+    const now = graph.ctx.currentTime || 0;
+    safeSetParam(gainNode.gain, deck.deckGain, now);
+    sourceNode.connect(gainNode);
+    gainNode.connect(busInput);
+    deck.sourceNode = sourceNode;
+    deck.gainNode = gainNode;
+    deck.routedToGraph = true;
+    deck.attachedCtx = graph.ctx;
+    try {
+      deck.audio.volume = 1;
+    } catch {
+      // Ignore volume errors
+    }
+    return true;
+  } catch {
+    deck.routedToGraph = false;
+    return false;
+  }
+}
+
+function ensureDeckAudio(deck) {
+  if (!deck) return false;
+  if (deck.audio) return true;
+  const el = createAudioElement();
+  if (!el) return false;
+
+  try {
+    el.loop = false;
+    el.preload = 'auto';
+    el.crossOrigin = 'anonymous';
+    el.playsInline = true;
+  } catch {
+    // Ignore optional HTMLAudioElement property failures in mocks
+  }
+
+  const onError = () => {
+    if (!deck.isLoadingOrPlaying || !deck.track || musicMuted || musicPlaybackMode !== 'file') return;
+    handleDeckPlaybackFailure(deck, deck.playbackToken, new Error('MediaLoadError'));
+  };
+  const onEnded = () => {
+    if (!deck.isLoadingOrPlaying || !deck.track || musicMuted || musicPlaybackMode !== 'file') return;
+    handleDeckEnded(deck, deck.playbackToken);
+  };
+
+  if (typeof el.addEventListener === 'function') {
+    el.addEventListener('error', onError);
+    el.addEventListener('ended', onEnded);
+  } else {
+    el.onerror = onError;
+    el.onended = onEnded;
+  }
+
+  deck.audio = el;
+  return true;
+}
+
+function clearFileCrossfadeTimer() {
+  if (fileCrossfadeTimerId !== null) {
+    clearInterval(fileCrossfadeTimerId);
+    fileCrossfadeTimerId = null;
+  }
+}
+
+function clearFileMonitorTimer() {
+  if (fileMonitorTimerId !== null) {
+    clearInterval(fileMonitorTimerId);
+    fileMonitorTimerId = null;
+  }
+}
+
+function resetDeck(deck) {
+  if (!deck) return;
+  deck.isLoadingOrPlaying = false;
+  deck.playbackToken += 1;
+  deck.crossfadeScheduled = false;
+  deck.deckGain = 0;
+  deck.track = null;
+  deck.locationId = null;
+  if (deck.audio) {
+    try {
+      if (typeof deck.audio.pause === 'function') {
+        deck.audio.pause();
+      }
+    } catch {
+      // Ignore pause errors
+    }
+    try {
+      deck.audio.currentTime = 0;
+    } catch {
+      // Ignore InvalidStateError before metadata load
+    }
+    applyDeckOutputGain(deck);
+  }
+}
+
+function handleVisibilityChange() {
+  if (musicPlaybackMode !== 'file' || musicMuted) return;
+  if (isDocumentHidden()) {
+    pauseFilePlaybackForHidden();
+  } else if (filePausedByHidden) {
+    resumeFilePlaybackFromHidden();
+  }
+}
+
+function ensureVisibilityListener() {
+  if (visibilityListenerAttached) return;
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    visibilityListenerAttached = true;
+  }
+}
+
+function detachVisibilityListener() {
+  if (!visibilityListenerAttached) return;
+  if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }
+  visibilityListenerAttached = false;
+}
+
+function stepFileCrossfade() {
+  if (!activeCrossfade || !fileDecks) {
+    clearFileCrossfadeTimer();
+    activeCrossfade = null;
+    return;
+  }
+  if (musicMuted) {
+    clearFileCrossfadeTimer();
+    activeCrossfade = null;
+    return;
+  }
+
+  const elapsed = Math.max(0, Date.now() - activeCrossfade.startMs);
+  const progress = activeCrossfade.durationMs > 0
+    ? Math.min(1, elapsed / activeCrossfade.durationMs)
+    : 1;
+  const { fadeIn, fadeOut } = computeEqualPowerGains(progress);
+  const rampSec = FILE_CROSSFADE_STEP_MS / 1000;
+
+  if (activeCrossfade.fromIndex >= 0) {
+    const fromDeck = fileDecks[activeCrossfade.fromIndex];
+    fromDeck.deckGain = activeCrossfade.fromStartGain * fadeOut;
+    applyDeckOutputGain(fromDeck, { rampSec });
+  }
+  if (activeCrossfade.toIndex >= 0) {
+    const toDeck = fileDecks[activeCrossfade.toIndex];
+    toDeck.deckGain = activeCrossfade.toStartGain + (1 - activeCrossfade.toStartGain) * fadeIn;
+    applyDeckOutputGain(toDeck, { rampSec });
+  }
+
+  if (progress >= 1) {
+    const finishedFrom = activeCrossfade.fromIndex;
+    const finishedTo = activeCrossfade.toIndex;
+    clearFileCrossfadeTimer();
+    activeCrossfade = null;
+    if (finishedFrom >= 0 && finishedFrom !== finishedTo) {
+      resetDeck(fileDecks[finishedFrom]);
+    }
+    if (finishedTo >= 0) {
+      fileDecks[finishedTo].deckGain = 1;
+      applyDeckOutputGain(fileDecks[finishedTo]);
+    }
+  }
+}
+
+function startFileCrossfade(fromIndex, toIndex, durationMs) {
+  clearFileCrossfadeTimer();
+  const decks = ensureFileDecks();
+  if (durationMs <= 0 || fromIndex === toIndex) {
+    if (fromIndex >= 0 && fromIndex !== toIndex) {
+      resetDeck(decks[fromIndex]);
+    }
+    if (toIndex >= 0) {
+      decks[toIndex].deckGain = 1;
+      applyDeckOutputGain(decks[toIndex]);
+    }
+    activeCrossfade = null;
+    return;
+  }
+
+  const fromDeck = fromIndex >= 0 ? decks[fromIndex] : null;
+  const toDeck = toIndex >= 0 ? decks[toIndex] : null;
+  activeCrossfade = {
+    fromIndex,
+    toIndex,
+    startMs: Date.now(),
+    durationMs,
+    fromStartGain: fromDeck ? fromDeck.deckGain : 0,
+    toStartGain: toDeck ? toDeck.deckGain : 0,
+  };
+  fileCrossfadeTimerId = setInterval(stepFileCrossfade, FILE_CROSSFADE_STEP_MS);
+}
+
+function pauseFilePlaybackForMute() {
+  clearFileCrossfadeTimer();
+  clearFileMonitorTimer();
+  activeCrossfade = null;
+  filePausedByHidden = false;
+  if (!fileDecks) return;
+
+  for (const deck of fileDecks) {
+    if (deck.index !== activeDeckIndex) {
+      resetDeck(deck);
+      continue;
+    }
+    deck.deckGain = 1;
+    if (deck.audio) {
+      try {
+        deck.audio.muted = true;
+      } catch {
+        // Ignore readonly errors
+      }
+      try {
+        if (typeof deck.audio.pause === 'function') {
+          deck.audio.pause();
+        }
+      } catch {
+        // Ignore pause errors
+      }
+      applyDeckOutputGain(deck);
+    }
+  }
+}
+
+function pauseFilePlaybackForHidden() {
+  if (!fileDecks || activeDeckIndex < 0) return;
+  clearFileCrossfadeTimer();
+  activeCrossfade = null;
+  filePausedByHidden = true;
+
+  for (const deck of fileDecks) {
+    if (deck.index !== activeDeckIndex) {
+      resetDeck(deck);
+      continue;
+    }
+    deck.deckGain = 1;
+    applyDeckOutputGain(deck);
+    if (deck.audio && typeof deck.audio.pause === 'function') {
+      try {
+        deck.audio.pause();
+      } catch {
+        // Ignore pause errors
+      }
+    }
+  }
+}
+
+function resumeActiveDeck() {
+  if (!fileDecks || activeDeckIndex < 0 || musicMuted) return false;
+  const deck = fileDecks[activeDeckIndex];
+  if (!deck || !deck.audio || !deck.track) return false;
+
+  const graph = ensureAudioGraph({ resume: false });
+  if (graph && !deck.routedToGraph) {
+    attachDeckToAudioGraph(deck, graph);
+  }
+
+  deck.deckGain = 1;
+  deck.isLoadingOrPlaying = true;
+  const token = deck.playbackToken + 1;
+  deck.playbackToken = token;
+  applyBusGainsAndFilter({ smooth: false });
+  applyDeckOutputGain(deck);
+
+  ensureVisibilityListener();
+  ensureFileMonitor();
+
+  if (isDocumentHidden()) {
+    filePausedByHidden = true;
+    return true;
+  }
+
+  filePausedByHidden = false;
+  try {
+    const playPromise = typeof deck.audio.play === 'function' ? deck.audio.play() : null;
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch((err) => {
+        handleDeckPlaybackFailure(deck, token, err);
+      });
+    }
+  } catch (err) {
+    handleDeckPlaybackFailure(deck, token, err);
+    return false;
+  }
+  return true;
+}
+
+function resumeFilePlaybackFromHidden() {
+  if (!filePausedByHidden || musicMuted || musicPlaybackMode !== 'file') return;
+  filePausedByHidden = false;
+  resumeActiveDeck();
+}
+
+function stopFilePlayback({ resetMode = true } = {}) {
+  clearFileCrossfadeTimer();
+  clearFileMonitorTimer();
+  detachVisibilityListener();
+  activeCrossfade = null;
+  filePausedByHidden = false;
+  if (fileDecks) {
+    for (const deck of fileDecks) {
+      resetDeck(deck);
+    }
+  }
+  activeDeckIndex = -1;
+  if (resetMode) {
+    musicPlaybackMode = 'none';
+  }
+}
+
+function triggerNextTrackCrossfade(outgoingDeck, crossfadeMs) {
+  const trackId = activeTrackId;
+  if (!trackId || musicMuted || musicPlaybackMode !== 'file') return;
+  const playable = getPlayableTracksForLocation(trackId);
+  if (playable.length === 0) {
+    stopFilePlayback({ resetMode: false });
+    startMusicSchedulerFor(trackId);
+    return;
+  }
+
+  const nextTrack = playable.length === 1
+    ? playable[0]
+    : pickNextLocationTrack(trackId, playable);
+  const nextDeckIndex = outgoingDeck.index === 0 ? 1 : 0;
+  const started = playTrackOnDeck(nextDeckIndex, nextTrack, trackId, {
+    crossfadeFromIndex: outgoingDeck.index,
+    crossfadeMs,
+  });
+  if (!started) {
+    stopFilePlayback({ resetMode: false });
+    startMusicSchedulerFor(trackId);
+  }
+}
+
+function monitorFilePlaybackTick() {
+  if (musicMuted || musicPlaybackMode !== 'file' || !fileDecks || activeDeckIndex < 0) return;
+
+  if (isDocumentHidden()) {
+    if (!filePausedByHidden) {
+      pauseFilePlaybackForHidden();
+    }
+    return;
+  }
+  if (filePausedByHidden) {
+    resumeFilePlaybackFromHidden();
+    return;
+  }
+
+  const deck = fileDecks[activeDeckIndex];
+  if (!deck || !deck.audio || !deck.track || deck.crossfadeScheduled) return;
+
+  const duration = deck.audio.duration;
+  const currentTime = deck.audio.currentTime;
+  if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(currentTime)) return;
+
+  const crossfadeMs = computeSafeCrossfadeMs(duration, FILE_LOOP_CROSSFADE_MS);
+  if (crossfadeMs <= 0) return;
+
+  const remainingMs = (duration - currentTime) * 1000;
+  if (remainingMs <= crossfadeMs) {
+    deck.crossfadeScheduled = true;
+    triggerNextTrackCrossfade(deck, crossfadeMs);
+  }
+}
+
+function ensureFileMonitor() {
+  if (fileMonitorTimerId !== null) return;
+  fileMonitorTimerId = setInterval(monitorFilePlaybackTick, FILE_MONITOR_TICK_MS);
+}
+
+function handleDeckEnded(deck, token) {
+  if (!deck || token !== deck.playbackToken || !deck.isLoadingOrPlaying) return;
+  if (musicMuted || musicPlaybackMode !== 'file') return;
+
+  if (deck.index !== activeDeckIndex) {
+    resetDeck(deck);
+    return;
+  }
+  if (deck.crossfadeScheduled) return;
+
+  deck.crossfadeScheduled = true;
+  triggerNextTrackCrossfade(deck, 0);
+}
+
+function handleDeckPlaybackFailure(deck, token, err) {
+  if (!deck || token !== deck.playbackToken || !deck.isLoadingOrPlaying) return;
+  if (musicMuted || musicPlaybackMode !== 'file') return;
+
+  const errName = err && typeof err === 'object' ? err.name : '';
+  if (errName === 'AbortError' && deck.index !== activeDeckIndex) {
+    return;
+  }
+
+  // Autoplay policy block before user gesture: fall back cleanly without blacklisting the track
+  if (errName === 'NotAllowedError') {
+    filePlaybackAutoplayBlocked = true;
+    const targetTrackId = activeTrackId || resolveTrackId(musicContext.locationId);
+    stopFilePlayback({ resetMode: false });
+    startMusicSchedulerFor(targetTrackId);
+    return;
+  }
+
+  // 404, decode failure, or unsupported media: blacklist bad URL & try another track or procedural fallback
+  if (deck.track?.url) {
+    failedTrackUrls.add(deck.track.url);
+  }
+
+  const targetTrackId = activeTrackId || resolveTrackId(musicContext.locationId);
+  clearFileCrossfadeTimer();
+  activeCrossfade = null;
+  resetDeck(deck);
+
+  const remaining = getPlayableTracksForLocation(targetTrackId);
+  if (remaining.length > 0) {
+    const nextTrack = remaining.length === 1
+      ? remaining[0]
+      : pickNextLocationTrack(targetTrackId, remaining);
+    const nextDeckIndex = deck.index === 0 ? 1 : 0;
+    const started = playTrackOnDeck(nextDeckIndex, nextTrack, targetTrackId, {
+      crossfadeFromIndex: -1,
+      crossfadeMs: 0,
+    });
+    if (started) return;
+  }
+
+  stopFilePlayback({ resetMode: false });
+  startMusicSchedulerFor(targetTrackId);
+}
+
+function playTrackOnDeck(deckIndex, track, trackId, { crossfadeFromIndex = -1, crossfadeMs = 0 } = {}) {
+  const decks = ensureFileDecks();
+  const deck = decks[deckIndex];
+  if (!ensureDeckAudio(deck)) return false;
+
+  // Cleanly stop any previous playback on the incoming deck before loading new source
+  if (deck.isLoadingOrPlaying) {
+    resetDeck(deck);
+  }
+
+  const graph = ensureAudioGraph({ resume: false });
+  if (graph && !deck.routedToGraph) {
+    attachDeckToAudioGraph(deck, graph);
+  }
+
+  const token = deck.playbackToken + 1;
+  deck.playbackToken = token;
+  deck.track = track;
+  deck.locationId = trackId;
+  deck.crossfadeScheduled = false;
+  deck.isLoadingOrPlaying = true;
+  deck.deckGain = crossfadeMs > 0 ? 0 : 1;
+
+  if (deck.loadedUrl !== track.url) {
+    try {
+      deck.audio.src = track.url;
+      deck.loadedUrl = track.url;
+    } catch {
+      resetDeck(deck);
+      return false;
+    }
+  }
+  try {
+    deck.audio.currentTime = 0;
+  } catch {
+    // Ignore InvalidStateError before metadata load
+  }
+
+  musicPlaybackMode = 'file';
+  activeDeckIndex = deckIndex;
+  filePausedByHidden = false;
+  applyBusGainsAndFilter({ smooth: crossfadeMs > 0 });
+  applyDeckOutputGain(deck);
+  ensureVisibilityListener();
+  ensureFileMonitor();
+
+  if (isDocumentHidden()) {
+    if (crossfadeFromIndex >= 0 && crossfadeFromIndex !== deckIndex) {
+      resetDeck(decks[crossfadeFromIndex]);
+    }
+    clearFileCrossfadeTimer();
+    activeCrossfade = null;
+    deck.deckGain = 1;
+    applyDeckOutputGain(deck);
+    filePausedByHidden = true;
+    return true;
+  }
+
+  if (crossfadeMs > 0) {
+    startFileCrossfade(crossfadeFromIndex, deckIndex, crossfadeMs);
+  } else if (crossfadeFromIndex >= 0 && crossfadeFromIndex !== deckIndex) {
+    clearFileCrossfadeTimer();
+    activeCrossfade = null;
+    resetDeck(decks[crossfadeFromIndex]);
+  }
+
+  try {
+    const playPromise = typeof deck.audio.play === 'function' ? deck.audio.play() : null;
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch((err) => {
+        handleDeckPlaybackFailure(deck, token, err);
+      });
+    }
+  } catch (err) {
+    handleDeckPlaybackFailure(deck, token, err);
+    return false;
+  }
+
+  return true;
+}
+
+function isFilePlaybackActive() {
+  return (
+    !musicMuted
+    && musicPlaybackMode === 'file'
+    && activeDeckIndex >= 0
+    && Boolean(fileDecks?.[activeDeckIndex]?.isLoadingOrPlaying)
+  );
+}
+
+function isAnyMusicPlaying() {
+  return musicTimerId !== null || isFilePlaybackActive();
+}
+
+function startMusicForLocation(trackId, { isLocationTransition = false } = {}) {
+  const nextTrackId = resolveTrackId(trackId);
+  activeTrackId = nextTrackId;
+  if (musicMuted) return false;
+
+  const playableTracks = getPlayableTracksForLocation(nextTrackId);
+  const liveFileOutgoingIndex = activeDeckIndex >= 0 && fileDecks?.[activeDeckIndex]?.isLoadingOrPlaying
+    ? activeDeckIndex
+    : (activeCrossfade && activeCrossfade.fromIndex >= 0 ? activeCrossfade.fromIndex : -1);
+  const wasProcedural = musicPlaybackMode === 'procedural' && musicTimerId !== null;
+
+  if (playableTracks.length > 0 && !filePlaybackAutoplayBlocked) {
+    const nextTrack = playableTracks.length === 1
+      ? playableTracks[0]
+      : pickNextLocationTrack(nextTrackId, playableTracks);
+
+    let incomingIndex = 0;
+    let crossfadeFromIndex = -1;
+    let crossfadeMs = 0;
+
+    if (liveFileOutgoingIndex >= 0) {
+      incomingIndex = liveFileOutgoingIndex === 0 ? 1 : 0;
+      crossfadeFromIndex = liveFileOutgoingIndex;
+      crossfadeMs = isLocationTransition ? FILE_LOCATION_CROSSFADE_MS : 0;
+      if (fileDecks?.[incomingIndex]) {
+        resetDeck(fileDecks[incomingIndex]);
+      }
+    } else if (wasProcedural) {
+      stopMusicScheduler();
+      if (audioGraph) {
+        fadeOutProceduralTrackBus(audioGraph, FILE_LOCATION_CROSSFADE_MS / 1000);
+      }
+      incomingIndex = 0;
+      crossfadeFromIndex = -1;
+      crossfadeMs = FILE_LOCATION_CROSSFADE_MS;
+    } else {
+      stopMusicScheduler();
+    }
+
+    const started = playTrackOnDeck(incomingIndex, nextTrack, nextTrackId, {
+      crossfadeFromIndex,
+      crossfadeMs,
+    });
+    if (started) return true;
+  }
+
+  // Fallback to procedural lookahead sequencer (0 tracks, autoplay blocked, or missing HTMLAudioElement)
+  if (liveFileOutgoingIndex >= 0 && isLocationTransition) {
+    clearFileMonitorTimer();
+    detachVisibilityListener();
+    fileDecks[liveFileOutgoingIndex].crossfadeScheduled = true;
+    activeDeckIndex = -1;
+    startFileCrossfade(liveFileOutgoingIndex, -1, FILE_LOCATION_CROSSFADE_MS);
+    return startMusicSchedulerFor(nextTrackId, { fadeInSec: 0.45 });
+  }
+
+  stopFilePlayback({ resetMode: false });
+  return startMusicSchedulerFor(nextTrackId);
+}
+
+function resumeOrStartMusicFor(trackId) {
+  const targetTrackId = resolveTrackId(trackId);
+  const deck = activeDeckIndex >= 0 ? fileDecks?.[activeDeckIndex] : null;
+  if (
+    musicPlaybackMode === 'file'
+    && deck
+    && deck.audio
+    && deck.track
+    && deck.locationId === targetTrackId
+    && !failedTrackUrls.has(deck.track.url)
+    && !filePlaybackAutoplayBlocked
+  ) {
+    if (resumeActiveDeck()) {
+      return true;
+    }
+  }
+  return startMusicForLocation(targetTrackId, { isLocationTransition: false });
 }
 
 export function updateMusicContext({
@@ -1924,7 +2936,8 @@ export function updateMusicContext({
     isLowHp,
   });
 
-  const trackChanged = activeTrackId !== nextTrackId;
+  const prevTrackId = activeTrackId;
+  const trackChanged = prevTrackId !== nextTrackId;
   const prevOutcome = musicContext.runOutcome;
 
   musicContext = {
@@ -1941,6 +2954,7 @@ export function updateMusicContext({
     musicStepIndex = 0;
     musicBarIndex = 0;
     resolvedOutcomeChordFor = null;
+    filePlaybackAutoplayBlocked = false;
   } else if (!normalizedOutcome) {
     resolvedOutcomeChordFor = null;
   }
@@ -1948,24 +2962,36 @@ export function updateMusicContext({
   if (musicMuted) {
     activeTrackId = nextTrackId;
     stopMusicScheduler();
+    if (trackChanged) {
+      stopFilePlayback({ resetMode: true });
+    } else {
+      pauseFilePlaybackForMute();
+    }
     applyBusGainsAndFilter();
     return getMusicState();
   }
 
   const graph = ensureAudioGraph({ resume: false });
-  if (!graph) {
+  const playableTracks = getPlayableTracksForLocation(nextTrackId);
+
+  if (!graph && playableTracks.length === 0) {
     activeTrackId = nextTrackId;
+    musicPlaybackMode = 'none';
     return getMusicState();
   }
 
-  if (trackChanged || musicTimerId === null) {
-    startMusicSchedulerFor(nextTrackId);
+  if (trackChanged || !isAnyMusicPlaying()) {
+    startMusicForLocation(nextTrackId, {
+      isLocationTransition: trackChanged && prevTrackId !== null,
+    });
   } else {
     applyBusGainsAndFilter({ smooth: true });
   }
 
   if (
-    normalizedOutcome === RUN_OUTCOMES.VICTORY
+    graph
+    && musicPlaybackMode === 'procedural'
+    && normalizedOutcome === RUN_OUTCOMES.VICTORY
     && prevOutcome !== RUN_OUTCOMES.VICTORY
     && resolvedOutcomeChordFor !== nextTrackId
   ) {
@@ -1978,11 +3004,15 @@ export function updateMusicContext({
 
 export function stopMusic() {
   stopMusicScheduler();
+  stopFilePlayback({ resetMode: true });
   activeTrackId = null;
+  musicPlaybackMode = 'none';
   musicStepIndex = 0;
   musicBarIndex = 0;
   musicTensionLevel = 0;
   resolvedOutcomeChordFor = null;
+  filePlaybackAutoplayBlocked = false;
+  filePausedByHidden = false;
   musicContext = {
     locationId: null,
     isMiniBoss: false,
@@ -1995,6 +3025,8 @@ export function stopMusic() {
 
 export function getMusicState() {
   const profile = activeTrackId ? (MUSIC_PROFILES[activeTrackId] || MUSIC_PROFILES[CITY_ID]) : null;
+  const activeDeck = activeDeckIndex >= 0 ? fileDecks?.[activeDeckIndex] : null;
+  const fileActive = isFilePlaybackActive();
   return {
     trackId: activeTrackId,
     bpm: profile ? getEffectiveBpm(profile, musicContext.runOutcome) : 0,
@@ -2005,7 +3037,12 @@ export function getMusicState() {
     isLowHp: musicContext.isLowHp,
     isPaused: musicContext.isPaused,
     runOutcome: musicContext.runOutcome,
-    isPlaying: musicTimerId !== null,
+    isPlaying: musicTimerId !== null || fileActive,
+    playbackMode: musicTimerId !== null ? 'procedural' : (fileActive ? 'file' : 'none'),
+    activeFileUrl: fileActive ? (activeDeck?.track?.url || null) : null,
+    activeFileName: fileActive ? (activeDeck?.track?.filename || null) : null,
+    isCrossfading: Boolean(activeCrossfade),
+    routedToWebAudio: Boolean(fileActive && activeDeck?.routedToGraph),
     stepIndex: musicStepIndex,
     barIndex: musicBarIndex,
     activeVoices: activeMusicVoices.length,
