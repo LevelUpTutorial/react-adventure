@@ -14,7 +14,7 @@ Story /** erstmal alles andere) **/ für alle akte, wie ausführlich/kurz ist si
 Tutorials 
 Rework Skills to make them more interesting/useful 
 - Tactical Surge: cost 5 combo points, interrupts Hex, Heavy Attack, Counter Stance, cooldown 5 seconds 
-- Lifesteal: cost 15 combo points, grants lifesteal 1% for 20 seconds, excess heal generates shield 
+- Blood Pact: cost 15 combo points, grants lifesteal 1% and 5% attack speed for 20 seconds, excess heal generates shield 
 - No Mercy: cost 15 combo points, +10% dmg and +10% dmg taken for 20 seconds
 - skills can be activated in parallel but the same skill cannot be activated again to stack them while it is active
   a visual indicator for active skills and cooldowns 
