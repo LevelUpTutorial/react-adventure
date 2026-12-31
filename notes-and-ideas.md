@@ -13,8 +13,12 @@ Story /** erstmal alles andere) **/ für alle akte, wie ausführlich/kurz ist si
 ### To be discussed 
 Tutorials 
 Rework Skills to make them more interesting/useful 
+- Tactical Surge: cost 5 combo points, interrupts Hex, Heavy Attack, Counter Stance, cooldown 5 seconds 
 - Lifesteal: cost 15 combo points, grants lifesteal 1% for 20 seconds, excess heal generates shield 
-- No Mercy: cost 15 combo points, +10% dmg and +10% dmg taken for 20 seconds 
+- No Mercy: cost 15 combo points, +10% dmg and +10% dmg taken for 20 seconds
+- skills can be activated in parallel but the same skill cannot be activated again to stack them while it is active
+Balance changes 
+- increase slow of ice by 5% 
 Animationen aufwerten? 
 Group battles: 
 - should some encounters have 1-3 enemies? how would that work with parry? Will the hero always attack first enemy? would make an aeo effect for fire possible to give it meaning because now ice and lightning are always better then fire 
