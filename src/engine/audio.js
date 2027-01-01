@@ -601,6 +601,7 @@ let filePausedByHidden = false;
 let visibilityListenerAttached = false;
 let locationPlaylists = new Map();
 let failedTrackUrls = new Set();
+let customMusicTrackRng = null;
 
 /* Bandwidth-aware drop-in SFX buffer cache & loader state (strictly out of gameState) */
 let sfxFileCatalog = SFX_FILES_BY_KEY;
@@ -2167,39 +2168,64 @@ function normalizeTrackEntry(entry, locationId = null) {
   return null;
 }
 
+function shuffleTrackUrls(urls, rng = Math.random) {
+  const randomFn = typeof rng === 'function' ? rng : Math.random;
+  const shuffled = [...urls];
+  for (let i = shuffled.length - 1; i > 0; i -= 1) {
+    const raw = Number(randomFn());
+    const safeRand = Number.isFinite(raw) ? raw : 0;
+    const j = Math.max(0, Math.min(i, Math.floor(safeRand * (i + 1))));
+    const tmp = shuffled[i];
+    shuffled[i] = shuffled[j];
+    shuffled[j] = tmp;
+  }
+  return shuffled;
+}
+
 export function selectNextTrackFromRotation(tracks, playlistState = null, rng = Math.random) {
-  const normalized = Array.isArray(tracks)
-    ? tracks.map((entry) => normalizeTrackEntry(entry)).filter(Boolean)
-    : [];
+  const randomFn = typeof rng === 'function' ? rng : Math.random;
+  const byUrl = new Map();
+  if (Array.isArray(tracks)) {
+    for (const entry of tracks) {
+      const normalized = normalizeTrackEntry(entry);
+      if (normalized && !byUrl.has(normalized.url)) {
+        byUrl.set(normalized.url, normalized);
+      }
+    }
+  }
+  const uniqueTracks = Array.from(byUrl.values());
   const lastTrackUrl = playlistState?.lastTrackUrl || null;
-  if (normalized.length === 0) {
+  if (uniqueTracks.length === 0) {
     return { track: null, nextState: { queue: [], lastTrackUrl } };
   }
-  if (normalized.length === 1) {
+  if (uniqueTracks.length === 1) {
     return {
-      track: normalized[0],
-      nextState: { queue: [], lastTrackUrl: normalized[0].url },
+      track: uniqueTracks[0],
+      nextState: { queue: [], lastTrackUrl: uniqueTracks[0].url },
     };
   }
 
-  const byUrl = new Map(normalized.map((item) => [item.url, item]));
-  let queue = Array.isArray(playlistState?.queue)
-    ? playlistState.queue.filter((url) => byUrl.has(url))
-    : [];
-
-  if (queue.length === 0) {
-    queue = normalized.map((item) => item.url);
-    for (let i = queue.length - 1; i > 0; i -= 1) {
-      const rand = Number(rng());
-      const j = Math.max(0, Math.min(i, Math.floor((Number.isFinite(rand) ? rand : 0) * (i + 1))));
-      const tmp = queue[i];
-      queue[i] = queue[j];
-      queue[j] = tmp;
+  let queue = [];
+  if (Array.isArray(playlistState?.queue)) {
+    const seen = new Set();
+    for (const url of playlistState.queue) {
+      if (byUrl.has(url) && !seen.has(url)) {
+        seen.add(url);
+        queue.push(url);
+      }
     }
+  }
+
+  const needsRefill = queue.length === 0
+    || (queue.length === 1 && lastTrackUrl && queue[0] === lastTrackUrl);
+
+  if (needsRefill) {
+    queue = shuffleTrackUrls(uniqueTracks.map((item) => item.url), randomFn);
     // Guarantee zero consecutive repeats across refill boundaries and location re-entries
     if (lastTrackUrl && queue[0] === lastTrackUrl && queue.length >= 2) {
-      const rand = Number(rng());
-      const swapOffset = Math.max(0, Math.min(queue.length - 2, Math.floor((Number.isFinite(rand) ? rand : 0) * (queue.length - 1))));
+      const raw = Number(randomFn());
+      const safeRand = Number.isFinite(raw) ? raw : 0;
+      const swapOffset = Math.max(0, Math.min(queue.length - 2, Math.floor(safeRand * (queue.length - 1))));
       const swapIdx = 1 + swapOffset;
       const tmp = queue[0];
       queue[0] = queue[swapIdx];
@@ -2216,12 +2242,20 @@ export function selectNextTrackFromRotation(tracks, playlistState = null, rng = 
 
   const nextUrl = queue.shift();
   return {
-    track: byUrl.get(nextUrl) || normalized[0],
+    track: byUrl.get(nextUrl) || uniqueTracks[0],
     nextState: {
       queue,
       lastTrackUrl: nextUrl,
     },
   };
+}
+
+export function setMusicTrackRng(rng) {
+  customMusicTrackRng = typeof rng === 'function' ? rng : null;
+}
+
+function getActiveMusicTrackRng() {
+  return typeof customMusicTrackRng === 'function' ? customMusicTrackRng : Math.random;
 }
 
 export function setMusicTrackCatalog(catalog) {
@@ -2250,7 +2284,11 @@ function getPlayableTracksForLocation(trackId) {
 
 function pickNextLocationTrack(trackId, playableTracks) {
   const prevState = locationPlaylists.get(trackId) || null;
-  const { track, nextState } = selectNextTrackFromRotation(playableTracks, prevState);
+  const { track, nextState } = selectNextTrackFromRotation(
+    playableTracks,
+    prevState,
+    getActiveMusicTrackRng(),
+  );
   locationPlaylists.set(trackId, nextState);
   return track;
 }
@@ -2640,8 +2678,7 @@ function resumeActiveDeck() {
       });
     }
   } catch (err) {
-    handleDeckPlaybackFailure(deck, token, err);
-    return false;
+    return handleDeckPlaybackFailure(deck, token, err);
   }
   return true;
 }
@@ -2669,25 +2706,56 @@ function stopFilePlayback({ resetMode = true } = {}) {
   }
 }
 
+function startPlayableTrackForLocation(trackId, {
+  incomingIndex = 0,
+  crossfadeFromIndex = -1,
+  crossfadeMs = 0,
+} = {}) {
+  const catalogCount = getMusicTracksForLocation(trackId, musicTrackCatalog).length;
+  const maxAttempts = Math.max(1, catalogCount);
+
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    if (filePlaybackAutoplayBlocked) {
+      return { ok: false, reason: 'autoplay_blocked' };
+    }
+    const playable = getPlayableTracksForLocation(trackId);
+    if (playable.length === 0) {
+      return { ok: false, reason: 'no_tracks' };
+    }
+    const nextTrack = pickNextLocationTrack(trackId, playable);
+    if (!nextTrack) {
+      return { ok: false, reason: 'no_tracks' };
+    }
+    const outcome = playTrackOnDeck(incomingIndex, nextTrack, trackId, {
+      crossfadeFromIndex,
+      crossfadeMs,
+    });
+    if (outcome === 'started') {
+      return { ok: true, reason: 'started' };
+    }
+    if (outcome === 'autoplay_blocked') {
+      filePlaybackAutoplayBlocked = true;
+      return { ok: false, reason: 'autoplay_blocked' };
+    }
+    if (outcome === 'no_audio') {
+      return { ok: false, reason: 'no_audio' };
+    }
+    failedTrackUrls.add(nextTrack.url);
+  }
+
+  return { ok: false, reason: 'no_tracks' };
+}
+
 function triggerNextTrackCrossfade(outgoingDeck, crossfadeMs) {
   const trackId = activeTrackId;
   if (!trackId || musicMuted || musicPlaybackMode !== 'file') return;
-  const playable = getPlayableTracksForLocation(trackId);
-  if (playable.length === 0) {
-    stopFilePlayback({ resetMode: false });
-    startMusicSchedulerFor(trackId);
-    return;
-  }
-
-  const nextTrack = playable.length === 1
-    ? playable[0]
-    : pickNextLocationTrack(trackId, playable);
   const nextDeckIndex = outgoingDeck.index === 0 ? 1 : 0;
-  const started = playTrackOnDeck(nextDeckIndex, nextTrack, trackId, {
+  const result = startPlayableTrackForLocation(trackId, {
+    incomingIndex: nextDeckIndex,
     crossfadeFromIndex: outgoingDeck.index,
     crossfadeMs,
   });
-  if (!started) {
+  if (!result.ok) {
     stopFilePlayback({ resetMode: false });
     startMusicSchedulerFor(trackId);
   }
@@ -2744,12 +2812,18 @@ function handleDeckEnded(deck, token) {
 }
 
 function handleDeckPlaybackFailure(deck, token, err) {
-  if (!deck || token !== deck.playbackToken || !deck.isLoadingOrPlaying) return;
-  if (musicMuted || musicPlaybackMode !== 'file') return;
+  if (!deck || token !== deck.playbackToken || !deck.isLoadingOrPlaying) return false;
+  if (musicMuted || musicPlaybackMode !== 'file') return false;
 
   const errName = err && typeof err === 'object' ? err.name : '';
-  if (errName === 'AbortError' && deck.index !== activeDeckIndex) {
-    return;
+  if (deck.index !== activeDeckIndex) {
+    if (errName !== 'AbortError') {
+      resetDeck(deck);
+      if (activeCrossfade && activeCrossfade.fromIndex === deck.index) {
+        activeCrossfade.fromIndex = -1;
+      }
+    }
+    return false;
   }
 
   // Autoplay policy block before user gesture: fall back cleanly without blacklisting the track
@@ -2758,7 +2832,7 @@ function handleDeckPlaybackFailure(deck, token, err) {
     const targetTrackId = activeTrackId || resolveTrackId(musicContext.locationId);
     stopFilePlayback({ resetMode: false });
     startMusicSchedulerFor(targetTrackId);
-    return;
+    return false;
   }
 
   // 404, decode failure, or unsupported media: blacklist bad URL & try another track or procedural fallback
@@ -2771,27 +2845,25 @@ function handleDeckPlaybackFailure(deck, token, err) {
   activeCrossfade = null;
   resetDeck(deck);
 
-  const remaining = getPlayableTracksForLocation(targetTrackId);
-  if (remaining.length > 0) {
-    const nextTrack = remaining.length === 1
-      ? remaining[0]
-      : pickNextLocationTrack(targetTrackId, remaining);
-    const nextDeckIndex = deck.index === 0 ? 1 : 0;
-    const started = playTrackOnDeck(nextDeckIndex, nextTrack, targetTrackId, {
-      crossfadeFromIndex: -1,
-      crossfadeMs: 0,
-    });
-    if (started) return;
+  const nextDeckIndex = deck.index === 0 ? 1 : 0;
+  const recovery = startPlayableTrackForLocation(targetTrackId, {
+    incomingIndex: nextDeckIndex,
+    crossfadeFromIndex: -1,
+    crossfadeMs: 0,
+  });
+  if (recovery.ok) {
+    return true;
   }
 
   stopFilePlayback({ resetMode: false });
   startMusicSchedulerFor(targetTrackId);
+  return false;
 }
 
 function playTrackOnDeck(deckIndex, track, trackId, { crossfadeFromIndex = -1, crossfadeMs = 0 } = {}) {
   const decks = ensureFileDecks();
   const deck = decks[deckIndex];
-  if (!ensureDeckAudio(deck)) return false;
+  if (!ensureDeckAudio(deck)) return 'no_audio';
 
   // Cleanly stop any previous playback on the incoming deck before loading new source
   if (deck.isLoadingOrPlaying) {
@@ -2803,6 +2875,8 @@ function playTrackOnDeck(deckIndex, track, trackId, { crossfadeFromIndex = -1, c
     attachDeckToAudioGraph(deck, graph);
   }
 
+  const prevPlaybackMode = musicPlaybackMode;
+  const prevActiveDeckIndex = activeDeckIndex;
   const token = deck.playbackToken + 1;
   deck.playbackToken = token;
   deck.track = track;
@@ -2816,8 +2890,9 @@ function playTrackOnDeck(deckIndex, track, trackId, { crossfadeFromIndex = -1, c
       deck.audio.src = track.url;
       deck.loadedUrl = track.url;
     } catch {
+      deck.loadedUrl = null;
       resetDeck(deck);
-      return false;
+      return 'track_error';
     }
   }
   try {
@@ -2826,33 +2901,28 @@ function playTrackOnDeck(deckIndex, track, trackId, { crossfadeFromIndex = -1, c
     // Ignore InvalidStateError before metadata load
   }
 
-  musicPlaybackMode = 'file';
-  activeDeckIndex = deckIndex;
-  filePausedByHidden = false;
-  applyBusGainsAndFilter({ smooth: crossfadeMs > 0 });
-  applyDeckOutputGain(deck);
-  ensureVisibilityListener();
-  ensureFileMonitor();
-
   if (isDocumentHidden()) {
+    musicPlaybackMode = 'file';
+    activeDeckIndex = deckIndex;
+    filePausedByHidden = true;
     if (crossfadeFromIndex >= 0 && crossfadeFromIndex !== deckIndex) {
       resetDeck(decks[crossfadeFromIndex]);
     }
     clearFileCrossfadeTimer();
     activeCrossfade = null;
     deck.deckGain = 1;
+    applyBusGainsAndFilter({ smooth: false });
     applyDeckOutputGain(deck);
-    filePausedByHidden = true;
-    return true;
+    ensureVisibilityListener();
+    ensureFileMonitor();
+    return 'started';
   }
 
-  if (crossfadeMs > 0) {
-    startFileCrossfade(crossfadeFromIndex, deckIndex, crossfadeMs);
-  } else if (crossfadeFromIndex >= 0 && crossfadeFromIndex !== deckIndex) {
-    clearFileCrossfadeTimer();
-    activeCrossfade = null;
-    resetDeck(decks[crossfadeFromIndex]);
-  }
+  musicPlaybackMode = 'file';
+  activeDeckIndex = deckIndex;
+  filePausedByHidden = false;
+  applyBusGainsAndFilter({ smooth: crossfadeMs > 0 });
+  applyDeckOutputGain(deck);
 
   try {
     const playPromise = typeof deck.audio.play === 'function' ? deck.audio.play() : null;
@@ -2862,11 +2932,29 @@ function playTrackOnDeck(deckIndex, track, trackId, { crossfadeFromIndex = -1, c
       });
     }
   } catch (err) {
-    handleDeckPlaybackFailure(deck, token, err);
-    return false;
+    const errName = err && typeof err === 'object' ? err.name : '';
+    deck.loadedUrl = null;
+    resetDeck(deck);
+    musicPlaybackMode = prevPlaybackMode;
+    activeDeckIndex = prevActiveDeckIndex;
+    if (errName === 'NotAllowedError') {
+      return 'autoplay_blocked';
+    }
+    return 'track_error';
   }
 
-  return true;
+  ensureVisibilityListener();
+  ensureFileMonitor();
+
+  if (crossfadeMs > 0) {
+    startFileCrossfade(crossfadeFromIndex, deckIndex, crossfadeMs);
+  } else if (crossfadeFromIndex >= 0 && crossfadeFromIndex !== deckIndex) {
+    clearFileCrossfadeTimer();
+    activeCrossfade = null;
+    resetDeck(decks[crossfadeFromIndex]);
+  }
+
+  return 'started';
 }
 
 function isFilePlaybackActive() {
@@ -2894,10 +2982,6 @@ function startMusicForLocation(trackId, { isLocationTransition = false } = {}) {
   const wasProcedural = musicPlaybackMode === 'procedural' && musicTimerId !== null;
 
   if (playableTracks.length > 0 && !filePlaybackAutoplayBlocked) {
-    const nextTrack = playableTracks.length === 1
-      ? playableTracks[0]
-      : pickNextLocationTrack(nextTrackId, playableTracks);
-
     let incomingIndex = 0;
     let crossfadeFromIndex = -1;
     let crossfadeMs = 0;
@@ -2921,11 +3005,12 @@ function startMusicForLocation(trackId, { isLocationTransition = false } = {}) {
       stopMusicScheduler();
     }
 
-    const started = playTrackOnDeck(incomingIndex, nextTrack, nextTrackId, {
+    const result = startPlayableTrackForLocation(nextTrackId, {
+      incomingIndex,
       crossfadeFromIndex,
       crossfadeMs,
     });
-    if (started) return true;
+    if (result.ok) return true;
   }
 
   // Fallback to procedural lookahead sequencer (0 tracks, autoplay blocked, or missing HTMLAudioElement).

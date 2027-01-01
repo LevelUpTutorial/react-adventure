@@ -1568,6 +1568,187 @@ describe('drop-in dual-deck background music player & procedural fallback (src/e
     audio.stopMusic();
   });
 
+  it('randomizes first-entry picks, cycles all 3+ tracks before repeating across crossfades and repeated Act re-entries, and never persists queues to localStorage', async () => {
+    const createSeededRng = (seed) => {
+      let state = seed >>> 0;
+      return () => {
+        state = (state + 0x6D2B79F5) >>> 0;
+        let t = Math.imul(state ^ (state >>> 15), 1 | state);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 0x100000000;
+      };
+    };
+
+    const act1ThreeTracks = [
+      { locationId: 'act1', filename: 'act1_ambient_01.m4a', url: '/assets/act1_ambient_01.m4a' },
+      { locationId: 'act1', filename: 'act1_ambient_02.m4a', url: '/assets/act1_ambient_02.m4a' },
+      { locationId: 'act1', filename: 'act1_ambient_03.m4a', url: '/assets/act1_ambient_03.m4a' },
+    ];
+
+    const audio = await import('@/engine/audio.js');
+
+    // 1. Pure helper: first-entry randomization across seeds does NOT always pick index 0
+    const firstPicks = new Set();
+    for (let seed = 1; seed <= 24; seed += 1) {
+      const pick = audio.selectNextTrackFromRotation(act1ThreeTracks, null, createSeededRng(seed));
+      firstPicks.add(pick.track.url);
+    }
+    expect(firstPicks.size).toBe(3);
+
+    // Pure helper edge cases: deduplicates duplicate URLs, handles stale 1-item queue matching lastTrackUrl, and clamps bad RNG values
+    const dupes = [act1ThreeTracks[0], act1ThreeTracks[0], act1ThreeTracks[1]];
+    const afterStale = audio.selectNextTrackFromRotation(
+      dupes,
+      { queue: [act1ThreeTracks[0].url], lastTrackUrl: act1ThreeTracks[0].url },
+      () => Number.NaN,
+    );
+    expect(afterStale.track.url).toBe(act1ThreeTracks[1].url);
+
+    // 2. End-to-end dual-deck playback with deterministic seeded RNG:
+    // First-entry pick is randomized (seed chosen to start away from index 0)
+    const ctx = createMockAudioContext({ withMediaElementSource: true });
+    const { AudioCtor, instances } = createMockAudioElementFactory({ defaultDuration: 36 });
+    vi.stubGlobal('window', {
+      AudioContext: createConstructible(() => ctx),
+      Audio: AudioCtor,
+    });
+
+    // Find a deterministic seed whose first pick for 3 tracks is not index 0
+    let nonZeroSeed = 1;
+    while (
+      audio.selectNextTrackFromRotation(act1ThreeTracks, null, createSeededRng(nonZeroSeed)).track.url
+      === act1ThreeTracks[0].url
+    ) {
+      nonZeroSeed += 1;
+    }
+    audio.setMusicTrackRng(createSeededRng(nonZeroSeed));
+    audio.setMusicTrackCatalog({
+      city: [{ locationId: 'city', filename: 'city_ambient_02.m4a', url: '/assets/city_ambient_02.m4a' }],
+      act1: act1ThreeTracks,
+    });
+
+    const initial = audio.updateMusicContext({ locationId: 'act1' });
+    expect(initial.playbackMode).toBe('file');
+    expect(initial.activeFileUrl).not.toBe(act1ThreeTracks[0].url);
+
+    // Advance across 3 full bags (9 tracks total) via track-end crossfades:
+    // each bag visits all 3 unique tracks, with zero back-to-back repeats across reshuffles
+    const playedSequence = [initial.activeFileUrl];
+    for (let step = 0; step < 8; step += 1) {
+      const playingDeck = instances.find((el) => !el.paused);
+      expect(playingDeck).toBeTruthy();
+      playingDeck.currentTime = 34.4;
+      advanceAudioClockAndTimers(ctx, audio.FILE_MONITOR_TICK_MS);
+      expect(audio.getMusicState().isCrossfading).toBe(true);
+      const nextUrl = audio.getMusicState().activeFileUrl;
+      expect(nextUrl).not.toBe(playedSequence[playedSequence.length - 1]);
+      playedSequence.push(nextUrl);
+
+      advanceAudioClockAndTimers(ctx, audio.FILE_LOOP_CROSSFADE_MS + 120);
+      expect(audio.getMusicState().isCrossfading).toBe(false);
+      expect(instances.filter((el) => !el.paused)).toHaveLength(1);
+    }
+
+    expect(playedSequence).toHaveLength(9);
+    for (let bag = 0; bag < 3; bag += 1) {
+      const slice = playedSequence.slice(bag * 3, bag * 3 + 3);
+      expect(new Set(slice).size).toBe(3);
+    }
+
+    // 3. Repeated Act re-entry (act1 -> city -> act1 across 4 re-entries):
+    // persists per-location shuffle queue in memory and never repeats the last-heard track
+    let lastAct1Url = playedSequence[playedSequence.length - 1];
+    const reentryBag = [];
+    for (let run = 0; run < 4; run += 1) {
+      audio.updateMusicContext({ locationId: CITY_ID });
+      expect(audio.getMusicState().activeFileUrl).toBe('/assets/city_ambient_02.m4a');
+      advanceAudioClockAndTimers(ctx, audio.FILE_LOCATION_CROSSFADE_MS + 100);
+
+      audio.updateMusicContext({ locationId: 'act1' });
+      const currentUrl = audio.getMusicState().activeFileUrl;
+      expect(currentUrl).not.toBe(lastAct1Url);
+      reentryBag.push(currentUrl);
+      lastAct1Url = currentUrl;
+      advanceAudioClockAndTimers(ctx, audio.FILE_LOCATION_CROSSFADE_MS + 100);
+    }
+    // First 3 re-entries exhaust a full 3-track bag without repeating
+    expect(new Set(reentryBag.slice(0, 3)).size).toBe(3);
+    // 4th re-entry reshuffles cleanly without repeating the 3rd re-entry's track
+    expect(reentryBag[3]).not.toBe(reentryBag[2]);
+
+    // Queue state stays strictly in memory (never written to localStorage)
+    expect(mockStorage.setItem).not.toHaveBeenCalled();
+    expect(SAVE_COMPATIBILITY).toBe(3);
+
+    audio.setMusicTrackRng(null);
+    audio.stopMusic();
+  });
+
+  it('skips synchronously failing tracks without infinite loops or killing recovered siblings, handles outgoing-deck errors, and falls back to procedural when all fail', async () => {
+    const ctx = createMockAudioContext({ withMediaElementSource: true });
+    const brokenUrls = new Set(['/assets/act1_bad_1.m4a', '/assets/act1_bad_2.m4a']);
+    const { AudioCtor, instances } = createMockAudioElementFactory({
+      defaultDuration: 30,
+      onPlay: (el) => {
+        if (brokenUrls.has(el.src)) {
+          throw new Error(`Sync decode failure for ${el.src}`);
+        }
+        return Promise.resolve();
+      },
+    });
+    vi.stubGlobal('window', {
+      AudioContext: createConstructible(() => ctx),
+      Audio: AudioCtor,
+    });
+
+    const audio = await import('@/engine/audio.js');
+    // Force deterministic order where the two broken tracks are attempted before the good track
+    audio.setMusicTrackRng(() => 0.99);
+    audio.setMusicTrackCatalog({
+      city: [{ locationId: 'city', filename: 'city.m4a', url: '/assets/city.m4a' }],
+      act1: [
+        { locationId: 'act1', filename: 'act1_bad_1.m4a', url: '/assets/act1_bad_1.m4a' },
+        { locationId: 'act1', filename: 'act1_bad_2.m4a', url: '/assets/act1_bad_2.m4a' },
+        { locationId: 'act1', filename: 'act1_good_3.m4a', url: '/assets/act1_good_3.m4a' },
+      ],
+      act2: [
+        { locationId: 'act2', filename: 'act2_bad_1.m4a', url: '/assets/act2_bad_1.m4a' },
+        { locationId: 'act2', filename: 'act2_bad_2.m4a', url: '/assets/act2_bad_2.m4a' },
+      ],
+    });
+    brokenUrls.add('/assets/act2_bad_1.m4a');
+    brokenUrls.add('/assets/act2_bad_2.m4a');
+
+    // Start in City, then enter Act 1: both broken Act 1 tracks fail synchronously and are skipped cleanly to act1_good_3
+    audio.updateMusicContext({ locationId: CITY_ID });
+    expect(audio.getMusicState().activeFileUrl).toBe('/assets/city.m4a');
+
+    const act1State = audio.updateMusicContext({ locationId: 'act1' });
+    expect(act1State.playbackMode).toBe('file');
+    expect(act1State.isPlaying).toBe(true);
+    expect(act1State.activeFileUrl).toBe('/assets/act1_good_3.m4a');
+
+    // If outgoing City deck errors mid-crossfade, healthy incoming Act 1 deck keeps playing uninterrupted
+    const outgoingCityEl = instances.find((el) => el.src === '/assets/city.m4a');
+    outgoingCityEl.dispatch('error');
+    expect(audio.getMusicState().playbackMode).toBe('file');
+    expect(audio.getMusicState().activeFileUrl).toBe('/assets/act1_good_3.m4a');
+    advanceAudioClockAndTimers(ctx, audio.FILE_LOCATION_CROSSFADE_MS + 120);
+    expect(audio.getMusicState().isCrossfading).toBe(false);
+    expect(audio.getMusicState().activeFileUrl).toBe('/assets/act1_good_3.m4a');
+
+    // Enter Act 2 where ALL tracks fail synchronously -> terminates cleanly and falls back to procedural sequencer
+    const act2State = audio.updateMusicContext({ locationId: 'act2' });
+    expect(act2State.playbackMode).toBe('procedural');
+    expect(act2State.isPlaying).toBe(true);
+    expect(act2State.trackId).toBe('act2');
+    advanceAudioClockAndTimers(ctx, audio.FILE_LOCATION_CROSSFADE_MS + 120);
+    expect(instances.every((el) => el.paused)).toBe(true);
+
+    audio.setMusicTrackRng(null);
+    audio.stopMusic();
+  });
+
   it('modulates fileMusicFilter & musicGain for Boss lift, Low-HP tension, Pause, Victory, Defeat, Retreat, and falls back to HTMLAudioElement.volume when MediaElementSource is unavailable', async () => {
     // Part A: Web Audio routed file playback (with fileMusicFilter -> musicGain)
     const ctx = createMockAudioContext({ withMediaElementSource: true });
