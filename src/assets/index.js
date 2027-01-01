@@ -85,8 +85,20 @@ export {
   MUSIC_FILENAME_REGEX,
   MUSIC_LOCATION_IDS,
   MUSIC_TRACKS_BY_LOCATION,
+  TITLE_MUSIC_ID,
   compareMusicFilenames,
   getMusicTracksForLocation,
   groupMusicTracksByLocation,
   parseMusicFilename,
 } from './music.js';
+
+export {
+  SFX_FILES_BY_KEY,
+  SFX_KEYS,
+  SFX_SUPPORTED_EXTENSIONS,
+  compareSfxFilenames,
+  getDiscoveredSfxEntries,
+  getSfxFilesForKey,
+  groupSfxFilesByKey,
+  parseSfxFilename,
+} from './sounds.js';

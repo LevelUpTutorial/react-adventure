@@ -3,6 +3,7 @@ import {
   MUSIC_FILENAME_REGEX,
   MUSIC_LOCATION_IDS,
   MUSIC_TRACKS_BY_LOCATION,
+  TITLE_MUSIC_ID,
   compareMusicFilenames,
   getMusicTracksForLocation,
   groupMusicTracksByLocation,
@@ -11,7 +12,8 @@ import {
 import * as assetsIndex from '@/assets/index.js';
 
 describe('drop-in background music discovery & grouping (src/assets/music.js)', () => {
-  it('re-exports music discovery API cleanly from src/assets/index.js and initializes all 9 locations with empty arrays when folder has 0 audio files', () => {
+  it('re-exports music discovery API cleanly from src/assets/index.js and initializes all 10 locations (title + city + act1..act8)', () => {
+    expect(assetsIndex.TITLE_MUSIC_ID).toBe(TITLE_MUSIC_ID);
     expect(assetsIndex.MUSIC_LOCATION_IDS).toBe(MUSIC_LOCATION_IDS);
     expect(assetsIndex.MUSIC_FILENAME_REGEX).toBe(MUSIC_FILENAME_REGEX);
     expect(assetsIndex.MUSIC_TRACKS_BY_LOCATION).toBe(MUSIC_TRACKS_BY_LOCATION);
@@ -19,7 +21,9 @@ describe('drop-in background music discovery & grouping (src/assets/music.js)', 
     expect(assetsIndex.groupMusicTracksByLocation).toBe(groupMusicTracksByLocation);
     expect(assetsIndex.getMusicTracksForLocation).toBe(getMusicTracksForLocation);
 
+    expect(TITLE_MUSIC_ID).toBe('title');
     expect(MUSIC_LOCATION_IDS).toEqual([
+      'title',
       'city',
       'act1',
       'act2',
@@ -40,7 +44,22 @@ describe('drop-in background music discovery & grouping (src/assets/music.js)', 
     expect(getMusicTracksForLocation('act1', null)).toEqual([]);
   });
 
-  it('parses valid city and act1..act8 filenames across all supported formats (case-insensitive) and rejects invalid names', () => {
+  it('parses valid title, city, and act1..act8 filenames across all supported formats (case-insensitive) and rejects invalid names', () => {
+    expect(parseMusicFilename('./music/title.mp3')).toEqual({
+      locationId: 'title',
+      filename: 'title.mp3',
+      extension: 'mp3',
+    });
+    expect(parseMusicFilename('./music/title_overture_01.m4a')).toEqual({
+      locationId: 'title',
+      filename: 'title_overture_01.m4a',
+      extension: 'm4a',
+    });
+    expect(parseMusicFilename('./music/TITLE-Eclipse.OPUS')).toEqual({
+      locationId: 'title',
+      filename: 'TITLE-Eclipse.OPUS',
+      extension: 'opus',
+    });
     expect(parseMusicFilename('./music/city.mp3')).toEqual({
       locationId: 'city',
       filename: 'city.mp3',
@@ -79,6 +98,11 @@ describe('drop-in background music discovery & grouping (src/assets/music.js)', 
       undefined,
       './music/README.txt',
       './music/.gitkeep',
+      './music/title_.mp3',
+      './music/title-.ogg',
+      './music/title2.mp3',
+      './music/my_title.mp3',
+      './music/title.flac',
       './music/act0.mp3',
       './music/act9.mp3',
       './music/act10.mp3',
@@ -97,7 +121,7 @@ describe('drop-in background music discovery & grouping (src/assets/music.js)', 
     }
   });
 
-  it('groups 0, 1, and 2+ tracks deterministically per location with natural sorting and ignores invalid entries', () => {
+  it('groups 0, 1, and 2+ tracks deterministically per location (including title) with natural sorting and ignores invalid entries', () => {
     const mockGlob = {
       './music/README.txt': '/assets/README.txt',
       './music/act0_invalid.mp3': '/assets/act0_invalid.mp3',
@@ -106,6 +130,11 @@ describe('drop-in background music discovery & grouping (src/assets/music.js)', 
       './music/random_song.mp3': '/assets/random_song.mp3',
       './music/act2_empty_url.mp3': '',
       './music/act2_non_string.mp3': null,
+      // 2+ tracks for title (unsorted numeric order to verify natural sort)
+      './music/title_10.m4a': '/assets/title_10.m4a',
+      './music/title_2.ogg': '/assets/title_2.ogg',
+      './music/title_1.mp3': '/assets/title_1.mp3',
+      './music/title.opus': '/assets/title.opus',
       // 1 track for city
       './music/city.mp3': '/assets/city.mp3',
       // 0 tracks for act2, act4, act5, act6, act7
@@ -125,6 +154,27 @@ describe('drop-in background music discovery & grouping (src/assets/music.js)', 
 
     // Every location key exists
     expect(Object.keys(grouped)).toEqual([...MUSIC_LOCATION_IDS]);
+
+    // 2+-track title bucket sorted naturally
+    expect(grouped.title.map((t) => t.filename)).toEqual([
+      'title.opus',
+      'title_1.mp3',
+      'title_2.ogg',
+      'title_10.m4a',
+    ]);
+
+    // 1-track title bucket
+    const singleTitle = groupMusicTracksByLocation({
+      './music/title_main.m4a': '/assets/title_main.m4a',
+    });
+    expect(singleTitle.title).toHaveLength(1);
+    expect(singleTitle.title[0]).toEqual({
+      id: 'title_main.m4a',
+      locationId: 'title',
+      filename: 'title_main.m4a',
+      extension: 'm4a',
+      url: '/assets/title_main.m4a',
+    });
 
     // 1-track locations
     expect(grouped.city).toHaveLength(1);
@@ -160,7 +210,7 @@ describe('drop-in background music discovery & grouping (src/assets/music.js)', 
     expect(compareMusicFilenames('act1_a.mp3', 'act1_a.mp3')).toBe(0);
     expect(compareMusicFilenames('act1_A.mp3', 'act1_a.mp3')).not.toBe(0);
 
-    // Empty/null map produces clean 0-track catalog
+    // Empty/null map produces clean 0-track catalog (including 0 title tracks)
     const emptyCatalog = groupMusicTracksByLocation(null);
     for (const locId of MUSIC_LOCATION_IDS) {
       expect(emptyCatalog[locId]).toEqual([]);

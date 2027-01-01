@@ -147,6 +147,7 @@ function createMockAudioContext({
     ctx.createBufferSource = vi.fn(() => {
       const src = {
         buffer: null,
+        playbackRate: createAudioParam(1, { omitRamps }),
         connect: vi.fn(),
         disconnect: vi.fn(),
         start: vi.fn(),
@@ -156,6 +157,12 @@ function createMockAudioContext({
       bufferSources.push(src);
       return src;
     });
+    ctx.decodeAudioData = vi.fn((arrayBuffer) => Promise.resolve({
+      decodedFrom: arrayBuffer,
+      duration: 0.25,
+      numberOfChannels: 1,
+      sampleRate: 44100,
+    }));
   }
 
   if (withDelay) {
@@ -1735,4 +1742,379 @@ describe('drop-in dual-deck background music player & procedural fallback (src/e
     expect(instances.every((el) => el.paused)).toBe(true);
   });
 });
+
+describe('Title Screen drop-in background music (src/engine/audio.js)', () => {
+  let mockStorage;
+
+  beforeEach(() => {
+    vi.resetModules();
+    vi.useFakeTimers();
+    mockStorage = createMemoryStorage();
+    vi.stubGlobal('localStorage', mockStorage);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('stays completely silent when 0 title tracks exist (never forces procedural city/battle synth)', async () => {
+    const ctx = createMockAudioContext({ withMediaElementSource: true });
+    const { AudioCtor, instances } = createMockAudioElementFactory({ defaultDuration: 45 });
+    const AudioCtxCtor = createConstructible(() => ctx);
+    vi.stubGlobal('window', {
+      AudioContext: AudioCtxCtor,
+      Audio: AudioCtor,
+    });
+
+    const audio = await import('@/engine/audio.js');
+    audio.setMusicTrackCatalog({
+      title: [],
+      city: [{ locationId: 'city', filename: 'city.mp3', url: '/assets/city.mp3' }],
+    });
+
+    const state = audio.updateMusicContext({ locationId: audio.TITLE_MUSIC_ID });
+    expect(state.trackId).toBe('title');
+    expect(state.isPlaying).toBe(false);
+    expect(state.playbackMode).toBe('none');
+    expect(state.bpm).toBe(0);
+    expect(state.baseBpm).toBe(0);
+    expect(state.activeFileUrl).toBeNull();
+    expect(instances).toHaveLength(0);
+    expect(ctx._oscillators).toHaveLength(0);
+    expect(AudioCtxCtor).not.toHaveBeenCalled();
+
+    // Even after unlockAudio() on first gesture, 0 title tracks stays silent
+    expect(audio.unlockAudio()).toBe(true);
+    expect(audio.getMusicState().isPlaying).toBe(false);
+    expect(audio.getMusicState().playbackMode).toBe('none');
+    expect(ctx._oscillators).toHaveLength(0);
+
+    // Entering City from silent Title starts City cleanly
+    const cityState = audio.updateMusicContext({ locationId: CITY_ID });
+    expect(cityState.isPlaying).toBe(true);
+    expect(cityState.playbackMode).toBe('file');
+    expect(cityState.activeFileUrl).toBe('/assets/city.mp3');
+
+    // Returning to a 0-track Title Screen fades out City and settles cleanly into silence
+    const backToTitle = audio.updateMusicContext({ locationId: audio.TITLE_MUSIC_ID });
+    expect(backToTitle.trackId).toBe('title');
+    expect(backToTitle.isPlaying).toBe(false);
+    expect(backToTitle.playbackMode).toBe('none');
+    advanceAudioClockAndTimers(ctx, audio.FILE_LOCATION_CROSSFADE_MS + 120);
+    expect(instances.every((el) => el.paused)).toBe(true);
+    expect(ctx._oscillators).toHaveLength(0);
+
+    audio.stopMusic();
+  });
+
+  it('plays 1 or 2+ title tracks with crossfade looping/shuffle, recovers cleanly from autoplay blocks without procedural fallback, and crossfades into City/Act', async () => {
+    const ctx = createMockAudioContext({ withMediaElementSource: true });
+    const doc = createMockDocument();
+    let blockAutoplay = true;
+    const { AudioCtor, instances } = createMockAudioElementFactory({
+      defaultDuration: 30,
+      onPlay: () => {
+        if (blockAutoplay) {
+          const err = new Error('Autoplay blocked');
+          err.name = 'NotAllowedError';
+          return Promise.reject(err);
+        }
+        return Promise.resolve();
+      },
+    });
+    vi.stubGlobal('window', {
+      AudioContext: createConstructible(() => ctx),
+      Audio: AudioCtor,
+    });
+    vi.stubGlobal('document', doc);
+
+    const audio = await import('@/engine/audio.js');
+    audio.setMusicTrackCatalog({
+      title: [
+        { locationId: 'title', filename: 'title_01.m4a', url: '/assets/title_01.m4a' },
+        { locationId: 'title', filename: 'title_02.m4a', url: '/assets/title_02.m4a' },
+      ],
+      city: [{ locationId: 'city', filename: 'city.m4a', url: '/assets/city.m4a' }],
+      act1: [], // procedural Act to verify Title -> procedural Act crossfade too
+    });
+
+    // 1. Mobile autoplay blocked on mount -> stays silent (NEVER starts procedural synth!)
+    audio.updateMusicContext({ locationId: audio.TITLE_MUSIC_ID });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(audio.getMusicState().isPlaying).toBe(false);
+    expect(audio.getMusicState().playbackMode).toBe('none');
+    expect(ctx._oscillators).toHaveLength(0);
+
+    // 2. First user gesture unlocks audio -> title track starts smoothly
+    blockAutoplay = false;
+    expect(audio.unlockAudio()).toBe(true);
+    const unlockedState = audio.getMusicState();
+    expect(unlockedState.trackId).toBe('title');
+    expect(unlockedState.isPlaying).toBe(true);
+    expect(unlockedState.playbackMode).toBe('file');
+    const firstTitleUrl = unlockedState.activeFileUrl;
+    expect(['/assets/title_01.m4a', '/assets/title_02.m4a']).toContain(firstTitleUrl);
+    expect(ctx._oscillators).toHaveLength(0);
+
+    // 3. Approaching end of first title track crossfades into non-repeating sibling track
+    const activeEl = instances.find((el) => !el.paused);
+    activeEl.currentTime = 28.5;
+    advanceAudioClockAndTimers(ctx, audio.FILE_MONITOR_TICK_MS);
+    const secondTitleUrl = audio.getMusicState().activeFileUrl;
+    expect(secondTitleUrl).not.toBe(firstTitleUrl);
+    expect(audio.getMusicState().isCrossfading).toBe(true);
+    advanceAudioClockAndTimers(ctx, audio.FILE_LOOP_CROSSFADE_MS + 120);
+    expect(audio.getMusicState().isCrossfading).toBe(false);
+    expect(instances.filter((el) => !el.paused)).toHaveLength(1);
+
+    // 4. Transitioning from Title Screen into City crossfades cleanly without duplicate decks
+    audio.updateMusicContext({ locationId: CITY_ID });
+    expect(audio.getMusicState().trackId).toBe(CITY_ID);
+    expect(audio.getMusicState().activeFileUrl).toBe('/assets/city.m4a');
+    expect(audio.getMusicState().isCrossfading).toBe(true);
+    advanceAudioClockAndTimers(ctx, audio.FILE_LOCATION_CROSSFADE_MS + 120);
+    expect(audio.getMusicState().isCrossfading).toBe(false);
+    const playingAfterCity = instances.filter((el) => !el.paused);
+    expect(playingAfterCity).toHaveLength(1);
+    expect(playingAfterCity[0].src).toBe('/assets/city.m4a');
+
+    // 5. Respects musicMuted on Title Screen
+    audio.setMusicMuted(true);
+    audio.updateMusicContext({ locationId: audio.TITLE_MUSIC_ID });
+    expect(audio.getMusicState().isPlaying).toBe(false);
+    expect(instances.every((el) => el.paused)).toBe(true);
+
+    audio.stopMusic();
+    expect(doc.removeEventListener).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
+  });
+});
+
+describe('bandwidth-aware drop-in SFX loading & procedural fallback (src/engine/audio.js)', () => {
+  let mockStorage;
+
+  beforeEach(() => {
+    vi.resetModules();
+    vi.useFakeTimers();
+    mockStorage = createMemoryStorage();
+    vi.stubGlobal('localStorage', mockStorage);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('detects bandwidth sufficiency across saveData, effectiveType, downlink, and missing navigator.connection', async () => {
+    const audio = await import('@/engine/audio.js');
+
+    // Missing navigator.connection -> gracefully allowed (Safari / desktop)
+    vi.stubGlobal('navigator', {});
+    expect(audio.isBandwidthSufficientForSfx()).toBe(true);
+    expect(audio.isBandwidthSufficientForSfx(null)).toBe(true);
+    expect(audio.isBandwidthSufficientForSfx(undefined)).toBe(true);
+
+    // Explicit insufficient network profiles
+    expect(audio.isBandwidthSufficientForSfx({ saveData: true, effectiveType: '4g', downlink: 10 })).toBe(false);
+    expect(audio.isBandwidthSufficientForSfx({ saveData: false, effectiveType: 'slow-2g', downlink: 5 })).toBe(false);
+    expect(audio.isBandwidthSufficientForSfx({ saveData: false, effectiveType: '2g', downlink: 5 })).toBe(false);
+    expect(audio.isBandwidthSufficientForSfx({ saveData: false, effectiveType: '3g', downlink: 0.8 })).toBe(false);
+    expect(audio.isBandwidthSufficientForSfx({ saveData: false, effectiveType: '4g', downlink: 1.49 })).toBe(false);
+
+    // Sufficient network profiles (including downlink === 0 unknown on some browsers)
+    expect(audio.isBandwidthSufficientForSfx({ saveData: false, effectiveType: '3g', downlink: 1.5 })).toBe(true);
+    expect(audio.isBandwidthSufficientForSfx({ saveData: false, effectiveType: '4g', downlink: 10 })).toBe(true);
+    expect(audio.isBandwidthSufficientForSfx({ saveData: false, effectiveType: '4g', downlink: 0 })).toBe(true);
+
+    // Live navigator.connection read
+    vi.stubGlobal('navigator', { connection: { saveData: true, effectiveType: '4g', downlink: 10 } });
+    expect(audio.isBandwidthSufficientForSfx()).toBe(false);
+
+    vi.stubGlobal('navigator', { connection: { saveData: false, effectiveType: '4g', downlink: 8 } });
+    expect(audio.isBandwidthSufficientForSfx()).toBe(true);
+  });
+
+  it('warms only discovered SFX files after unlockAudio(), falls back immediately while decoding, plays cached AudioBuffers through sfxGain with non-repeating variants, and respects sfxMuted & low bandwidth', async () => {
+    const ctx = createMockAudioContext();
+    const deferredByUrl = new Map();
+    const mockFetch = vi.fn((url) => new Promise((resolve, reject) => {
+      deferredByUrl.set(url, { resolve, reject });
+    }));
+    const liveConnection = { saveData: false, effectiveType: '4g', downlink: 10 };
+
+    vi.stubGlobal('window', { AudioContext: createConstructible(() => ctx) });
+    vi.stubGlobal('navigator', { connection: liveConnection });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const audio = await import('@/engine/audio.js');
+    audio.setSfxFileCatalog({
+      parry_tight: [
+        { key: 'parry_tight', filename: 'parry_tight_01.ogg', url: '/sfx/parry_tight_01.ogg' },
+        { key: 'parry_tight', filename: 'parry_tight_02.ogg', url: '/sfx/parry_tight_02.ogg' },
+      ],
+      hit_good: [
+        { key: 'hit_good', filename: 'hit_good.ogg', url: '/sfx/hit_good.ogg' },
+      ],
+      chest_tap: [
+        { key: 'chest_tap', filename: 'chest_tap.ogg', url: '/sfx/chest_tap.ogg' },
+      ],
+    });
+
+    // Zero fetches before first user gesture
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    // First user gesture unlocks audio and warms ONLY the 4 discovered SFX files
+    expect(audio.unlockAudio()).toBe(true);
+    expect(mockFetch).toHaveBeenCalledTimes(4);
+    expect(audio.getSfxLoaderState().pendingUrls).toHaveLength(4);
+
+    // Zero-latency rule: while still downloading/decoding, triggering SFX falls back immediately to procedural synth!
+    const oscBeforePending = ctx._oscillators.length;
+    audio.playParryFeedback(false, { isTight: true });
+    expect(ctx._oscillators.length).toBeGreaterThan(oscBeforePending);
+
+    // Resolve all 4 fetches & decodes and flush all async fetch/arrayBuffer/decode/race microtasks
+    for (const [url, deferred] of deferredByUrl.entries()) {
+      deferred.resolve({
+        ok: true,
+        arrayBuffer: () => Promise.resolve(new ArrayBuffer(16)),
+        url,
+      });
+    }
+    for (let i = 0; i < 12; i += 1) {
+      await Promise.resolve();
+    }
+
+    expect(audio.getSfxLoaderState().cachedCount).toBe(4);
+    expect(audio.getSfxLoaderState().pendingUrls).toHaveLength(0);
+
+    // Now that buffers are cached AND bandwidth is sufficient:
+    // 1. Plays cached AudioBuffer directly through sfxGain with ZERO procedural oscillators spawned!
+    const sfxGain = ctx._gains[1];
+    const oscBeforeCached = ctx._oscillators.length;
+    const bufSrcBefore = ctx._bufferSources.length;
+
+    const playedBuffers = [];
+    for (let i = 0; i < 6; i += 1) {
+      audio.playParryFeedback(false, { isTight: true });
+      const latestSrc = ctx._bufferSources[ctx._bufferSources.length - 1];
+      expect(latestSrc.connect).toHaveBeenCalledWith(sfxGain);
+      expect(latestSrc.start).toHaveBeenCalledTimes(1);
+      // Rapid combat cue applies subtle playbackRate jitter around 1.0
+      expect(latestSrc.playbackRate.value).toBeGreaterThanOrEqual(1 - audio.SFX_RAPID_JITTER_RANGE);
+      expect(latestSrc.playbackRate.value).toBeLessThanOrEqual(1 + audio.SFX_RAPID_JITTER_RANGE);
+      playedBuffers.push(latestSrc.buffer);
+    }
+    expect(ctx._oscillators.length).toBe(oscBeforeCached);
+    expect(ctx._bufferSources.length).toBe(bufSrcBefore + 6);
+    // 2 variants never repeat back-to-back
+    for (let i = 1; i < playedBuffers.length; i += 1) {
+      expect(playedBuffers[i]).not.toBe(playedBuffers[i - 1]);
+    }
+
+    // 2. Specialized crit cue reuses cached base hit_good when no dedicated hit_good_crit file exists
+    const oscBeforeCrit = ctx._oscillators.length;
+    const bufSrcBeforeCrit = ctx._bufferSources.length;
+    audio.playHitFeedback('good', true);
+    expect(ctx._oscillators.length).toBe(oscBeforeCrit);
+    expect(ctx._bufferSources.length).toBe(bufSrcBeforeCrit + 1);
+
+    // 3. Chest tap escalates playbackRate smoothly across multi-tap chests
+    audio.playChestTapFeedback('legendary', 1, 3);
+    const firstTapRate = ctx._bufferSources[ctx._bufferSources.length - 1].playbackRate.value;
+    audio.playChestTapFeedback('legendary', 3, 3);
+    const finalTapRate = ctx._bufferSources[ctx._bufferSources.length - 1].playbackRate.value;
+    expect(finalTapRate).toBeGreaterThan(firstTapRate);
+
+    // 4. Respects sfxMuted: plays neither cached AudioBuffer nor procedural synth
+    audio.setSfxMuted(true);
+    const oscMuted = ctx._oscillators.length;
+    const bufMuted = ctx._bufferSources.length;
+    audio.playParryFeedback(false, { isTight: true });
+    audio.playHitFeedback('good', false);
+    expect(ctx._oscillators.length).toBe(oscMuted);
+    expect(ctx._bufferSources.length).toBe(bufMuted);
+    audio.setSfxMuted(false);
+
+    // 5. If bandwidth drops to low (saveData / 2g / downlink < 1.5), immediately falls back to procedural SFX!
+    liveConnection.saveData = true;
+    const oscLowBw = ctx._oscillators.length;
+    audio.playParryFeedback(false, { isTight: true });
+    expect(ctx._oscillators.length).toBeGreaterThan(oscLowBw);
+  });
+
+  it('skips preloading on low bandwidth or muted SFX, times out slow downloads cleanly, and trips circuit breaker after repeated failures', async () => {
+    const ctx = createMockAudioContext();
+    const mockFetch = vi.fn();
+
+    vi.stubGlobal('window', { AudioContext: createConstructible(() => ctx) });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const audio = await import('@/engine/audio.js');
+    audio.setSfxFileCatalog({
+      level_up: [{ key: 'level_up', filename: 'level_up.ogg', url: '/sfx/level_up.ogg' }],
+      run_victory: [{ key: 'run_victory', filename: 'run_victory.ogg', url: '/sfx/run_victory.ogg' }],
+      run_defeat: [{ key: 'run_defeat', filename: 'run_defeat.ogg', url: '/sfx/run_defeat.ogg' }],
+      run_retreat: [{ key: 'run_retreat', filename: 'run_retreat.ogg', url: '/sfx/run_retreat.ogg' }],
+    });
+
+    // 1. Low bandwidth blocks preloading completely
+    vi.stubGlobal('navigator', { connection: { saveData: false, effectiveType: '2g', downlink: 0.4 } });
+    audio.unlockAudio();
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    // 2. Sufficient bandwidth but sfxMuted blocks preloading completely
+    vi.stubGlobal('navigator', { connection: { saveData: false, effectiveType: '4g', downlink: 10 } });
+    audio.setSfxMuted(true);
+    expect(audio.preloadDiscoveredSfx()).toBe(0);
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    // 3. Timeout on slow download (never resolves) + HTTP 404 + decode error -> marks failed & trips degraded mode
+    audio.resetSfxCache();
+    mockFetch
+      .mockImplementationOnce(() => new Promise(() => {})) // stalls forever -> hits SFX_FETCH_TIMEOUT_MS
+      .mockImplementationOnce(() => Promise.resolve({ ok: false, status: 404 })) // HTTP 404
+      .mockImplementationOnce(() => Promise.resolve({
+        ok: true,
+        arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)),
+      })); // decode fails below
+
+    ctx.decodeAudioData.mockImplementationOnce(() => Promise.reject(new Error('Corrupt audio')));
+
+    audio.setSfxMuted(false);
+    // Trigger 3 distinct cues to exercise timeout, HTTP error, and decode error
+    const osc0 = ctx._oscillators.length;
+    audio.playLevelUpFeedback(); // starts stalled fetch #1 -> immediate procedural fallback
+    expect(ctx._oscillators.length).toBeGreaterThan(osc0);
+
+    audio.playRunOutcomeFeedback(RUN_OUTCOMES.VICTORY); // starts 404 fetch #2 -> immediate procedural fallback
+    audio.playRunOutcomeFeedback(RUN_OUTCOMES.DEFEAT); // starts decode-fail fetch #3 -> immediate procedural fallback
+
+    // Flush microtasks for fetch #2 & #3, then advance timers past SFX_FETCH_TIMEOUT_MS for fetch #1
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    vi.advanceTimersByTime(audio.SFX_FETCH_TIMEOUT_MS + 50);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const state = audio.getSfxLoaderState();
+    expect(state.failedUrls).toHaveLength(3);
+    expect(state.consecutiveFailures).toBe(3);
+    expect(state.networkDegraded).toBe(true);
+
+    // Circuit breaker prevents retrying failed files or starting new fetches on the 4th cue
+    const fetchesBefore = mockFetch.mock.calls.length;
+    const oscBeforeDegraded = ctx._oscillators.length;
+    audio.playLevelUpFeedback();
+    audio.playRunOutcomeFeedback(RUN_OUTCOMES.RETREAT);
+    expect(mockFetch.mock.calls.length).toBe(fetchesBefore);
+    expect(ctx._oscillators.length).toBeGreaterThan(oscBeforeDegraded);
+  });
+});
+
 

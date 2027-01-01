@@ -15,9 +15,12 @@ Naming Scheme (case-insensitive)
   <location>-<label>.<ext>
 
 Valid <location> prefixes:
-  city, act1, act2, act3, act4, act5, act6, act7, act8
+  title, city, act1, act2, act3, act4, act5, act6, act7, act8
 
 Examples:
+  title.mp3
+  title_main_theme.m4a
+  title-overture_01.ogg
   city.mp3
   city_hearthvale_01.ogg
   act1_plains_01.mp3
@@ -27,7 +30,8 @@ Examples:
 
 Behavior by Track Count
 -----------------------
-  0 tracks : Automatically uses the built-in procedural Web Audio soundtrack.
+  0 tracks : Automatically uses the built-in procedural Web Audio soundtrack
+             for city and act1..act8 (keeps the Title Screen silent for title).
   1 track  : Streams and loops seamlessly with an equal-power crossfade overlap.
   2+ tracks: Plays in a non-repeating shuffled rotation with smooth crossfades,
              picking a fresh track each time you re-enter that location.

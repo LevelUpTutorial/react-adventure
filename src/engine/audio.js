@@ -5,8 +5,14 @@
  * Safe in headless browsers, gracefully handles suspended AudioContext / missing globals. */
 import {
   MUSIC_TRACKS_BY_LOCATION,
+  TITLE_MUSIC_ID,
   getMusicTracksForLocation,
 } from '../assets/music.js';
+import {
+  SFX_FILES_BY_KEY,
+  getDiscoveredSfxEntries,
+  getSfxFilesForKey,
+} from '../assets/sounds.js';
 import { LOW_HP_THRESHOLD_RATIO, RUN_OUTCOMES } from '../data/constants.js';
 import { ID_FIRE, ID_ICE, ID_LIGHTNING } from '../data/enchantments.js';
 import { CITY_ID } from '../data/locations.js';
@@ -17,8 +23,14 @@ import {
 } from '../data/skills.js';
 import { loadAudioPreferences, saveAudioPreferences } from './storage.js';
 
-export { LOW_HP_THRESHOLD_RATIO };
+export { LOW_HP_THRESHOLD_RATIO, TITLE_MUSIC_ID };
 export const LOW_HP_PULSE_COOLDOWN_MS = 3000;
+
+/* Bandwidth-aware drop-in SFX loading & playback constants */
+export const SFX_MIN_DOWNLINK_MBPS = 1.5;
+export const SFX_FETCH_TIMEOUT_MS = 2500;
+export const SFX_MAX_CONSECUTIVE_FAILURES = 3;
+export const SFX_RAPID_JITTER_RANGE = 0.04;
 
 /* Lookahead sequencer & mobile CPU/polyphony safety constants */
 export const SEQUENCER_TICK_MS = 95;
@@ -590,6 +602,16 @@ let visibilityListenerAttached = false;
 let locationPlaylists = new Map();
 let failedTrackUrls = new Set();
 
+/* Bandwidth-aware drop-in SFX buffer cache & loader state (strictly out of gameState) */
+let sfxFileCatalog = SFX_FILES_BY_KEY;
+let sfxBufferCache = new Map();
+let sfxPendingFetches = new Map();
+let sfxFailedUrls = new Set();
+let sfxConsecutiveFailures = 0;
+let sfxNetworkDegraded = false;
+let sfxLastVariantByKey = new Map();
+let sfxGestureUnlocked = false;
+
 /* Lookahead clock & active voice polyphony tracker */
 let nextStepTimeSec = 0;
 let virtualAudioTimeSec = 0;
@@ -599,6 +621,14 @@ let activeMusicVoices = [];
 let resolvedOutcomeChordFor = null;
 
 let lastLowHpPulseAt = -Infinity;
+
+function isAmbientTrackId(trackId) {
+  return trackId === CITY_ID || trackId === TITLE_MUSIC_ID;
+}
+
+function supportsProceduralMusic(trackId) {
+  return trackId !== TITLE_MUSIC_ID && Boolean(MUSIC_PROFILES[trackId]);
+}
 
 /* --- Web Audio graph & bus routing --------------------------------------- */
 function safeSetParam(param, value, time) {
@@ -636,14 +666,15 @@ function getEffectiveBpm(profile, runOutcome) {
 
 function getMusicTargetGain(trackId, tensionLevel, isPaused, runOutcome, isActBoss = false) {
   if (musicMuted) return 0;
-  if (trackId !== CITY_ID && runOutcome === RUN_OUTCOMES.VICTORY) {
+  const isAmbient = isAmbientTrackId(trackId);
+  if (!isAmbient && runOutcome === RUN_OUTCOMES.VICTORY) {
     return MUSIC_GAIN_VICTORY;
   }
-  if (trackId !== CITY_ID && (runOutcome === RUN_OUTCOMES.DEFEAT || runOutcome === RUN_OUTCOMES.RETREAT)) {
+  if (!isAmbient && (runOutcome === RUN_OUTCOMES.DEFEAT || runOutcome === RUN_OUTCOMES.RETREAT)) {
     return MUSIC_GAIN_DEFEAT;
   }
   if (isPaused) return MUSIC_GAIN_PAUSED;
-  if (trackId === CITY_ID) return MUSIC_GAIN_CITY;
+  if (isAmbient) return MUSIC_GAIN_CITY;
   if (isActBoss) return MUSIC_GAIN_ACT_BOSS;
   return tensionLevel > 0 ? MUSIC_GAIN_TENSION : MUSIC_GAIN_NORMAL;
 }
@@ -669,21 +700,21 @@ function getMusicTargetFilterQ(profile, tensionLevel, isLowHp, isPaused, runOutc
 }
 
 function getFileMusicTargetFilterHz(trackId, isLowHp, isPaused, runOutcome) {
-  const isCity = trackId === CITY_ID;
-  if (!isCity) {
+  const isAmbient = isAmbientTrackId(trackId);
+  if (!isAmbient) {
     if (runOutcome === RUN_OUTCOMES.DEFEAT) return FILE_FILTER_DEFEAT_HZ;
     if (runOutcome === RUN_OUTCOMES.RETREAT) return FILE_FILTER_RETREAT_HZ;
     if (runOutcome === RUN_OUTCOMES.VICTORY) return FILE_FILTER_VICTORY_HZ;
   }
   if (isPaused) return FILE_FILTER_PAUSED_HZ;
-  if (!isCity && isLowHp) return FILE_FILTER_LOW_HP_HZ;
+  if (!isAmbient && isLowHp) return FILE_FILTER_LOW_HP_HZ;
   return FILE_FILTER_OPEN_HZ;
 }
 
 function getFileMusicTargetFilterQ(trackId, isLowHp, isPaused, runOutcome) {
-  const isCity = trackId === CITY_ID;
-  if (isPaused || (!isCity && runOutcome)) return 0.85;
-  if (!isCity && isLowHp) return 1.6;
+  const isAmbient = isAmbientTrackId(trackId);
+  if (isPaused || (!isAmbient && runOutcome)) return 0.85;
+  if (!isAmbient && isLowHp) return 1.6;
   return 0.7;
 }
 
@@ -697,10 +728,12 @@ function syncFileDeckOutputs({ rampSec = 0 } = {}) {
 }
 
 function applyBusGainsAndFilter({ smooth = false } = {}) {
-  const profile = MUSIC_PROFILES[activeTrackId] || MUSIC_PROFILES[CITY_ID];
-  const outcome = profile.isAmbient ? null : musicContext.runOutcome;
+  const trackId = activeTrackId || CITY_ID;
+  const profile = MUSIC_PROFILES[trackId] || MUSIC_PROFILES[CITY_ID];
+  const isAmbient = isAmbientTrackId(trackId);
+  const outcome = isAmbient ? null : musicContext.runOutcome;
   const targetMusicGain = getMusicTargetGain(
-    profile.id,
+    trackId,
     musicTensionLevel,
     musicContext.isPaused,
     outcome,
@@ -731,13 +764,13 @@ function applyBusGainsAndFilter({ smooth = false } = {}) {
     outcome,
   );
   const targetFileFilterHz = getFileMusicTargetFilterHz(
-    profile.id,
+    trackId,
     musicContext.isLowHp,
     musicContext.isPaused,
     outcome,
   );
   const targetFileFilterQ = getFileMusicTargetFilterQ(
-    profile.id,
+    trackId,
     musicContext.isLowHp,
     musicContext.isPaused,
     outcome,
@@ -1277,6 +1310,9 @@ export function setSfxMuted(nextMuted) {
   sfxMuted = Boolean(nextMuted);
   saveAudioPreferences({ sfxMuted, musicMuted });
   applyBusGainsAndFilter();
+  if (!sfxMuted && sfxGestureUnlocked) {
+    preloadDiscoveredSfx();
+  }
 }
 
 export function setMusicMuted(nextMuted) {
@@ -1314,6 +1350,9 @@ export function setAudioMuted(nextMuted) {
       ensureAudioGraph({ resume: true });
       resumeOrStartMusicFor(activeTrackId || resolveTrackId(musicContext.locationId));
     }
+    if (sfxGestureUnlocked) {
+      preloadDiscoveredSfx();
+    }
   }
 }
 
@@ -1322,6 +1361,7 @@ export function isAudioMuted() {
 }
 
 export function unlockAudio() {
+  sfxGestureUnlocked = true;
   const graph = ensureAudioGraph({ resume: true });
   if (!graph) {
     if (!musicMuted && musicContext.locationId && filePlaybackAutoplayBlocked) {
@@ -1351,11 +1391,17 @@ export function unlockAudio() {
       startMusicForLocation(trackId, { isLocationTransition: false });
     }
   }
+  if (!sfxMuted) {
+    preloadDiscoveredSfx();
+  }
   return true;
 }
 
 /* --- Multi-Voice Procedural Fantasy Sequencer ---------------------------- */
 function resolveTrackId(locationId) {
+  if (locationId === TITLE_MUSIC_ID) {
+    return TITLE_MUSIC_ID;
+  }
   if (locationId && MUSIC_PROFILES[locationId]) {
     return locationId;
   }
@@ -1368,7 +1414,7 @@ export function computeMusicTension({
   isActBoss = false,
   isLowHp = false,
 } = {}) {
-  if (resolveTrackId(locationId) === CITY_ID) return 0;
+  if (isAmbientTrackId(resolveTrackId(locationId))) return 0;
   if (isActBoss || (isMiniBoss && isLowHp)) return 2;
   if (isMiniBoss || isLowHp) return 1;
   return 0;
@@ -2060,7 +2106,10 @@ function runSequencerLookahead() {
 function startMusicSchedulerFor(trackId, { fadeInSec = 0 } = {}) {
   stopMusicScheduler();
   activeTrackId = resolveTrackId(trackId);
-  if (musicMuted) return false;
+  if (musicMuted || !supportsProceduralMusic(activeTrackId)) {
+    musicPlaybackMode = 'none';
+    return false;
+  }
 
   const graph = ensureAudioGraph({ resume: false });
   if (!graph) {
@@ -2254,7 +2303,7 @@ function ensureFileDecks() {
 
 function getEffectiveFileFallbackVolume() {
   const trackId = activeTrackId || CITY_ID;
-  const outcome = trackId === CITY_ID ? null : musicContext.runOutcome;
+  const outcome = isAmbientTrackId(trackId) ? null : musicContext.runOutcome;
   return getMusicTargetGain(
     trackId,
     musicTensionLevel,
@@ -2879,7 +2928,26 @@ function startMusicForLocation(trackId, { isLocationTransition = false } = {}) {
     if (started) return true;
   }
 
-  // Fallback to procedural lookahead sequencer (0 tracks, autoplay blocked, or missing HTMLAudioElement)
+  // Fallback to procedural lookahead sequencer (0 tracks, autoplay blocked, or missing HTMLAudioElement).
+  // Title Screen intentionally stays silent when 0 title tracks exist (never forces battle/city synth).
+  if (!supportsProceduralMusic(nextTrackId)) {
+    if (liveFileOutgoingIndex >= 0 && isLocationTransition) {
+      clearFileMonitorTimer();
+      detachVisibilityListener();
+      fileDecks[liveFileOutgoingIndex].crossfadeScheduled = true;
+      activeDeckIndex = -1;
+      musicPlaybackMode = 'none';
+      startFileCrossfade(liveFileOutgoingIndex, -1, FILE_LOCATION_CROSSFADE_MS);
+      return false;
+    }
+    if (wasProcedural && audioGraph) {
+      fadeOutProceduralTrackBus(audioGraph, 0.35);
+    }
+    stopMusicScheduler();
+    stopFilePlayback({ resetMode: true });
+    return false;
+  }
+
   if (liveFileOutgoingIndex >= 0 && isLocationTransition) {
     clearFileMonitorTimer();
     detachVisibilityListener();
@@ -2925,7 +2993,7 @@ export function updateMusicContext({
     runOutcome === RUN_OUTCOMES.VICTORY
     || runOutcome === RUN_OUTCOMES.DEFEAT
     || runOutcome === RUN_OUTCOMES.RETREAT
-  ) && nextTrackId !== CITY_ID
+  ) && !isAmbientTrackId(nextTrackId)
     ? runOutcome
     : null;
 
@@ -2971,8 +3039,21 @@ export function updateMusicContext({
     return getMusicState();
   }
 
-  const graph = ensureAudioGraph({ resume: false });
   const playableTracks = getPlayableTracksForLocation(nextTrackId);
+
+  if (!supportsProceduralMusic(nextTrackId) && playableTracks.length === 0) {
+    if (isAnyMusicPlaying() || activeCrossfade) {
+      startMusicForLocation(nextTrackId, {
+        isLocationTransition: trackChanged && prevTrackId !== null,
+      });
+    } else {
+      activeTrackId = nextTrackId;
+      musicPlaybackMode = 'none';
+    }
+    return getMusicState();
+  }
+
+  const graph = ensureAudioGraph({ resume: false });
 
   if (!graph && playableTracks.length === 0) {
     activeTrackId = nextTrackId;
@@ -3024,7 +3105,9 @@ export function stopMusic() {
 }
 
 export function getMusicState() {
-  const profile = activeTrackId ? (MUSIC_PROFILES[activeTrackId] || MUSIC_PROFILES[CITY_ID]) : null;
+  const profile = activeTrackId && supportsProceduralMusic(activeTrackId)
+    ? MUSIC_PROFILES[activeTrackId]
+    : null;
   const activeDeck = activeDeckIndex >= 0 ? fileDecks?.[activeDeckIndex] : null;
   const fileActive = isFilePlaybackActive();
   return {
@@ -3062,12 +3145,332 @@ export function vibrate(pattern) {
   }
 }
 
+/* --- Bandwidth-Aware Drop-In SFX Loader & Zero-Latency Playback ---------- */
+
+function getNavigatorConnection() {
+  if (typeof navigator === 'undefined' || !navigator) return null;
+  return navigator.connection || navigator.mozConnection || navigator.webkitConnection || null;
+}
+
+export function isBandwidthSufficientForSfx(connectionOverride) {
+  const conn = arguments.length > 0 ? connectionOverride : getNavigatorConnection();
+  if (!conn || typeof conn !== 'object') {
+    // Graceful fallback when Network Information API is unsupported (Safari / desktop)
+    return true;
+  }
+  if (conn.saveData === true) return false;
+  const effectiveType = typeof conn.effectiveType === 'string'
+    ? conn.effectiveType.trim().toLowerCase()
+    : '';
+  if (effectiveType === 'slow-2g' || effectiveType === '2g') {
+    return false;
+  }
+  if (
+    typeof conn.downlink === 'number'
+    && Number.isFinite(conn.downlink)
+    && conn.downlink > 0
+    && conn.downlink < SFX_MIN_DOWNLINK_MBPS
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function setSfxFileCatalog(catalog) {
+  sfxFileCatalog = catalog && typeof catalog === 'object' ? catalog : SFX_FILES_BY_KEY;
+  sfxBufferCache = new Map();
+  sfxPendingFetches = new Map();
+  sfxFailedUrls = new Set();
+  sfxConsecutiveFailures = 0;
+  sfxNetworkDegraded = false;
+  sfxLastVariantByKey = new Map();
+}
+
+export function getSfxFileCatalog() {
+  return sfxFileCatalog;
+}
+
+export function resetSfxCache() {
+  sfxBufferCache = new Map();
+  sfxPendingFetches = new Map();
+  sfxFailedUrls = new Set();
+  sfxConsecutiveFailures = 0;
+  sfxNetworkDegraded = false;
+  sfxLastVariantByKey = new Map();
+  sfxGestureUnlocked = false;
+}
+
+export function getSfxLoaderState() {
+  return {
+    cachedCount: sfxBufferCache.size,
+    cachedUrls: [...sfxBufferCache.keys()],
+    pendingUrls: [...sfxPendingFetches.keys()],
+    failedUrls: [...sfxFailedUrls],
+    consecutiveFailures: sfxConsecutiveFailures,
+    networkDegraded: sfxNetworkDegraded,
+    bandwidthSufficient: isBandwidthSufficientForSfx(),
+  };
+}
+
+export function selectNextSfxVariant(sfxKey, entries, rng = Math.random) {
+  if (!Array.isArray(entries) || entries.length === 0) return null;
+  if (entries.length === 1) {
+    sfxLastVariantByKey.set(sfxKey, entries[0].url);
+    return entries[0];
+  }
+  const lastUrl = sfxLastVariantByKey.get(sfxKey) || null;
+  const candidates = lastUrl
+    ? entries.filter((item) => item && item.url !== lastUrl)
+    : entries;
+  const pool = candidates.length > 0 ? candidates : entries;
+  const rawRand = Number(rng());
+  const normalized = Number.isFinite(rawRand) ? Math.max(0, Math.min(0.999999, rawRand)) : 0;
+  const picked = pool[Math.floor(normalized * pool.length)] || pool[0];
+  if (picked?.url) {
+    sfxLastVariantByKey.set(sfxKey, picked.url);
+  }
+  return picked;
+}
+
+function decodeSfxArrayBuffer(ctx, arrayBuffer) {
+  return new Promise((resolve, reject) => {
+    try {
+      let settled = false;
+      const onSuccess = (decoded) => {
+        if (settled) return;
+        settled = true;
+        resolve(decoded);
+      };
+      const onError = (err) => {
+        if (settled) return;
+        settled = true;
+        reject(err || new Error('SfxDecodeError'));
+      };
+      const maybePromise = ctx.decodeAudioData(arrayBuffer, onSuccess, onError);
+      if (maybePromise && typeof maybePromise.then === 'function') {
+        maybePromise.then(onSuccess, onError);
+      }
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+function loadSfxEntry(ctx, entry) {
+  const url = entry?.url;
+  if (!url || sfxMuted || sfxNetworkDegraded || !isBandwidthSufficientForSfx()) {
+    return null;
+  }
+  if (sfxBufferCache.has(url) || sfxFailedUrls.has(url)) {
+    return null;
+  }
+  if (sfxPendingFetches.has(url)) {
+    return sfxPendingFetches.get(url);
+  }
+  if (typeof fetch !== 'function' || !ctx || typeof ctx.decodeAudioData !== 'function') {
+    return null;
+  }
+
+  let settled = false;
+  let timeoutId = null;
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+
+  const markFailure = () => {
+    if (settled) return;
+    settled = true;
+    sfxFailedUrls.add(url);
+    sfxConsecutiveFailures += 1;
+    if (sfxConsecutiveFailures >= SFX_MAX_CONSECUTIVE_FAILURES) {
+      sfxNetworkDegraded = true;
+    }
+  };
+
+  const fetchAndDecode = async () => {
+    const fetchOpts = controller ? { signal: controller.signal } : undefined;
+    const response = await fetch(url, fetchOpts);
+    if (!response || !response.ok || typeof response.arrayBuffer !== 'function') {
+      throw new Error('SfxFetchHttpError');
+    }
+    const rawBuffer = await response.arrayBuffer();
+    if (!rawBuffer) {
+      throw new Error('SfxEmptyBufferError');
+    }
+    const decoded = await decodeSfxArrayBuffer(ctx, rawBuffer);
+    if (!decoded) {
+      throw new Error('SfxNullDecodedBuffer');
+    }
+    return decoded;
+  };
+
+  const timeoutPromise = new Promise((_, reject) => {
+    timeoutId = setTimeout(() => {
+      if (controller) {
+        try {
+          controller.abort();
+        } catch {
+          // Ignore abort errors
+        }
+      }
+      reject(new Error('SfxFetchTimeout'));
+    }, SFX_FETCH_TIMEOUT_MS);
+  });
+
+  const workPromise = fetchAndDecode();
+  // Prevent unhandled rejection if workPromise rejects after timeoutPromise already won
+  workPromise.catch(() => {});
+
+  const trackedPromise = Promise.race([workPromise, timeoutPromise])
+    .then((decoded) => {
+      if (!settled) {
+        settled = true;
+        sfxBufferCache.set(url, decoded);
+        sfxConsecutiveFailures = 0;
+      }
+      return decoded;
+    })
+    .catch(() => {
+      markFailure();
+      return null;
+    })
+    .finally(() => {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+      sfxPendingFetches.delete(url);
+    });
+
+  sfxPendingFetches.set(url, trackedPromise);
+  return trackedPromise;
+}
+
+export function preloadDiscoveredSfx() {
+  if (sfxMuted || sfxNetworkDegraded || !isBandwidthSufficientForSfx()) {
+    return 0;
+  }
+  const entries = getDiscoveredSfxEntries(sfxFileCatalog);
+  if (entries.length === 0) return 0;
+
+  const graph = ensureAudioGraph({ resume: false });
+  if (!graph?.ctx) return 0;
+
+  let startedCount = 0;
+  for (const entry of entries) {
+    if (!entry?.url || sfxBufferCache.has(entry.url) || sfxPendingFetches.has(entry.url) || sfxFailedUrls.has(entry.url)) {
+      continue;
+    }
+    if (loadSfxEntry(graph.ctx, entry)) {
+      startedCount += 1;
+    }
+  }
+  return startedCount;
+}
+
+function playCachedSfxBuffer(graph, buffer, { rapid = false, playbackRate = 1, gain = 1 } = {}) {
+  if (!graph || !graph.ctx || !graph.sfxGain || !buffer) return false;
+  const { ctx, sfxGain } = graph;
+  if (typeof ctx.createBufferSource !== 'function') return false;
+
+  try {
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    const now = ctx.currentTime || 0;
+    const baseRate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
+    const finalRate = rapid
+      ? baseRate * (1 + ((Math.random() * 2) - 1) * SFX_RAPID_JITTER_RANGE)
+      : baseRate;
+
+    if (src.playbackRate) {
+      if (typeof src.playbackRate.setValueAtTime === 'function') {
+        safeSetParam(src.playbackRate, finalRate, now);
+      } else if ('value' in src.playbackRate) {
+        src.playbackRate.value = finalRate;
+      }
+    }
+
+    const chain = [src];
+    if (gain !== 1 && typeof ctx.createGain === 'function') {
+      const amp = ctx.createGain();
+      safeSetParam(amp.gain, Math.max(0, gain), now);
+      src.connect(amp);
+      amp.connect(sfxGain);
+      chain.push(amp);
+    } else {
+      src.connect(sfxGain);
+    }
+
+    if ('onended' in src) {
+      src.onended = () => {
+        for (const node of chain) {
+          if (node && typeof node.disconnect === 'function') {
+            try {
+              node.disconnect();
+            } catch {
+              // Ignore disconnect errors
+            }
+          }
+        }
+      };
+    }
+
+    src.start(now);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/* Zero-latency drop-in SFX dispatcher:
+ * Plays an already-decoded AudioBuffer through sfxGain ONLY if bandwidth is sufficient
+ * and the buffer is ready in cache; otherwise returns false immediately so procedural SFX fires. */
+function tryPlayDropInSfx(graph, keyOrKeys, options = {}) {
+  if (!graph || sfxMuted) return false;
+  if (!isBandwidthSufficientForSfx()) return false;
+
+  const keys = Array.isArray(keyOrKeys) ? keyOrKeys : [keyOrKeys];
+  for (const key of keys) {
+    const files = getSfxFilesForKey(key, sfxFileCatalog);
+    if (!files || files.length === 0) continue;
+
+    const ready = files.filter((entry) => sfxBufferCache.has(entry.url));
+    if (ready.length > 0) {
+      const picked = selectNextSfxVariant(key, ready);
+      const buffer = picked ? sfxBufferCache.get(picked.url) : null;
+      if (buffer && playCachedSfxBuffer(graph, buffer, options)) {
+        // Quietly warm remaining uncached sibling variants in background without blocking
+        if (!sfxNetworkDegraded && ready.length < files.length) {
+          for (const entry of files) {
+            if (!sfxBufferCache.has(entry.url) && !sfxPendingFetches.has(entry.url) && !sfxFailedUrls.has(entry.url)) {
+              loadSfxEntry(graph.ctx, entry);
+            }
+          }
+        }
+        return true;
+      }
+      return false;
+    }
+
+    // Discovered file(s) exist for this key but are not decoded yet: warm asynchronously and fall back immediately
+    if (!sfxNetworkDegraded) {
+      for (const entry of files) {
+        if (!sfxPendingFetches.has(entry.url) && !sfxFailedUrls.has(entry.url)) {
+          loadSfxEntry(graph.ctx, entry);
+        }
+      }
+    }
+    return false;
+  }
+
+  return false;
+}
+
 /* --- Combat & Lore Procedural SFX ---------------------------------------- */
 
 /* Vanguard Heavy Charge: rising whoosh on hold start */
 export function playChargeStartFeedback() {
   const graph = getSfxGraph();
   if (!graph) return;
+  if (tryPlayDropInSfx(graph, 'charge_start')) return;
   scheduleNoise(graph, graph.sfxGain, {
     duration: 0.22,
     gain: 0.11,
@@ -3090,7 +3493,7 @@ export function playChargeStartFeedback() {
 /* Vanguard Heavy Charge: ready lock chime when threshold reached */
 export function playChargeReadyFeedback() {
   const graph = getSfxGraph();
-  if (graph) {
+  if (graph && !tryPlayDropInSfx(graph, 'charge_ready')) {
     scheduleTone(graph, graph.sfxGain, {
       freq: 380,
       endFreq: 760,
@@ -3113,7 +3516,8 @@ export function playChargeReadyFeedback() {
 /* Vanguard Heavy Strike release slam */
 export function playHeavyHitFeedback(tier, isCrit) {
   const graph = getSfxGraph();
-  if (graph) {
+  const sfxKeys = isCrit ? ['hit_heavy_crit', 'hit_heavy'] : 'hit_heavy';
+  if (graph && !tryPlayDropInSfx(graph, sfxKeys, { rapid: true })) {
     // Deep heavy slam sub-drop
     scheduleTone(graph, graph.sfxGain, {
       freq: 165,
@@ -3150,6 +3554,7 @@ export function playHeavyHitFeedback(tier, isCrit) {
 export function playFollowupSpawnFeedback() {
   const graph = getSfxGraph();
   if (!graph) return;
+  if (tryPlayDropInSfx(graph, 'followup_spawn')) return;
   scheduleTone(graph, graph.sfxGain, {
     freq: 784,
     endFreq: 880,
@@ -3177,7 +3582,8 @@ export function playHitFeedback(tier, isCrit, { isHeavy = false, isFollowup = fa
 
   const graph = getSfxGraph();
   if (isFollowup) {
-    if (graph) {
+    const followupKeys = isCrit ? ['hit_followup_crit', 'hit_followup'] : 'hit_followup';
+    if (graph && !tryPlayDropInSfx(graph, followupKeys, { rapid: true })) {
       scheduleNoise(graph, graph.sfxGain, {
         duration: 0.055,
         gain: 0.16,
@@ -3207,7 +3613,8 @@ export function playHitFeedback(tier, isCrit, { isHeavy = false, isFollowup = fa
   }
 
   if (tier === 'perfect') {
-    if (graph) {
+    const perfectKeys = isCrit ? ['hit_perfect_crit', 'hit_perfect'] : 'hit_perfect';
+    if (graph && !tryPlayDropInSfx(graph, perfectKeys, { rapid: true })) {
       // Crisp bright steel slash + golden harmonic ring
       scheduleNoise(graph, graph.sfxGain, {
         duration: 0.07,
@@ -3235,7 +3642,7 @@ export function playHitFeedback(tier, isCrit, { isHeavy = false, isFollowup = fa
     }
     vibrate(isCrit ? [18, 22, 32] : [14, 18, 22]);
   } else if (tier === 'counter') {
-    if (graph) {
+    if (graph && !tryPlayDropInSfx(graph, 'hit_counter', { rapid: true })) {
       scheduleNoise(graph, graph.sfxGain, {
         duration: 0.065,
         gain: 0.16,
@@ -3254,7 +3661,8 @@ export function playHitFeedback(tier, isCrit, { isHeavy = false, isFollowup = fa
     vibrate([15, 15, 25]);
   } else {
     // Good sword strike: clean metallic slash + crisp steel ring (cuts cleanly over 136-160 BPM music)
-    if (graph) {
+    const goodKeys = isCrit ? ['hit_good_crit', 'hit_good'] : 'hit_good';
+    if (graph && !tryPlayDropInSfx(graph, goodKeys, { rapid: true })) {
       scheduleNoise(graph, graph.sfxGain, {
         duration: 0.06,
         gain: isCrit ? 0.17 : 0.145,
@@ -3288,7 +3696,10 @@ export function playHitFeedback(tier, isCrit, { isHeavy = false, isFollowup = fa
 /* Enemy hit landing on Hero: dull/heavy low-end thud (clearly distinct from hero slash) */
 export function playEnemyHitFeedback(isCritOrHeavy = false, { blockedByShield = false } = {}) {
   const graph = getSfxGraph();
-  if (graph) {
+  const enemyHitKeys = blockedByShield
+    ? ['enemy_hit_blocked', isCritOrHeavy ? 'enemy_hit_heavy' : 'enemy_hit']
+    : (isCritOrHeavy ? ['enemy_hit_heavy', 'enemy_hit'] : 'enemy_hit');
+  if (graph && !tryPlayDropInSfx(graph, enemyHitKeys, { rapid: true })) {
     // Low blunt punch
     scheduleTone(graph, graph.sfxGain, {
       freq: isCritOrHeavy ? 108 : 130,
@@ -3324,7 +3735,8 @@ export function playEnemyHitFeedback(isCritOrHeavy = false, { blockedByShield = 
 /* Active Parry: Normal chime vs Tight (shrunken) higher/sharper crystalline chime */
 export function playParryFeedback(isCritOrHeavy = false, { isTight = false } = {}) {
   const graph = getSfxGraph();
-  if (graph) {
+  const parryKey = isTight ? 'parry_tight' : 'parry_normal';
+  if (graph && !tryPlayDropInSfx(graph, parryKey, { rapid: true })) {
     const baseFreq = isTight ? 880 : 587.33;
     const midFreq = isTight ? 1318.51 : 880;
     const peakFreq = isTight
@@ -3373,7 +3785,8 @@ export function playParryFeedback(isCritOrHeavy = false, { isTight = false } = {
 /* Parry Lockout / early tap muted clack */
 export function playParryWhiffFeedback({ isLockoutTap = false } = {}) {
   const graph = getSfxGraph();
-  if (graph) {
+  const whiffKey = isLockoutTap ? 'parry_lockout' : 'parry_whiff';
+  if (graph && !tryPlayDropInSfx(graph, whiffKey)) {
     scheduleNoise(graph, graph.sfxGain, {
       duration: isLockoutTap ? 0.03 : 0.045,
       gain: isLockoutTap ? 0.09 : 0.13,
@@ -3398,7 +3811,7 @@ export function playParryWhiffFeedback({ isLockoutTap = false } = {}) {
 /* Miss feedback */
 export function playMissFeedback() {
   const graph = getSfxGraph();
-  if (graph) {
+  if (graph && !tryPlayDropInSfx(graph, 'hero_miss')) {
     scheduleTone(graph, graph.sfxGain, {
       freq: 185,
       endFreq: 92,
@@ -3415,7 +3828,7 @@ export function playMissFeedback() {
 /* Legacy evade helper */
 export function playEvadeFeedback() {
   const graph = getSfxGraph();
-  if (graph) {
+  if (graph && !tryPlayDropInSfx(graph, 'hero_evade')) {
     scheduleTone(graph, graph.sfxGain, {
       freq: 440,
       endFreq: 700,
@@ -3430,7 +3843,7 @@ export function playEvadeFeedback() {
 /* Enemy Armor Shield break shatter */
 export function playShieldShatterFeedback() {
   const graph = getSfxGraph();
-  if (graph) {
+  if (graph && !tryPlayDropInSfx(graph, 'shield_shatter')) {
     scheduleNoise(graph, graph.sfxGain, {
       startOffset: 0,
       duration: 0.09,
@@ -3471,7 +3884,7 @@ export function playShieldShatterFeedback() {
 /* Enrager / Boss Phase 2 telegraph roar */
 export function playEnrageFeedback() {
   const graph = getSfxGraph();
-  if (graph) {
+  if (graph && !tryPlayDropInSfx(graph, 'enemy_enrage')) {
     scheduleTone(graph, graph.sfxGain, {
       freq: 145,
       endFreq: 360,
@@ -3497,6 +3910,7 @@ export function playEnrageFeedback() {
 export function playCasterCastFeedback() {
   const graph = getSfxGraph();
   if (!graph) return;
+  if (tryPlayDropInSfx(graph, 'caster_cast')) return;
   scheduleTone(graph, graph.sfxGain, {
     freq: 340,
     endFreq: 540,
@@ -3519,6 +3933,8 @@ export function playCasterCastFeedback() {
 export function playDisruptionFeedback(interrupted = false) {
   const graph = getSfxGraph();
   if (!graph) return;
+  const disruptionKey = interrupted ? 'disruption_interrupted' : 'disruption_landed';
+  if (tryPlayDropInSfx(graph, disruptionKey)) return;
   if (interrupted) {
     scheduleTone(graph, graph.sfxGain, {
       freq: 660,
@@ -3560,26 +3976,28 @@ export function playCounterStanceTelegraphFeedback(phase = 'warn') {
   const graph = getSfxGraph();
   if (!graph) return;
   if (phase === 'active') {
-    scheduleTone(graph, graph.sfxGain, {
-      freq: 440,
-      endFreq: 420,
-      duration: 0.22,
-      type: 'sawtooth',
-      gain: 0.14,
-      filterType: 'bandpass',
-      filterFreq: 1100,
-      filterQ: 2.0,
-    });
-    scheduleTone(graph, graph.sfxGain, {
-      freq: 622.25, // tritone warning shimmer
-      endFreq: 587.33,
-      startOffset: 0.02,
-      duration: 0.22,
-      type: 'triangle',
-      gain: 0.13,
-    });
+    if (!tryPlayDropInSfx(graph, 'counter_stance_active')) {
+      scheduleTone(graph, graph.sfxGain, {
+        freq: 440,
+        endFreq: 420,
+        duration: 0.22,
+        type: 'sawtooth',
+        gain: 0.14,
+        filterType: 'bandpass',
+        filterFreq: 1100,
+        filterQ: 2.0,
+      });
+      scheduleTone(graph, graph.sfxGain, {
+        freq: 622.25, // tritone warning shimmer
+        endFreq: 587.33,
+        startOffset: 0.02,
+        duration: 0.22,
+        type: 'triangle',
+        gain: 0.13,
+      });
+    }
     vibrate([12, 16, 12]);
-  } else {
+  } else if (!tryPlayDropInSfx(graph, 'counter_stance_warn')) {
     scheduleNoise(graph, graph.sfxGain, {
       duration: 0.075,
       gain: 0.11,
@@ -3603,66 +4021,72 @@ export function playEnchantmentSwapFeedback(enchantmentId) {
   const graph = getSfxGraph();
   if (!graph) return;
   if (enchantmentId === ID_FIRE) {
-    scheduleNoise(graph, graph.sfxGain, {
-      duration: 0.18,
-      gain: 0.15,
-      filterType: 'bandpass',
-      filterFreq: 480,
-      filterEndFreq: 1800,
-      filterQ: 1.4,
-    });
-    scheduleTone(graph, graph.sfxGain, {
-      freq: 293.66,
-      endFreq: 587.33,
-      duration: 0.18,
-      type: 'sawtooth',
-      gain: 0.13,
-      filterType: 'lowpass',
-      filterFreq: 1600,
-    });
-  } else if (enchantmentId === ID_ICE) {
-    [1046.5, 1318.51, 1760].forEach((freq, idx) => {
+    if (!tryPlayDropInSfx(graph, 'enchant_fire')) {
+      scheduleNoise(graph, graph.sfxGain, {
+        duration: 0.18,
+        gain: 0.15,
+        filterType: 'bandpass',
+        filterFreq: 480,
+        filterEndFreq: 1800,
+        filterQ: 1.4,
+      });
       scheduleTone(graph, graph.sfxGain, {
-        freq,
-        startOffset: idx * 0.04,
-        duration: 0.16,
-        type: 'sine',
+        freq: 293.66,
+        endFreq: 587.33,
+        duration: 0.18,
+        type: 'sawtooth',
+        gain: 0.13,
+        filterType: 'lowpass',
+        filterFreq: 1600,
+      });
+    }
+  } else if (enchantmentId === ID_ICE) {
+    if (!tryPlayDropInSfx(graph, 'enchant_ice')) {
+      [1046.5, 1318.51, 1760].forEach((freq, idx) => {
+        scheduleTone(graph, graph.sfxGain, {
+          freq,
+          startOffset: idx * 0.04,
+          duration: 0.16,
+          type: 'sine',
+          gain: 0.12,
+        });
+      });
+      scheduleNoise(graph, graph.sfxGain, {
+        duration: 0.09,
+        gain: 0.08,
+        filterType: 'highpass',
+        filterFreq: 5200,
+      });
+    }
+  } else if (enchantmentId === ID_LIGHTNING) {
+    if (!tryPlayDropInSfx(graph, 'enchant_lightning')) {
+      scheduleNoise(graph, graph.sfxGain, {
+        duration: 0.05,
+        gain: 0.16,
+        filterType: 'bandpass',
+        filterFreq: 3800,
+        filterEndFreq: 6800,
+        filterQ: 2.6,
+      });
+      scheduleTone(graph, graph.sfxGain, {
+        freq: 880,
+        endFreq: 1760,
+        duration: 0.09,
+        type: 'square',
+        gain: 0.1,
+        filterType: 'bandpass',
+        filterFreq: 2400,
+      });
+      scheduleTone(graph, graph.sfxGain, {
+        freq: 1480,
+        endFreq: 1108.73,
+        startOffset: 0.05,
+        duration: 0.1,
+        type: 'triangle',
         gain: 0.12,
       });
-    });
-    scheduleNoise(graph, graph.sfxGain, {
-      duration: 0.09,
-      gain: 0.08,
-      filterType: 'highpass',
-      filterFreq: 5200,
-    });
-  } else if (enchantmentId === ID_LIGHTNING) {
-    scheduleNoise(graph, graph.sfxGain, {
-      duration: 0.05,
-      gain: 0.16,
-      filterType: 'bandpass',
-      filterFreq: 3800,
-      filterEndFreq: 6800,
-      filterQ: 2.6,
-    });
-    scheduleTone(graph, graph.sfxGain, {
-      freq: 880,
-      endFreq: 1760,
-      duration: 0.09,
-      type: 'square',
-      gain: 0.1,
-      filterType: 'bandpass',
-      filterFreq: 2400,
-    });
-    scheduleTone(graph, graph.sfxGain, {
-      freq: 1480,
-      endFreq: 1108.73,
-      startOffset: 0.05,
-      duration: 0.1,
-      type: 'triangle',
-      gain: 0.12,
-    });
-  } else {
+    }
+  } else if (!tryPlayDropInSfx(graph, 'enchant_none')) {
     scheduleTone(graph, graph.sfxGain, {
       freq: 420,
       endFreq: 290,
@@ -3690,7 +4114,10 @@ export function playSkillFeedback(skillIdOrOptions = null, opts = {}) {
   const graph = getSfxGraph();
 
   if (skillId === SKILL_TACTICAL_SURGE) {
-    if (graph) {
+    const surgeKeys = didInterrupt
+      ? ['skill_tactical_surge_interrupt', 'skill_tactical_surge']
+      : 'skill_tactical_surge';
+    if (graph && !tryPlayDropInSfx(graph, surgeKeys)) {
       // Punchy kinetic pulse + crisp cyan-white shockwave snap
       scheduleTone(graph, graph.sfxGain, {
         freq: 210,
@@ -3726,7 +4153,7 @@ export function playSkillFeedback(skillIdOrOptions = null, opts = {}) {
   }
 
   if (skillId === SKILL_BLOOD_PACT) {
-    if (graph) {
+    if (graph && !tryPlayDropInSfx(graph, 'skill_blood_pact')) {
       // Deep double heartbeat pulse + velvety rising ruby harmonic shimmer
       scheduleTone(graph, graph.sfxGain, {
         freq: 112,
@@ -3771,7 +4198,7 @@ export function playSkillFeedback(skillIdOrOptions = null, opts = {}) {
   }
 
   if (skillId === SKILL_NO_MERCY) {
-    if (graph) {
+    if (graph && !tryPlayDropInSfx(graph, 'skill_no_mercy')) {
       // Aggressive fiery detuned sawtooth power-fifth roar + blazing crackle sweep
       scheduleTone(graph, graph.sfxGain, {
         freq: 220,
@@ -3819,7 +4246,7 @@ export function playSkillFeedback(skillIdOrOptions = null, opts = {}) {
     return;
   }
 
-  if (graph) {
+  if (graph && !tryPlayDropInSfx(graph, 'skill_cast')) {
     scheduleTone(graph, graph.sfxGain, {
       freq: 440,
       endFreq: 880,
@@ -3831,11 +4258,21 @@ export function playSkillFeedback(skillIdOrOptions = null, opts = {}) {
   vibrate([16, 16]);
 }
 
+const LOOT_RARITY_SFX_KEYS = Object.freeze({
+  common: 'loot_drop_common',
+  uncommon: 'loot_drop_uncommon',
+  rare: 'loot_drop_rare',
+  epic: 'loot_drop_epic',
+  legendary: 'loot_drop_legendary',
+  perfectLegendary: 'loot_drop_perfect_legendary',
+});
+
 /* Loot Drop: ascending pitch & harmonic richness by item rarity */
 export function playLootDropFeedback(rarity = 'common') {
   const profile = LOOT_RARITY_PROFILES[rarity] || LOOT_RARITY_PROFILES.common;
+  const sfxKey = LOOT_RARITY_SFX_KEYS[rarity] || LOOT_RARITY_SFX_KEYS.common;
   const graph = getSfxGraph();
-  if (graph) {
+  if (graph && !tryPlayDropInSfx(graph, sfxKey)) {
     profile.notes.forEach((freq, idx) => {
       const startOffset = idx * profile.stepSec;
       scheduleTone(graph, graph.sfxGain, {
@@ -3872,7 +4309,7 @@ export function playLootDropFeedback(rarity = 'common') {
 export function playComboMilestoneFeedback(milestone) {
   const graph = getSfxGraph();
   if (milestone >= 50) {
-    if (graph) {
+    if (graph && !tryPlayDropInSfx(graph, 'combo_milestone_50')) {
       [783.99, 1174.66, 1567.98, 1975.53].forEach((freq, idx) => {
         scheduleTone(graph, graph.sfxGain, {
           freq,
@@ -3892,7 +4329,7 @@ export function playComboMilestoneFeedback(milestone) {
     }
     vibrate([16, 18, 22, 18, 28]);
   } else if (milestone >= 25) {
-    if (graph) {
+    if (graph && !tryPlayDropInSfx(graph, 'combo_milestone_25')) {
       [659.25, 987.77, 1318.51].forEach((freq, idx) => {
         scheduleTone(graph, graph.sfxGain, {
           freq,
@@ -3905,7 +4342,7 @@ export function playComboMilestoneFeedback(milestone) {
     }
     vibrate([14, 16, 22]);
   } else if (milestone >= 15) {
-    if (graph) {
+    if (graph && !tryPlayDropInSfx(graph, 'combo_milestone_15')) {
       [587.33, 880].forEach((freq, idx) => {
         scheduleTone(graph, graph.sfxGain, {
           freq,
@@ -3924,7 +4361,7 @@ export function playComboMilestoneFeedback(milestone) {
 export function playRunOutcomeFeedback(outcome) {
   if (
     activeTrackId
-    && activeTrackId !== CITY_ID
+    && !isAmbientTrackId(activeTrackId)
     && (
       outcome === RUN_OUTCOMES.VICTORY
       || outcome === RUN_OUTCOMES.DEFEAT
@@ -3945,7 +4382,7 @@ export function playRunOutcomeFeedback(outcome) {
 
   const graph = getSfxGraph();
   if (outcome === RUN_OUTCOMES.VICTORY) {
-    if (graph) {
+    if (graph && !tryPlayDropInSfx(graph, 'run_victory')) {
       [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
         scheduleTone(graph, graph.sfxGain, {
           freq,
@@ -3965,7 +4402,7 @@ export function playRunOutcomeFeedback(outcome) {
     }
     vibrate([20, 22, 20, 22, 42]);
   } else if (outcome === RUN_OUTCOMES.DEFEAT) {
-    if (graph) {
+    if (graph && !tryPlayDropInSfx(graph, 'run_defeat')) {
       [392, 349.23, 311.13, 261.63].forEach((freq, idx) => {
         scheduleTone(graph, graph.sfxGain, {
           freq,
@@ -3988,7 +4425,7 @@ export function playRunOutcomeFeedback(outcome) {
     }
     vibrate([38, 30, 50]);
   } else if (outcome === RUN_OUTCOMES.RETREAT) {
-    if (graph) {
+    if (graph && !tryPlayDropInSfx(graph, 'run_retreat')) {
       [440, 523.25, 392].forEach((freq, idx) => {
         scheduleTone(graph, graph.sfxGain, {
           freq,
@@ -4006,7 +4443,7 @@ export function playRunOutcomeFeedback(outcome) {
 /* Level-Up fanfare & Stat Upgrade confirmation */
 export function playLevelUpFeedback() {
   const graph = getSfxGraph();
-  if (graph) {
+  if (graph && !tryPlayDropInSfx(graph, 'level_up')) {
     [523.25, 659.25, 783.99, 1046.5, 1318.51].forEach((freq, idx) => {
       scheduleTone(graph, graph.sfxGain, {
         freq,
@@ -4026,7 +4463,7 @@ export function playUpgradeConfirmFeedback({ tier = null, isEmpowered = false, i
   const isThreeX = !isFiveX && (tier === 'pity' || Boolean(isEmpowered));
 
   if (isFiveX) {
-    if (graph) {
+    if (graph && !tryPlayDropInSfx(graph, 'upgrade_pick_jackpot')) {
       // Brighter radiant mythic ascending chime + sparkling overtone for 5x Jackpot pick
       const notes = [659.25, 880, 1108.73, 1318.51, 1760, 2217.46];
       notes.forEach((freq, idx) => {
@@ -4059,7 +4496,7 @@ export function playUpgradeConfirmFeedback({ tier = null, isEmpowered = false, i
   }
 
   if (isThreeX) {
-    if (graph) {
+    if (graph && !tryPlayDropInSfx(graph, 'upgrade_pick_pity')) {
       // Richer golden ascending major-9th arpeggio + harmonic shimmer for 3x Empowered pick
       const notes = [587.33, 739.99, 880, 1174.66, 1479.98];
       notes.forEach((freq, idx) => {
@@ -4092,7 +4529,7 @@ export function playUpgradeConfirmFeedback({ tier = null, isEmpowered = false, i
     return;
   }
 
-  if (graph) {
+  if (graph && !tryPlayDropInSfx(graph, 'upgrade_pick_standard')) {
     scheduleTone(graph, graph.sfxGain, {
       freq: 587.33,
       endFreq: 739.99,
@@ -4116,7 +4553,7 @@ export function playUpgradeConfirmFeedback({ tier = null, isEmpowered = false, i
 /* Mini-Boss Breather Heal: gentle emerald restorative triad + victory shimmer */
 export function playMiniBossHealFeedback() {
   const graph = getSfxGraph();
-  if (graph) {
+  if (graph && !tryPlayDropInSfx(graph, 'miniboss_heal')) {
     const notes = [440, 554.37, 659.25, 880];
     notes.forEach((freq, idx) => {
       scheduleTone(graph, graph.sfxGain, {
@@ -4141,7 +4578,7 @@ export function playMiniBossHealFeedback() {
 /* Level-Up Reroll: crisp 3-beat card-shuffle / dice-tumble tactile cue */
 export function playUpgradeRerollFeedback() {
   const graph = getSfxGraph();
-  if (graph) {
+  if (graph && !tryPlayDropInSfx(graph, 'upgrade_reroll')) {
     const shuffleFreqs = [440, 554.37, 659.25];
     shuffleFreqs.forEach((freq, idx) => {
       const startOffset = idx * 0.036;
@@ -4180,29 +4617,31 @@ export function playLowHpPulse(nowMs = Date.now()) {
   if (!graph) return false;
 
   lastLowHpPulseAt = nowMs;
-  // Lub-dub soft low-end heartbeat
-  scheduleTone(graph, graph.sfxGain, {
-    freq: 64,
-    endFreq: 42,
-    startOffset: 0,
-    duration: 0.12,
-    type: 'sine',
-    gain: 0.17,
-    attack: 0.012,
-    filterType: 'lowpass',
-    filterFreq: 180,
-  });
-  scheduleTone(graph, graph.sfxGain, {
-    freq: 56,
-    endFreq: 38,
-    startOffset: 0.17,
-    duration: 0.11,
-    type: 'sine',
-    gain: 0.12,
-    attack: 0.012,
-    filterType: 'lowpass',
-    filterFreq: 170,
-  });
+  if (!tryPlayDropInSfx(graph, 'low_hp_heartbeat')) {
+    // Lub-dub soft low-end heartbeat
+    scheduleTone(graph, graph.sfxGain, {
+      freq: 64,
+      endFreq: 42,
+      startOffset: 0,
+      duration: 0.12,
+      type: 'sine',
+      gain: 0.17,
+      attack: 0.012,
+      filterType: 'lowpass',
+      filterFreq: 180,
+    });
+    scheduleTone(graph, graph.sfxGain, {
+      freq: 56,
+      endFreq: 38,
+      startOffset: 0.17,
+      duration: 0.11,
+      type: 'sine',
+      gain: 0.12,
+      attack: 0.012,
+      filterType: 'lowpass',
+      filterFreq: 170,
+    });
+  }
   vibrate([10, 85, 8]);
   return true;
 }
@@ -4225,7 +4664,7 @@ export function playChestTapFeedback(rarity = 'common', tapIndex = 1, requiredTa
   const pitch = baseFreq * (1 + ratio * 0.45);
 
   const graph = getSfxGraph();
-  if (graph) {
+  if (graph && !tryPlayDropInSfx(graph, 'chest_tap', { playbackRate: 0.94 + ratio * 0.22 })) {
     // Tactile wood/iron latch knock
     scheduleNoise(graph, graph.sfxGain, {
       duration: 0.045,
@@ -4258,7 +4697,8 @@ export function playChestTapFeedback(rarity = 'common', tapIndex = 1, requiredTa
 /* Boss / Mini-Boss arena entrance impact cue */
 export function playBossEntryFeedback(isActBoss = true) {
   const graph = getSfxGraph();
-  if (graph) {
+  const bossKey = isActBoss ? 'boss_entry_act' : 'boss_entry_miniboss';
+  if (graph && !tryPlayDropInSfx(graph, bossKey)) {
     scheduleTone(graph, graph.sfxGain, {
       freq: isActBoss ? 92 : 112,
       endFreq: isActBoss ? 36 : 48,
@@ -4284,8 +4724,11 @@ export function playBossEntryFeedback(isActBoss = true) {
 /* Same-Slot Reforge: crisp metallic anvil ring + spark hiss (+ rising triad on rarity promotion, radiant shimmer on Perfect upgrade) */
 export function playReforgeFeedback({ upgradedToPerfect = false, upgradedRarity = false } = {}) {
   const isRarityPromotion = Boolean(upgradedRarity && !upgradedToPerfect);
+  const reforgeKey = upgradedToPerfect
+    ? 'reforge_perfect'
+    : (isRarityPromotion ? 'reforge_rarity_up' : 'reforge_standard');
   const graph = getSfxGraph();
-  if (graph) {
+  if (graph && !tryPlayDropInSfx(graph, reforgeKey)) {
     // Metallic anvil strike fundamental + inharmonic steel overtone
     scheduleTone(graph, graph.sfxGain, {
       freq: 220,
@@ -4385,8 +4828,11 @@ export function playSalvageEssenceFeedback(essenceGained = 1, essenceType = 'leg
   if (amount <= 0) return;
   const isNormal = essenceType === 'normal';
   const isHighYield = amount >= 3;
+  const salvageKeys = isNormal
+    ? 'salvage_essence_normal'
+    : (isHighYield ? ['salvage_essence_perfect', 'salvage_essence_legendary'] : 'salvage_essence_legendary');
   const graph = getSfxGraph();
-  if (graph) {
+  if (graph && !tryPlayDropInSfx(graph, salvageKeys)) {
     const notes = isNormal
       ? (isHighYield ? [523.25, 659.25, 1046.5] : [523.25, 783.99])
       : (isHighYield ? [659.25, 880, 1318.51] : [587.33, 880]);

@@ -2,7 +2,10 @@
  * Uses Vite URL-only globbing so audio bytes stay as standalone streamed assets
  * instead of being inlined into the JavaScript bundle. */
 
+export const TITLE_MUSIC_ID = 'title';
+
 export const MUSIC_LOCATION_IDS = Object.freeze([
+  TITLE_MUSIC_ID,
   'city',
   'act1',
   'act2',
@@ -14,7 +17,7 @@ export const MUSIC_LOCATION_IDS = Object.freeze([
   'act8',
 ]);
 
-export const MUSIC_FILENAME_REGEX = /^(city|act[1-8])(?:[_-].+)?\.(mp3|m4a|ogg|opus|wav)$/i;
+export const MUSIC_FILENAME_REGEX = /^(title|city|act[1-8])(?:[_-].+)?\.(mp3|m4a|ogg|opus|wav)$/i;
 
 const EMPTY_TRACK_LIST = Object.freeze([]);
 

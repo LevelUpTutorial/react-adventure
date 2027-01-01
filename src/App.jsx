@@ -10,8 +10,8 @@ import {
   isHardcoreMode,
   normalizeGameMode,
 } from './data/constants.js';
-import { getHeroNeutralImage, img } from './assets/index.js';
-import { unlockAudio } from './engine/audio.js';
+import { TITLE_MUSIC_ID, getHeroNeutralImage, img } from './assets/index.js';
+import { stopMusic, unlockAudio, updateMusicContext } from './engine/audio.js';
 import { isSaveLoadable, loadAllSaveSlots } from './engine/storage.js';
 import GameShell from './components/GameShell.jsx';
 import {
@@ -57,6 +57,36 @@ export default function App() {
 
   useEffect(() => {
     refreshSaves();
+  }, []);
+
+  /* Play drop-in Title Screen music (if 1+ title_* files exist and !musicMuted)
+   * with a one-time pointer/key gesture unlock listener for mobile autoplay policies.
+   * Transitioning to inGame intentionally preserves active decks so City/Act crossfades smoothly. */
+  useEffect(() => {
+    if (inGame) return undefined;
+
+    updateMusicContext({ locationId: TITLE_MUSIC_ID });
+
+    let gestureHandled = false;
+    const handleFirstGesture = () => {
+      if (gestureHandled) return;
+      gestureHandled = true;
+      window.removeEventListener('pointerdown', handleFirstGesture);
+      window.removeEventListener('keydown', handleFirstGesture);
+      unlockAudio();
+    };
+
+    window.addEventListener('pointerdown', handleFirstGesture, { passive: true });
+    window.addEventListener('keydown', handleFirstGesture);
+
+    return () => {
+      window.removeEventListener('pointerdown', handleFirstGesture);
+      window.removeEventListener('keydown', handleFirstGesture);
+    };
+  }, [inGame]);
+
+  useEffect(() => () => {
+    stopMusic();
   }, []);
 
   useEffect(() => {
