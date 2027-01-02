@@ -10,7 +10,7 @@ import {
 } from '@/data/constants.js';
 import { ID_FIRE, ID_ICE, ID_LIGHTNING, ID_NONE } from '@/data/enchantments.js';
 import { AFFIX_COMBO_LIGHTNING, AFFIX_PERFECT_SHIELD } from '@/data/affixes.js';
-import { createInitialGameState } from '@/engine/gameStateFactory.js';
+import { computeHeroStats, createInitialGameState } from '@/engine/gameStateFactory.js';
 import { createChestRevealState } from '@/engine/chestReveal.js';
 import { equipItemOnHero } from '@/engine/loot.js';
 import {
@@ -634,5 +634,26 @@ describe('storage', () => {
     });
     assertNoNonSerializableArtifacts(migrated);
     expect(JSON.parse(JSON.stringify(migrated))).toEqual(migrated);
+  });
+
+  it('hydrates existing v3 Duelist saves seamlessly with updated 277 base HP and 230ms Parry without wiping save compatibility', () => {
+    const legacyDuelistSave = {
+      ...createInitialGameState('Lyra', GENDER_FEMALE, 'act5'),
+      compatability: SAVE_COMPATIBILITY,
+      hero: {
+        ...createInitialGameState('Lyra', GENDER_FEMALE, 'act5').hero,
+        health: 264,
+        attack_cooldown: 1260,
+      },
+    };
+    saveGameState(legacyDuelistSave);
+
+    const loaded = loadGameState(GENDER_FEMALE);
+    expect(loaded.compatability).toBe(SAVE_COMPATIBILITY);
+    expect(loaded.hero.health).toBe(264);
+    const stats = computeHeroStats(loaded.hero);
+    expect(stats.health_full).toBe(277);
+    expect(stats.parry_window_ms).toBe(230);
+    assertNoNonSerializableArtifacts(loaded);
   });
 });

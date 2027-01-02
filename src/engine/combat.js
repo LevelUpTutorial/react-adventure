@@ -1490,7 +1490,7 @@ export function resolveHeroStrike(state, { timingTier, isHeavy = false }) {
     }
   }
 
-  // Blood Pact active buff: +0.5% Lifesteal on hero direct strike damage; overheal converts to Shield (clamped to shield_max)
+  // Blood Pact active buff: +1% Lifesteal on hero direct strike damage; overheal converts to Shield (clamped to shield_max)
   let bloodPactHpHealed = 0;
   let bloodPactShieldGained = 0;
   if (bloodPactActive) {
@@ -1793,7 +1793,7 @@ export function resolveHeroParry(state, { inWindow }) {
 
 /* Reworked Combo-Spending Skills:
  * - TACTICAL_SURGE (5x, 5s CD): Interrupts active Caster Hex (channel + timing bar), Heavy Slam, & Counter-Stance.
- * - BLOOD_PACT (15x, 20s active): +0.5% Lifesteal (overheal -> Shield) & +5% Attack Speed.
+ * - BLOOD_PACT (15x, 20s active): +1% Lifesteal (overheal -> Shield) & +5% Attack Speed.
  * - NO_MERCY (15x, 20s active): +10% Damage Dealt & +10% Damage Taken.
  * Different skills may run in parallel; activating while active or on cooldown is strictly blocked. */
 export function resolveHeroSkill(state, skillId) {

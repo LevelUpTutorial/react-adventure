@@ -59,6 +59,18 @@ export const ENEMY_DURABILITY_MULT = Object.freeze({
   ACT_BOSS: 1.5,
 });
 
+/* Progressive Act durability multipliers applied once to Enemy HP & Armored Shield (Acts 1–4 unchanged) */
+export const ACT_DURABILITY_MULT = Object.freeze({
+  act1: 1,
+  act2: 1,
+  act3: 1,
+  act4: 1,
+  act5: 1.2,
+  act6: 1.5,
+  act7: 1.85,
+  act8: 2.25,
+});
+
 /* Mini-Boss Breather Heal restored immediately on Mini-Boss defeat */
 export const MINI_BOSS_HEAL_PCT = 0.4;
 
@@ -157,9 +169,9 @@ export const HERO_ARCHETYPES = {
     roleTag: 'Striker',
     mechanicId: 'double_beat',
     summary: 'Double-Beat Follow-Up · Fast Tempo · Precision',
-    base_health: 264,
+    base_health: 277,
     attack_speed: 1260,
-    parry_window_ms: 215,
+    parry_window_ms: 230,
     parry_shield_flat: 0,
     parry_shield_pct: 0,
     evade_chance: 12,

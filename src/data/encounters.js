@@ -5,6 +5,8 @@
  * Acts 6–7: 25 encounters (Mini-Boss 13/25, Act Boss 25/25).
  * Act 8: 30 encounters (Mini-Boss 15/30, Act Boss 30/30). */
 
+import { ACT_DURABILITY_MULT } from './constants.js';
+
 export const STORY_WEIGHT = 5;
 export const GAUNTLET_TOTAL_ENCOUNTERS = 10;
 export const GAUNTLET_MINIBOSS_INDEX = 5;
@@ -15,48 +17,56 @@ export const ACT_GAUNTLET_META = Object.freeze({
     miniBossIndex: Math.ceil(10 / 2),
     miniBossEnemyId: 'A1B1_THE_CORRUPTED_CHIEFTAIN',
     bossEnemyId: 'A1B2_THE_CULT_INFILTRATOR',
+    durabilityMult: ACT_DURABILITY_MULT.act1,
   }),
   act2: Object.freeze({
     total: 15,
     miniBossIndex: Math.ceil(15 / 2),
     miniBossEnemyId: 'A2B1_THE_SCORCHSCALE_BEHEMOTH',
     bossEnemyId: 'A2B2_THE_ASHBINDER_PRIESTESS',
+    durabilityMult: ACT_DURABILITY_MULT.act2,
   }),
   act3: Object.freeze({
     total: 15,
     miniBossIndex: Math.ceil(15 / 2),
     miniBossEnemyId: 'A3B1_FROSTCLAW_ALPHA',
     bossEnemyId: 'A3B2_THE_BOUND_MONK',
+    durabilityMult: ACT_DURABILITY_MULT.act3,
   }),
   act4: Object.freeze({
     total: 20,
     miniBossIndex: Math.ceil(20 / 2),
     miniBossEnemyId: 'A4B1_THE_WHISPERING_ELDERTREE',
     bossEnemyId: 'A4B2_KAELITHS_NIGHTMARE',
+    durabilityMult: ACT_DURABILITY_MULT.act4,
   }),
   act5: Object.freeze({
     total: 20,
     miniBossIndex: Math.ceil(20 / 2),
     miniBossEnemyId: 'A5B1_THE_OBSIDIAN_MAW',
     bossEnemyId: 'A5B2_THE_KEEPER_OF_THE_ABYSS',
+    durabilityMult: ACT_DURABILITY_MULT.act5,
   }),
   act6: Object.freeze({
     total: 25,
     miniBossIndex: Math.ceil(25 / 2),
     miniBossEnemyId: 'A6B1_THE_SHARDBOUND_ORACLE',
     bossEnemyId: 'A6B2_THE_TYRANT_KING',
+    durabilityMult: ACT_DURABILITY_MULT.act6,
   }),
   act7: Object.freeze({
     total: 25,
     miniBossIndex: Math.ceil(25 / 2),
     miniBossEnemyId: 'A7B1_THE_STEPPE_TITAN',
     bossEnemyId: 'A7B2_THE_SHROUDBOUND_HIGH_PRIEST',
+    durabilityMult: ACT_DURABILITY_MULT.act7,
   }),
   act8: Object.freeze({
     total: 30,
     miniBossIndex: Math.ceil(30 / 2),
     miniBossEnemyId: 'A8B1_THE_RIFTBORN_DEVOURER',
     bossEnemyId: 'A8B2_THE_ECLIPSE_AVATAR',
+    durabilityMult: ACT_DURABILITY_MULT.act8,
   }),
 });
 
@@ -82,12 +92,18 @@ export function getEnemyTier(enemyId) {
   return 'regular';
 }
 
+export function getActDurabilityMult(actId) {
+  const mult = actId ? ACT_DURABILITY_MULT[actId] : undefined;
+  return typeof mult === 'number' && Number.isFinite(mult) && mult > 0 ? mult : 1;
+}
+
 export function getActGauntletMeta(actId) {
   return ACT_GAUNTLET_META[actId] || {
     total: GAUNTLET_TOTAL_ENCOUNTERS,
     miniBossIndex: GAUNTLET_MINIBOSS_INDEX,
     miniBossEnemyId: null,
     bossEnemyId: null,
+    durabilityMult: 1,
   };
 }
 
@@ -258,3 +274,25 @@ export const ACT_ENCOUNTERS = {
     ],
   },
 };
+
+const ENEMY_ACT_ID_MAP = (() => {
+  const map = new Map();
+  for (const [actId, meta] of Object.entries(ACT_GAUNTLET_META)) {
+    if (meta.miniBossEnemyId) map.set(meta.miniBossEnemyId, actId);
+    if (meta.bossEnemyId) map.set(meta.bossEnemyId, actId);
+  }
+  for (const [actId, tables] of Object.entries(ACT_ENCOUNTERS)) {
+    for (const phase of [tables.phase1, tables.phase2]) {
+      for (const entry of phase || []) {
+        if (entry.category === 'combat' && entry.enemyId && !map.has(entry.enemyId)) {
+          map.set(entry.enemyId, actId);
+        }
+      }
+    }
+  }
+  return map;
+})();
+
+export function getEnemyActId(enemyId) {
+  return enemyId ? (ENEMY_ACT_ID_MAP.get(enemyId) || null) : null;
+}

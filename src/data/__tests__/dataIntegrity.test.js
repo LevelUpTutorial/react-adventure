@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
+  ACT_DURABILITY_MULT,
   AFFIX_CAPS,
   GENDER_FEMALE,
   GENDER_MALE,
@@ -47,7 +48,13 @@ import {
   ENEMY_ARCHETYPE_META,
   getEnemyArchetype,
 } from '@/data/enemyArchetypes.js';
-import { ACT_ENCOUNTERS, ACT_GAUNTLET_META, getActGauntletMeta } from '@/data/encounters.js';
+import {
+  ACT_ENCOUNTERS,
+  ACT_GAUNTLET_META,
+  getActDurabilityMult,
+  getActGauntletMeta,
+  getEnemyActId,
+} from '@/data/encounters.js';
 import {
   AMULET_STAT_RANGES,
   ARMOR_STAT_RANGES,
@@ -395,10 +402,11 @@ describe('src/data helpers', () => {
       comboCost: 15,
       cooldownMs: 0,
       durationMs: 20000,
-      lifestealRatio: 0.005,
-      lifestealPct: 0.5,
+      lifestealRatio: 0.01,
+      lifestealPct: 1,
       attackSpeedBonusPct: 5,
     });
+    expect(SKILLS[SKILL_BLOOD_PACT].baseDesc).toContain('+1% Lifesteal');
     expect(SKILLS[SKILL_NO_MERCY]).toMatchObject({
       comboCost: 15,
       cooldownMs: 0,
@@ -502,6 +510,7 @@ describe('cross-module data integrity', () => {
       miniBossIndex: 5,
       miniBossEnemyId: null,
       bossEnemyId: null,
+      durabilityMult: 1,
     });
 
     // Initial tutorial queue story references
@@ -580,7 +589,7 @@ describe('cross-module data integrity', () => {
     }
   });
 
-  it('validates tightened Vanguard/Duelist timing, HP scaling, and safe MIN_PARRY_WINDOW_MS floor', () => {
+  it('validates Vanguard/Duelist timing, Duelist early-game cushion (+5% HP, 230ms Parry), and safe MIN_PARRY_WINDOW_MS floor', () => {
     expect(MAX_HEALTH_INCREMENT).toBe(80);
     expect(HERO_ARCHETYPES[GENDER_MALE]).toMatchObject({
       base_health: 416,
@@ -588,13 +597,44 @@ describe('cross-module data integrity', () => {
       parry_window_ms: 265,
     });
     expect(HERO_ARCHETYPES[GENDER_FEMALE]).toMatchObject({
-      base_health: 264,
+      base_health: 277,
       attack_speed: 1260,
-      parry_window_ms: 215,
+      parry_window_ms: 230,
     });
     expect(TIMING.HEAVY_CHARGE_MS).toBe(240);
     expect(TIMING.MIN_PARRY_WINDOW_MS).toBe(130);
     expect(TIMING.MIN_PARRY_WINDOW_MS).toBeGreaterThanOrEqual(125);
     expect(TIMING.MIN_PARRY_WINDOW_MS).toBeLessThanOrEqual(135);
+  });
+
+  it('validates ACT_DURABILITY_MULT progression (Acts 1–4 1.00x, Acts 5–8 1.20x/1.50x/1.85x/2.25x) and full enemy-to-Act mapping', () => {
+    expect(ACT_DURABILITY_MULT).toEqual({
+      act1: 1,
+      act2: 1,
+      act3: 1,
+      act4: 1,
+      act5: 1.2,
+      act6: 1.5,
+      act7: 1.85,
+      act8: 2.25,
+    });
+    for (const [actId, mult] of Object.entries(ACT_DURABILITY_MULT)) {
+      expect(getActDurabilityMult(actId)).toBe(mult);
+      expect(ACT_GAUNTLET_META[actId].durabilityMult).toBe(mult);
+    }
+    expect(getActDurabilityMult('unknown')).toBe(1);
+    expect(getActDurabilityMult(null)).toBe(1);
+
+    // Every non-placeholder enemy template maps deterministically to an Act 1–8
+    for (const enemy of Object.values(ENEMIES)) {
+      const actId = getEnemyActId(enemy.id);
+      if (enemy.id === 'PLACEHOLDER') {
+        expect(actId).toBeNull();
+      } else {
+        expect(actId, `Missing Act mapping for ${enemy.id}`).toMatch(/^act[1-8]$/);
+      }
+    }
+    expect(getEnemyActId('UNKNOWN_ENEMY')).toBeNull();
+    expect(getEnemyActId(null)).toBeNull();
   });
 });

@@ -162,6 +162,7 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
 
     const duelist = findItem(tabs, 'class-duelist').summary;
     expect(duelist).toContain(`${HERO_ARCHETYPES[GENDER_FEMALE].base_health} HP`);
+    expect(duelist).toContain(`${HERO_ARCHETYPES[GENDER_FEMALE].parry_window_ms}ms Parry`);
     expect(duelist).toContain(`${TIMING.FOLLOWUP_DURATION_MS}ms`);
 
     const swap = findItem(tabs, 'enchant-swap').summary;
@@ -202,7 +203,7 @@ describe('mechanicsGuide (src/data/mechanicsGuide.js)', () => {
       expect(skills).toContain(`${skill.name} (${skill.comboCost}x)`);
     }
     expect(skills).toContain('5s CD');
-    expect(skills).toContain('+0.5% Lifesteal');
+    expect(skills).toContain('+1% Lifesteal');
     expect(skills).toContain('+5% Speed (20s)');
     expect(skills).toContain('+10% DMG dealt/+10% taken (20s)');
 

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
+  ACT_DURABILITY_MULT,
   CAUSE_OF_DEATH,
   ENEMY_DURABILITY_MULT,
   ENEMY_XP_REWARD_MULT,
@@ -28,7 +29,13 @@ import {
 import { ID_FIRE, ID_ICE, ID_NONE } from '@/data/enchantments.js';
 import { ENEMIES } from '@/data/enemies.js';
 import { ARCHETYPE_ARMORED, ARCHETYPE_FLURRY, ENEMY_ARCHETYPE_TIMING } from '@/data/enemyArchetypes.js';
-import { ACT_ENCOUNTERS, ACT_GAUNTLET_META, GAUNTLET_TOTAL_ENCOUNTERS } from '@/data/encounters.js';
+import {
+  ACT_ENCOUNTERS,
+  ACT_GAUNTLET_META,
+  GAUNTLET_TOTAL_ENCOUNTERS,
+  getActDurabilityMult,
+  getEnemyActId,
+} from '@/data/encounters.js';
 import { CITY_ID } from '@/data/locations.js';
 import { computeHeroStats, createInitialGameState } from '@/engine/gameStateFactory.js';
 import {
@@ -655,13 +662,14 @@ describe('createActiveEnemy', () => {
     expect(sentinel.xp_reward).toBe(Math.round(sentTemplate.xp_reward * 0.5)); // 260 -> 130
     expect(sentinel.shield_full).toBe(Math.round(2040 * ENEMY_ARCHETYPE_TIMING.ARMOR_SHIELD_HP_RATIO)); // 857 (1.20x of 714)
 
-    // Every Mini-Boss across Acts 1–8: exact 0.70x XP and exact 1.50x HP/Shield (NOT compounded 1.80x)
-    for (const meta of Object.values(ACT_GAUNTLET_META)) {
+    // Every Mini-Boss and Act Boss across Acts 1–8: exact 0.70x/0.90x XP and exact 1.50x * ACT_DURABILITY_MULT HP/Shield (no double-multiplication)
+    for (const [actId, meta] of Object.entries(ACT_GAUNTLET_META)) {
+      const actMult = getActDurabilityMult(actId);
       const miniTpl = ENEMIES[meta.miniBossEnemyId];
       const mini = createActiveEnemy(meta.miniBossEnemyId);
       expect(getEnemyTier(meta.miniBossEnemyId)).toBe('miniBoss');
-      expect(mini.health).toBe(Math.round(miniTpl.health * 1.5));
-      expect(mini.health).not.toBe(Math.round(miniTpl.health * 1.8));
+      expect(mini.health).toBe(Math.round(miniTpl.health * 1.5 * actMult));
+      expect(mini.health).not.toBe(Math.round(miniTpl.health * 1.8 * actMult));
       expect(mini.xp_reward).toBe(Math.round(miniTpl.xp_reward * 0.7));
       if (mini.archetype === ARCHETYPE_ARMORED) {
         expect(mini.shield_full).toBe(
@@ -672,14 +680,103 @@ describe('createActiveEnemy', () => {
       const bossTpl = ENEMIES[meta.bossEnemyId];
       const boss = createActiveEnemy(meta.bossEnemyId);
       expect(getEnemyTier(meta.bossEnemyId)).toBe('actBoss');
-      expect(boss.health).toBe(Math.round(bossTpl.health * 1.5));
-      expect(boss.health).not.toBe(Math.round(bossTpl.health * 1.8));
+      expect(boss.health).toBe(Math.round(bossTpl.health * 1.5 * actMult));
+      expect(boss.health).not.toBe(Math.round(bossTpl.health * 1.8 * actMult));
       expect(boss.xp_reward).toBe(Math.round(bossTpl.xp_reward * 0.9));
       if (boss.archetype === ARCHETYPE_ARMORED) {
         expect(boss.shield_full).toBe(
           Math.max(20, Math.round(boss.health * ENEMY_ARCHETYPE_TIMING.ARMOR_SHIELD_HP_RATIO)),
         );
       }
+    }
+  });
+
+  it('keeps Acts 1–4 enemy HP/Shield unchanged (1.00x) and scales Acts 5–8 progressively (1.20x/1.50x/1.85x/2.25x) once across regular, Mini-Boss, and Act Boss encounters', () => {
+    Math.random.mockReturnValue(0.0); // level variance roll = 0 -> baseline template level
+
+    // Acts 1–4 regular armored enemies: strictly 1.00x Act mult (1.20x regular tier only)
+    const acts1To4RegularArmored = [
+      { actId: 'act1', id: 'WILD_BOAR' },
+      { actId: 'act2', id: 'FRAGMENTED_SENTINEL' },
+      { actId: 'act3', id: 'ICEBOUND_CONSTRUCT' },
+      { actId: 'act4', id: 'ECHOED_GUARDIAN' },
+    ];
+    for (const { actId, id } of acts1To4RegularArmored) {
+      expect(getEnemyActId(id)).toBe(actId);
+      expect(ACT_DURABILITY_MULT[actId]).toBe(1);
+      const tpl = ENEMIES[id];
+      const baselineHp = Math.max(5, Math.round(tpl.health / 5) * 5);
+      const spawned = createActiveEnemy(id);
+      const expectedHp = Math.round(baselineHp * ENEMY_DURABILITY_MULT.REGULAR);
+      expect(spawned.health).toBe(expectedHp);
+      expect(spawned.health_full).toBe(expectedHp);
+      if (spawned.archetype === ARCHETYPE_ARMORED) {
+        const expectedShield = Math.max(20, Math.round(expectedHp * ENEMY_ARCHETYPE_TIMING.ARMOR_SHIELD_HP_RATIO));
+        expect(spawned.shield_full).toBe(expectedShield);
+      }
+    }
+
+    // Acts 5–8 progressive ramp: regular (armored), Mini-Boss, and Act Boss
+    const acts5To8Cases = [
+      {
+        actId: 'act5',
+        mult: 1.2,
+        regularArmoredId: 'ANCIENT_SENTINEL',
+        miniBossId: ACT_GAUNTLET_META.act5.miniBossEnemyId,
+        actBossId: ACT_GAUNTLET_META.act5.bossEnemyId,
+      },
+      {
+        actId: 'act6',
+        mult: 1.5,
+        regularArmoredId: 'SUNSTONE_CONSTRUCT',
+        miniBossId: ACT_GAUNTLET_META.act6.miniBossEnemyId,
+        actBossId: ACT_GAUNTLET_META.act6.bossEnemyId,
+      },
+      {
+        actId: 'act7',
+        mult: 1.85,
+        regularArmoredId: 'STEPPE_CRAWLER',
+        miniBossId: ACT_GAUNTLET_META.act7.miniBossEnemyId,
+        actBossId: ACT_GAUNTLET_META.act7.bossEnemyId,
+      },
+      {
+        actId: 'act8',
+        mult: 2.25,
+        regularArmoredId: 'COSMIC_SENTINEL',
+        miniBossId: ACT_GAUNTLET_META.act8.miniBossEnemyId,
+        actBossId: ACT_GAUNTLET_META.act8.bossEnemyId,
+      },
+    ];
+
+    for (const { actId, mult, regularArmoredId, miniBossId, actBossId } of acts5To8Cases) {
+      expect(ACT_DURABILITY_MULT[actId]).toBe(mult);
+
+      // Regular enemy (Armored): single application of REGULAR * actMult to HP; shield scales proportionally once
+      const regTpl = ENEMIES[regularArmoredId];
+      const regBaseHp = Math.max(5, Math.round(regTpl.health / 5) * 5);
+      const reg = createActiveEnemy(regularArmoredId);
+      const expectedRegHp = Math.round(regBaseHp * ENEMY_DURABILITY_MULT.REGULAR * mult);
+      expect(reg.health).toBe(expectedRegHp);
+      expect(reg.health_full).toBe(expectedRegHp);
+      expect(reg.archetype).toBe(ARCHETYPE_ARMORED);
+      const expectedRegShield = Math.max(20, Math.round(expectedRegHp * ENEMY_ARCHETYPE_TIMING.ARMOR_SHIELD_HP_RATIO));
+      expect(reg.shield_full).toBe(expectedRegShield);
+      // Guard against double-multiplying shield by actMult
+      expect(reg.shield_full).not.toBe(Math.round(expectedRegShield * mult));
+
+      // Mini-Boss: single application of MINI_BOSS (1.50x) * actMult
+      const miniTpl = ENEMIES[miniBossId];
+      const mini = createActiveEnemy(miniBossId);
+      const expectedMiniHp = Math.round(miniTpl.health * ENEMY_DURABILITY_MULT.MINI_BOSS * mult);
+      expect(mini.health).toBe(expectedMiniHp);
+      expect(mini.health).not.toBe(Math.round(expectedMiniHp * mult));
+
+      // Act Boss: single application of ACT_BOSS (1.50x) * actMult
+      const bossTpl = ENEMIES[actBossId];
+      const boss = createActiveEnemy(actBossId);
+      const expectedBossHp = Math.round(bossTpl.health * ENEMY_DURABILITY_MULT.ACT_BOSS * mult);
+      expect(boss.health).toBe(expectedBossHp);
+      expect(boss.health).not.toBe(Math.round(expectedBossHp * mult));
     }
   });
 

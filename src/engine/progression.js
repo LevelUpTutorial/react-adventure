@@ -50,7 +50,9 @@ import {
   GAUNTLET_MINIBOSS_INDEX,
   GAUNTLET_TOTAL_ENCOUNTERS,
   STORY_WEIGHT,
+  getActDurabilityMult,
   getActGauntletMeta,
+  getEnemyActId,
   getEnemyTier,
   isActBossEnemy,
   isMiniBossEnemy,
@@ -526,9 +528,10 @@ function scaleValue(baseValue, changePerLevel, targetLevel, baseLevel) {
 }
 
 /* Always clones from the frozen enemy template so static data can never drift.
- * Applies non-compounded tier multipliers:
+ * Applies non-compounded tier multipliers and progressive Act 5–8 durability scaling:
  * - XP: 0.50x Regular, 0.70x Mini-Boss, 0.90x Act Boss (keeping level XP thresholds unchanged).
- * - HP & Armored Shield: 1.20x Regular, 1.50x Mini-Boss & Act Boss (strictly non-compounded).
+ * - HP & Armored Shield: 1.20x Regular, 1.50x Mini-Boss & Act Boss, scaled once by ACT_DURABILITY_MULT
+ *   (Acts 1–4 1.00x, Act 5 1.20x, Act 6 1.50x, Act 7 1.85x, Act 8 2.25x).
  * Strips Vite-resolved `image` URLs so persisted combat state remains strictly serializable. */
 export function createActiveEnemy(enemyId, modifiers = null) {
   const template = ENEMIES[enemyId];
@@ -560,8 +563,9 @@ export function createActiveEnemy(enemyId, modifiers = null) {
   const durabilityMult = enemyTier === 'actBoss'
     ? ENEMY_DURABILITY_MULT.ACT_BOSS
     : (enemyTier === 'miniBoss' ? ENEMY_DURABILITY_MULT.MINI_BOSS : ENEMY_DURABILITY_MULT.REGULAR);
+  const actDurabilityMult = getActDurabilityMult(getEnemyActId(template.id));
 
-  health = Math.max(1, Math.round(health * durabilityMult));
+  health = Math.max(1, Math.round(health * durabilityMult * actDurabilityMult));
   const vitalityMult = modifiers ? getEnemyVitalityMult(modifiers) : 1;
   if (vitalityMult !== 1) {
     health = Math.max(1, Math.round(health * vitalityMult));

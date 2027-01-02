@@ -111,7 +111,7 @@ describe('createInitialGameState', () => {
 
     expect(state.hero.name).toBe('Lyra');
     expect(state.hero.gender).toBe(GENDER_FEMALE);
-    expect(state.hero.health).toBe(264);
+    expect(state.hero.health).toBe(277);
     expect(state.hero.attack_cooldown).toBe(1260);
     expect(state.hero.current_enchantment).toBe(ID_FIRE);
     expect(state.locationId).toBe('city');
@@ -225,22 +225,22 @@ describe('computeHeroStats', () => {
     expect(computeHeroStats({ ...hero, current_enchantment: ID_ICE }).good_zone_mult).toBe(1);
   });
 
-  it('computes base Duelist stats accurately with tightened timing and 1.6x HP', () => {
+  it('computes base Duelist stats accurately with early-game cushion (+5% HP and 230ms Parry)', () => {
     const { hero } = createInitialGameState('Lyra', GENDER_FEMALE);
     const stats = computeHeroStats(hero);
 
     expect(stats.mechanicId).toBe('double_beat');
     expect(stats.archetypeTitle).toBe('Duelist');
     expect(stats.roleTag).toBe('Striker');
-    expect(stats.health_full).toBe(264);
-    expect(stats.shield_max).toBe(172);
+    expect(stats.health_full).toBe(277);
+    expect(stats.shield_max).toBe(180); // round(277 * 0.65)
     expect(stats.parry_shield_gain).toBe(0);
     expect(stats.crit_chance).toBe(22);
     expect(stats.crit_overflow).toBe(0);
     expect(stats.crit_overflow_damage).toBe(0);
     expect(stats.crit_damage).toBe(140);
     expect(stats.evade_chance).toBe(12);
-    expect(stats.parry_window_ms).toBe(215);
+    expect(stats.parry_window_ms).toBe(230);
     expect(stats.attack_speed).toBe(1260);
   });
 
@@ -347,7 +347,7 @@ describe('computeHeroStats', () => {
     // Ice no longer grants passive evade or extra parry window
     const iceStats = computeHeroStats({ ...hero, current_enchantment: ID_ICE });
     expect(iceStats.evade_chance).toBe(12);
-    expect(iceStats.parry_window_ms).toBe(215);
+    expect(iceStats.parry_window_ms).toBe(230);
     expect(iceStats.attack_speed).toBe(1260);
     expect(iceStats.reflect_damage).toBe(0);
 
@@ -423,6 +423,6 @@ describe('computeHeroStats', () => {
       gender: GENDER_FEMALE,
     });
     expect(duelistStats.evade_chance).toBe(50);
-    expect(duelistStats.parry_window_ms).toBe(Math.round(215 + (50 - 12) * TIMING.PARRY_BONUS_PER_AGILITY));
+    expect(duelistStats.parry_window_ms).toBe(Math.round(230 + (50 - 12) * TIMING.PARRY_BONUS_PER_AGILITY));
   });
 });

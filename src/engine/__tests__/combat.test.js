@@ -256,10 +256,14 @@ describe('combo escalation & timing helpers', () => {
     expect(evaluateTiming(253, 1000, 0.3, { enchantmentId: ID_LIGHTNING })).toBe('good');
   });
 
-  it('clamps parry window relative to tightened Vanguard/Duelist stats, enemy speed, and MIN_PARRY_WINDOW_MS = 130', () => {
+  it('clamps parry window relative to Vanguard/Duelist stats, enemy speed, and MIN_PARRY_WINDOW_MS = 130', () => {
     expect(getParryWindowMs({ parry_window_ms: 265 }, 1500)).toBe(265);
     expect(getParryWindowMs({ parry_window_ms: 265 }, 1500, true)).toBe(
       Math.round(265 * TIMING.TIGHT_PARRY_WINDOW_MULT), // 159ms
+    );
+    expect(getParryWindowMs({ parry_window_ms: 230 }, 1500)).toBe(230);
+    expect(getParryWindowMs({ parry_window_ms: 230 }, 1500, true)).toBe(
+      Math.round(230 * TIMING.TIGHT_PARRY_WINDOW_MULT), // 138ms
     );
     expect(getParryWindowMs({ parry_window_ms: 215 }, 1500, true)).toBe(
       TIMING.MIN_PARRY_WINDOW_MS, // round(215 * 0.6) = 129 -> safely floored to 130ms
@@ -1190,7 +1194,7 @@ describe('resolveHeroSkill (Tactical Surge, Blood Pact, No Mercy)', () => {
     expect(calmRes.nextState.skills.cooldowns[SKILL_TACTICAL_SURGE]).toBe(5000);
   });
 
-  it('BLOOD_PACT (15x, 20s) grants +0.5% Lifesteal, converts overheal to Shield clamped to shield_max, and gives +5% Attack Speed respecting MIN_ATTACK_SPEED', () => {
+  it('BLOOD_PACT (15x, 20s) grants +1% Lifesteal, converts overheal to Shield clamped to shield_max, and gives +5% Attack Speed respecting MIN_ATTACK_SPEED', () => {
     let state = makeCombatState(GENDER_MALE, 'WILD_BOAR', { attack_combo: 18 });
     state = withAffixes(state, [{ id: AFFIX_SKILL_REFUND, value: 12 }]); // capped at floor(15 * 0.5) = 7
     state.hero.sword = { ...state.hero.sword, itemStats: { attack: 995, bonus_damage: 0, attack_speed: 0 } }; // total atk = 1000
@@ -1220,13 +1224,13 @@ describe('resolveHeroSkill (Tactical Surge, Blood Pact, No Mercy)', () => {
     expect(boostedSpeed).toBe(Math.max(MIN_ATTACK_SPEED, Math.round(baseSpeed * 0.95)));
     expect(getEffectiveAttackSpeed(360, 0, false, { bloodPactActive: true })).toBe(MIN_ATTACK_SPEED);
 
-    // 1. Injured hero heals HP directly (+0.5% lifesteal on 1500 dmg = 8 HP), zero overheal shield
+    // 1. Injured hero heals HP directly (+1% lifesteal on 1500 dmg = 15 HP), zero overheal shield
     const injuredState = {
       ...castRes.nextState,
       hero: { ...castRes.nextState.hero, health: 200, shield: 0 },
     };
     const hit1 = resolveHeroStrike(injuredState, { timingTier: 'good' });
-    const expectedLifesteal1 = Math.max(1, Math.round(hit1.events[0].damage * 0.005));
+    const expectedLifesteal1 = Math.max(1, Math.round(hit1.events[0].damage * 0.01));
     expect(hit1.events[0].bloodPactHpHealed).toBe(expectedLifesteal1);
     expect(hit1.events[0].bloodPactShieldGained).toBe(0);
     expect(hit1.nextState.hero.health).toBe(200 + expectedLifesteal1);
@@ -1242,7 +1246,7 @@ describe('resolveHeroSkill (Tactical Surge, Blood Pact, No Mercy)', () => {
       hero: { ...castRes.nextState.hero, health: maxHp - 4, shield: 10 },
     };
     const hit2 = resolveHeroStrike(nearFullState, { timingTier: 'good' });
-    const expectedLifesteal2 = Math.max(1, Math.round(hit2.events[0].damage * 0.005));
+    const expectedLifesteal2 = Math.max(1, Math.round(hit2.events[0].damage * 0.01));
     expect(expectedLifesteal2).toBeGreaterThan(4);
     expect(hit2.events[0].bloodPactHpHealed).toBe(4);
     expect(hit2.events[0].bloodPactShieldGained).toBe(expectedLifesteal2 - 4);
@@ -1408,13 +1412,13 @@ describe('resolveHeroSkill (Tactical Surge, Blood Pact, No Mercy)', () => {
     expect(resolveHeroSkill(state, SKILL_NO_MERCY)).toEqual({ nextState: state, events: [] });
     expect(resolveHeroSkill(state, SKILL_TACTICAL_SURGE)).toEqual({ nextState: state, events: [] });
 
-    // Striking while BOTH Blood Pact & No Mercy run in parallel applies +10% DMG AND +0.5% lifesteal on the amplified hit
+    // Striking while BOTH Blood Pact & No Mercy run in parallel applies +10% DMG AND +1% lifesteal on the amplified hit
     const comboHit = resolveHeroStrike(
       { ...state, attack_combo: 0, hero: { ...state.hero, health: 200, shield: 0 } },
       { timingTier: 'good' },
     );
     expect(comboHit.events[0].damage).toBe(1100);
-    expect(comboHit.events[0].bloodPactHpHealed).toBe(6);
+    expect(comboHit.events[0].bloodPactHpHealed).toBe(11);
 
     // Timers reset cleanly on returnToCity(), enterAct(), and retreatWithRunSummary()
     const inCity = returnToCity(state);

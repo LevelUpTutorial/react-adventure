@@ -219,9 +219,9 @@ export function buildMechanicsGuide(sources = {}) {
 
   const duelistTitle = duelist.title || 'Duelist';
   const duelistRole = duelist.roleTag || 'Striker';
-  const duelistHp = numOr(duelist.base_health, 264);
+  const duelistHp = numOr(duelist.base_health, 277);
   const duelistCd = numOr(duelist.attack_speed, 1260);
-  const duelistParry = numOr(duelist.parry_window_ms, 215);
+  const duelistParry = numOr(duelist.parry_window_ms, 230);
   const followupMs = numOr(timing?.FOLLOWUP_DURATION_MS, 680);
 
   // --- Enchantments & Skills constants ---
@@ -280,7 +280,7 @@ export function buildMechanicsGuide(sources = {}) {
   );
   const bloodLifestealPct = numOr(
     bloodSkill.lifestealPct,
-    numOr(skillRules?.BLOOD_PACT_LIFESTEAL_PCT, 0.5),
+    numOr(skillRules?.BLOOD_PACT_LIFESTEAL_PCT, 1),
   );
   const bloodSpeedPct = numOr(
     bloodSkill.attackSpeedBonusPct,
